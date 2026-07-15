@@ -13,7 +13,7 @@ Provides token-efficient, read-only Unity scene, object, prefab, asset, Inspecto
 Clone this repository, then register that local clone as a marketplace:
 
 ```powershell
-git clone https://github.com/DC-MRC-Studio/codex-skills.git
+git clone https://github.com/AaronDimac/codex-skills.git
 codex.cmd plugin marketplace add <absolute-path-to-codex-skills>
 codex.cmd plugin add unity-scene-context@codex-skills
 ```
