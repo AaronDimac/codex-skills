@@ -256,9 +256,9 @@ namespace AgentContext.Editor
             foreach (string root in explicitRoots)
             {
                 string normalized = NormalizeAssetPath(root);
-                if (string.IsNullOrEmpty(normalized) || !AssetDatabase.IsValidFolder(normalized))
+                if (string.IsNullOrEmpty(normalized) || !IsAssetsPath(normalized) || !AssetDatabase.IsValidFolder(normalized))
                 {
-                    throw new AgentRequestException("invalid_asset_root", "Invalid explicit asset root: " + root);
+                    throw new AgentRequestException("invalid_asset_root", "Explicit asset roots must be valid folders under Assets/: " + root);
                 }
 
                 if (!roots.Contains(normalized))
@@ -571,7 +571,7 @@ namespace AgentContext.Editor
         private static string RequireAssetPath(string assetPath)
         {
             string normalized = NormalizeAssetPath(assetPath);
-            if (string.IsNullOrEmpty(normalized) || !normalized.StartsWith("Assets/", StringComparison.Ordinal))
+            if (string.IsNullOrEmpty(normalized) || !IsAssetsPath(normalized))
             {
                 throw new AgentRequestException("invalid_asset_path", "assetPath must be an Assets/... path.");
             }
@@ -904,6 +904,11 @@ namespace AgentContext.Editor
             string targetAssetPath = NormalizeAssetPath(query.targetAssetPath);
             if (!string.IsNullOrEmpty(targetAssetPath))
             {
+                if (!IsAssetsPath(targetAssetPath))
+                {
+                    throw new AgentRequestException("invalid_asset_path", "targetAssetPath must be an Assets/... path.");
+                }
+
                 targetAsset = AssetDatabase.LoadMainAssetAtPath(targetAssetPath);
                 if (targetAsset == null)
                 {

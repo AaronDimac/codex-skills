@@ -1,5 +1,7 @@
 # Troubleshooting
 
+- Missing `exporter-ready.json`: confirm both exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record appears and matches the project, exporter version, and live Unity process.
+- Exporter compile errors: inspect Unity's Console or Editor log. The practical API baseline is Unity 2019.4 LTS, but this exporter has only been demonstrated on Unity 6.
 - No response: confirm filename/envelope IDs match, schema is `2.0`, and the operation exists. The watcher pauses during compilation/update.
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor.
 - `invalid_asset_root`: correct the explicit root. Do not silently broaden the search.
@@ -9,5 +11,7 @@
 - Exact `omitted > 0`: raise `maxResults` only if needed.
 - `hasMore: true`: raise the relevant global budget and retry the focused request.
 - If Unity is closed, use batch mode. If the project is already open, use the watcher.
+- Partial UnityEvent projection: report the warning. UnityEvent extraction depends on internal serialized property names that can differ by Unity version; other context remains usable.
+- `invalid_asset_path`, `invalid_asset_root`, or `invalid_scene_path`: use a path under `Assets/`. `Packages/` and other project folders are intentionally unsupported.
 
 Non-active scenes are loaded additively and closed without saving. If loaded/active/dirty scene state changes, stop and report it; never save scenes to repair exporter behavior.

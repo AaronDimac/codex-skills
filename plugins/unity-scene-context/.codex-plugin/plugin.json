@@ -1,7 +1,7 @@
 {
   "name": "unity-scene-context",
-  "version": "2.0.0+codex.20260715191956",
-  "description": "Token-efficient, read-only Unity scene, prefab, asset, Inspector, and reference queries for Codex.",
+  "version": "2.0.0+codex.20260715202513",
+  "description": "Windows-only, read-only Unity scene, prefab, asset, Inspector, and reference queries for Assets content.",
   "author": {
     "name": "Aaron Dimac",
     "url": "https://github.com/AaronDimac"
@@ -17,8 +17,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Unity Scene Context",
-    "shortDescription": "Query Unity context without reading large YAML files.",
-    "longDescription": "Search compact JSONL indexes and request focused, bounded details for Unity scenes, objects, prefabs, assets, Inspector fields, UnityEvents, and references.",
+    "shortDescription": "Query Unity Assets context without reading large YAML files.",
+    "longDescription": "On Windows, search compact JSONL indexes and request focused, bounded details for Unity scenes, objects, prefabs, assets, Inspector fields, UnityEvents, and references under Assets/.",
     "developerName": "Aaron Dimac",
     "category": "Developer Tools",
     "capabilities": [

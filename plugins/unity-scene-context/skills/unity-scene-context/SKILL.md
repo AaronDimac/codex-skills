@@ -1,20 +1,31 @@
 ---
 name: unity-scene-context
-description: Query Unity Editor scene hierarchies, GameObjects, components, prefabs, ScriptableObjects, asset catalogs, Inspector projections, UnityEvents, and serialized references without opening large Unity YAML files. Use when Unity scene, prefab, asset, hierarchy, Inspector, or reference context is needed for code work or scene-wiring diagnosis.
+description: On Windows, query Unity Editor scene hierarchies, GameObjects, components, prefabs, ScriptableObjects, asset catalogs, Inspector projections, UnityEvents, and serialized references under Assets/ without opening large Unity YAML files. Use when Unity scene, prefab, asset, hierarchy, Inspector, or reference context is needed for code work or scene-wiring diagnosis.
 ---
 
 # Unity Scene Context
 
-Use the Editor-only v2 exporter as a read-only query service.
+Use the Windows-only Editor v2 exporter as a read-only query service. Inspect only files under `Assets/`; never query `Packages/` or other Unity project folders.
+
+## Run the preflight
+
+Complete this preflight before creating any request:
+
+1. Require Windows. Stop and explain that this workflow does not support other operating systems.
+2. Find the Unity project root containing `Assets/` and `ProjectSettings/`.
+3. Confirm both exporter sources exist under `Assets/Editor/AgentContext/`: `AgentSceneSnapshotExporter.cs` and `AgentSceneSnapshotExporter.Discovery.cs`. If either is missing, direct the user to run the repository's `plugins/unity-scene-context/scripts/install-project.ps1` installer.
+4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and its exporter version to match the source exporter's `ExporterVersion`. When using the watcher, also require its process ID to identify a running Unity Editor process.
+5. If the ready file is absent, stale, or mismatched, ask the user to keep Unity open and click or focus the Editor once. Wait for Unity to finish compiling, then repeat the preflight. Do not create a request until the ready file proves the exporter compiled and loaded.
+
+The first activation may require this manual focus because Unity can defer refresh or compilation while the agent works in the background. Later requests normally run without it.
 
 ## Route the query
 
-1. Find the Unity project root containing `Assets/`, `Packages/`, and `ProjectSettings/`.
-2. Search C# first with `rg --glob '*.cs'`.
-3. Search existing `AgentContext/Results/*.jsonl` indexes with bounded commands such as `rg -n -m 20 'TypeOrName' <index>`.
-4. Identify a target by `globalObjectId` when available, otherwise by `indexedPath`. Treat display-name hierarchy paths as informational.
-5. Submit a focused request only when the indexes do not answer the question.
-6. Read `AgentContext/Responses/<requestId>.response.json`, then open only its exact `outputPaths`.
+1. Search C# under `Assets/` first with `rg --glob '*.cs'`.
+2. Search existing `AgentContext/Results/*.jsonl` indexes with bounded commands such as `rg -n -m 20 'TypeOrName' <index>`.
+3. Identify a target by `globalObjectId` when available, otherwise by `indexedPath`. Treat display-name hierarchy paths as informational.
+4. Submit a focused request only when the indexes do not answer the question.
+5. Read `AgentContext/Responses/<requestId>.response.json`, then open only its exact `outputPaths`.
 
 Never open a large `.jsonl` index wholesale. Never inspect `.unity`, `.prefab`, `.asset`, `.mat`, `.controller`, or `.anim` YAML unless the user explicitly requests it.
 
@@ -32,6 +43,7 @@ Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIn
 - Do not create, modify, move, rename, or delete Unity assets while gathering context.
 - Request non-active scenes by `scenePath`; the exporter loads them additively, exports without saving, and closes only scenes it loaded.
 - Apply explicit roots and filters before result limits. Treat an invalid explicit asset root as an error; never broaden it to all `Assets`.
+- Reject every scene, prefab, asset, root, or reference-target path outside `Assets/`, including `Packages/`.
 - Increase limits only after a response reports omissions, `hasMore`, or truncation warnings.
 
 ## Verify the Editor
@@ -39,6 +51,8 @@ Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIn
 Treat every cached result, including an earlier editor-status result, as a hint only. To prove this Unity Editor is open and idle, submit a new unique `editorStatus` request and require a successful response whose request ID, timestamps, process/session identity, and project path match the new request.
 
 After changing exporter C# code, submit `refreshAssets`, wait for compilation to finish, then submit a fresh `editorStatus` request as the idle barrier before relying on new exports.
+
+Treat UnityEvent projections as version-sensitive. Internal serialized field names can change between Unity versions; preserve partial results and report the exporter's warning instead of assuming an empty projection means there are no listeners.
 
 If no Editor instance is available, batch mode may process one envelope with:
 

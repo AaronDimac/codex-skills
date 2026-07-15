@@ -23,7 +23,7 @@ function Get-PortableRelativePath {
 }
 
 $project = (Resolve-Path -LiteralPath $ProjectRoot).Path
-foreach ($requiredDirectory in @('Assets', 'Packages', 'ProjectSettings')) {
+foreach ($requiredDirectory in @('Assets', 'ProjectSettings')) {
     if (-not (Test-Path -LiteralPath (Join-Path $project $requiredDirectory) -PathType Container)) {
         throw "ProjectRoot is not a Unity project; missing $requiredDirectory at $project"
     }
@@ -65,4 +65,6 @@ else {
 }
 
 Write-Host "Installed Unity Scene Context exporter to $destination"
-Write-Host 'Open Unity and wait for script compilation before submitting requests.'
+Write-Host 'The exporter and generated AgentContext output are locally excluded so each developer can customize their workflow without affecting teammates.'
+Write-Host 'To share an exporter improvement, remove its local exclude entry, commit the intended source files, and open a pull request.'
+Write-Host 'Open Unity, click or focus the Editor once, and wait for exporter-ready.json before submitting requests.'

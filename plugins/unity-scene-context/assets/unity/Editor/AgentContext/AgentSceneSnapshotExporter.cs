@@ -35,6 +35,14 @@ namespace AgentContext.Editor
         {
             EditorApplication.update -= WatchForAgentContextRequests;
             EditorApplication.update += WatchForAgentContextRequests;
+            try
+            {
+                WriteExporterReadyStatus();
+            }
+            catch (Exception exception)
+            {
+                UnityEngine.Debug.LogWarning("Could not write Agent Context exporter readiness: " + exception.Message);
+            }
         }
 
         [MenuItem("Tools/Agent Context v2/Export Editor Status")]
@@ -465,6 +473,12 @@ namespace AgentContext.Editor
             return string.IsNullOrEmpty(value) ? string.Empty : value.Replace('\\', '/').Trim();
         }
 
+        private static bool IsAssetsPath(string value)
+        {
+            return string.Equals(value, "Assets", StringComparison.Ordinal)
+                || value.StartsWith("Assets/", StringComparison.Ordinal);
+        }
+
         private static string GetPrefabSourcePath(GameObject gameObject)
         {
             GameObject source = PrefabUtility.GetCorrespondingObjectFromSource(gameObject);
@@ -514,12 +528,44 @@ namespace AgentContext.Editor
             File.WriteAllText(temporaryPath, content);
             if (File.Exists(path))
             {
-                File.Replace(temporaryPath, path, null);
+                try
+                {
+                    File.Replace(temporaryPath, path, null);
+                }
+                catch (IOException)
+                {
+                    ReplaceFileWithFallback(temporaryPath, path);
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    ReplaceFileWithFallback(temporaryPath, path);
+                }
             }
             else
             {
                 File.Move(temporaryPath, path);
             }
+        }
+
+        private static void ReplaceFileWithFallback(string temporaryPath, string destinationPath)
+        {
+            File.Copy(temporaryPath, destinationPath, true);
+            File.Delete(temporaryPath);
+        }
+
+        private static void WriteExporterReadyStatus()
+        {
+            AtomicWriteJson(Path.Combine(GetContextDirectory(), "exporter-ready.json"), new ExporterReadyInfo
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                readyAtUtc = DateTime.UtcNow.ToString("o"),
+                editorSessionId = EditorSessionId,
+                editorProcessId = Process.GetCurrentProcess().Id,
+                projectPath = Directory.GetParent(Application.dataPath).FullName,
+                unityVersion = Application.unityVersion,
+                platform = Application.platform.ToString()
+            }, false);
         }
 
         private static string RegisterResult(OperationContext context, string suffix)
@@ -629,6 +675,19 @@ namespace AgentContext.Editor
                 counts = new CountInfo(),
                 warnings = new string[0]
             };
+        }
+
+        [Serializable]
+        private sealed class ExporterReadyInfo
+        {
+            public string schemaVersion;
+            public string exporterVersion;
+            public string readyAtUtc;
+            public string editorSessionId;
+            public int editorProcessId;
+            public string projectPath;
+            public string unityVersion;
+            public string platform;
         }
 
         [Serializable]
