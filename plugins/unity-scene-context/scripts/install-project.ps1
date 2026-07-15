@@ -1,0 +1,68 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$ProjectRoot,
+
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-PortableRelativePath {
+    param(
+        [Parameter(Mandatory = $true)][string]$BasePath,
+        [Parameter(Mandatory = $true)][string]$TargetPath
+    )
+
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $normalizedBase = [System.IO.Path]::GetFullPath($BasePath).TrimEnd($separator) + $separator
+    $normalizedTarget = [System.IO.Path]::GetFullPath($TargetPath)
+    $baseUri = [Uri]$normalizedBase
+    $targetUri = [Uri]$normalizedTarget
+    return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', $separator)
+}
+
+$project = (Resolve-Path -LiteralPath $ProjectRoot).Path
+foreach ($requiredDirectory in @('Assets', 'Packages', 'ProjectSettings')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $project $requiredDirectory) -PathType Container)) {
+        throw "ProjectRoot is not a Unity project; missing $requiredDirectory at $project"
+    }
+}
+
+$source = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\assets\unity\Editor\AgentContext'))
+$destination = Join-Path $project 'Assets\Editor\AgentContext'
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
+
+foreach ($sourceFile in Get-ChildItem -LiteralPath $source -Filter '*.cs' -File) {
+    $destinationFile = Join-Path $destination $sourceFile.Name
+    if ((Test-Path -LiteralPath $destinationFile) -and -not $Force) {
+        $sourceHash = (Get-FileHash -LiteralPath $sourceFile.FullName -Algorithm SHA256).Hash
+        $destinationHash = (Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash
+        if ($sourceHash -ne $destinationHash) {
+            throw "$destinationFile has local changes. Re-run with -Force only if you intend to replace them."
+        }
+    }
+
+    Copy-Item -LiteralPath $sourceFile.FullName -Destination $destinationFile -Force
+}
+
+$gitRoot = (& git -C $project rev-parse --show-toplevel 2>$null)
+if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitRoot)) {
+    $gitRoot = [System.IO.Path]::GetFullPath($gitRoot.Trim())
+    $excludePath = Join-Path $gitRoot '.git\info\exclude'
+    $relativeExporter = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath $destination).Replace('\', '/')
+    $relativeContext = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath (Join-Path $project 'AgentContext')).Replace('\', '/')
+    $entries = @("/$relativeExporter/", "/$relativeContext/")
+    $existing = if (Test-Path -LiteralPath $excludePath) { Get-Content -LiteralPath $excludePath } else { @() }
+    foreach ($entry in $entries) {
+        if ($existing -notcontains $entry) {
+            Add-Content -LiteralPath $excludePath -Value $entry
+        }
+    }
+}
+else {
+    Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'
+}
+
+Write-Host "Installed Unity Scene Context exporter to $destination"
+Write-Host 'Open Unity and wait for script compilation before submitting requests.'

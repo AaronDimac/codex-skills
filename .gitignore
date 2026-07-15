@@ -1,0 +1,5 @@
+# Generated or local-only data
+/AgentContext/
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,759 @@
+#if UNITY_EDITOR
+#pragma warning disable 0649 // JsonUtility populates request DTO fields through reflection.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Compilation;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace AgentContext.Editor
+{
+    [InitializeOnLoad]
+    public static partial class AgentSceneSnapshotExporter
+    {
+        private const string SchemaVersion = "2.0";
+        private const string ExporterVersion = "2.0.0";
+        private const int DefaultMaxResults = 5000;
+        private const int DefaultMaxSerializedNodes = 2000;
+        private const int DefaultMaxNestingDepth = 8;
+        private const int DefaultMaxArrayElements = 24;
+        private const int DefaultMaxStringLength = 500;
+        private const int DefaultMaxWarnings = 50;
+
+        private static readonly string EditorSessionId = Guid.NewGuid().ToString("N");
+        private static double nextRequestPollTime;
+        private static bool isProcessingRequest;
+
+        static AgentSceneSnapshotExporter()
+        {
+            EditorApplication.update -= WatchForAgentContextRequests;
+            EditorApplication.update += WatchForAgentContextRequests;
+        }
+
+        [MenuItem("Tools/Agent Context v2/Export Editor Status")]
+        public static void ExportEditorStatusFromMenu()
+        {
+            RequestEnvelope request = CreateMenuRequest("editorStatus");
+            ProcessEnvelope(request, "<menu>");
+        }
+
+        [MenuItem("Tools/Agent Context v2/Export Active Scene Index")]
+        public static void ExportActiveSceneIndexFromMenu()
+        {
+            RequestEnvelope request = CreateMenuRequest("sceneIndex");
+            ProcessEnvelope(request, "<menu>");
+        }
+
+        public static void ProcessRequestForAgent()
+        {
+            string requestPath = GetCommandLineValue("-agentRequestPath");
+            if (string.IsNullOrEmpty(requestPath))
+            {
+                throw new InvalidOperationException("Set -agentRequestPath to a v2 .request.json file.");
+            }
+
+            RequestEnvelope request = ReadAndValidateRequest(requestPath);
+            ProcessEnvelope(request, requestPath);
+        }
+
+        private static RequestEnvelope CreateMenuRequest(string operation)
+        {
+            return new RequestEnvelope
+            {
+                schemaVersion = SchemaVersion,
+                requestId = "menu-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture),
+                operation = operation,
+                query = new RequestQuery(),
+                limits = new RequestLimits()
+            };
+        }
+
+        private static void WatchForAgentContextRequests()
+        {
+            if (isProcessingRequest || EditorApplication.timeSinceStartup < nextRequestPollTime)
+            {
+                return;
+            }
+
+            nextRequestPollTime = EditorApplication.timeSinceStartup + 0.5d;
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                return;
+            }
+
+            string directory = GetRequestsDirectory();
+            if (!Directory.Exists(directory))
+            {
+                return;
+            }
+
+            string requestPath = Directory.GetFiles(directory, "*.request.json")
+                .Where(path => !Path.GetFileName(path).StartsWith(".", StringComparison.Ordinal)
+                    && path.IndexOf(".tmp", StringComparison.OrdinalIgnoreCase) < 0)
+                .OrderBy(path => File.GetCreationTimeUtc(path))
+                .FirstOrDefault();
+            if (string.IsNullOrEmpty(requestPath))
+            {
+                return;
+            }
+
+            isProcessingRequest = true;
+            try
+            {
+                RequestEnvelope request = ReadAndValidateRequest(requestPath);
+                ProcessEnvelope(request, requestPath);
+            }
+            catch (Exception exception)
+            {
+                WriteMalformedRequestResponse(requestPath, exception);
+            }
+            finally
+            {
+                TryDeleteRequest(requestPath);
+                isProcessingRequest = false;
+            }
+        }
+
+        private static RequestEnvelope ReadAndValidateRequest(string requestPath)
+        {
+            string json = File.ReadAllText(requestPath);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                throw new AgentRequestException("malformed_request", "The request file is empty.");
+            }
+
+            RequestEnvelope request;
+            try
+            {
+                request = JsonUtility.FromJson<RequestEnvelope>(json);
+            }
+            catch (Exception exception)
+            {
+                throw new AgentRequestException("malformed_request", "Invalid JSON: " + exception.Message);
+            }
+
+            if (request == null || request.schemaVersion != SchemaVersion)
+            {
+                throw new AgentRequestException("unsupported_schema", "schemaVersion must be " + SchemaVersion + ".");
+            }
+
+            ValidateRequestId(request.requestId);
+            string fileRequestId = Path.GetFileName(requestPath);
+            const string suffix = ".request.json";
+            if (fileRequestId.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                fileRequestId = fileRequestId.Substring(0, fileRequestId.Length - suffix.Length);
+            }
+
+            if (!string.Equals(fileRequestId, request.requestId, StringComparison.Ordinal))
+            {
+                throw new AgentRequestException("request_id_mismatch", "The filename request ID must match requestId.");
+            }
+
+            if (string.IsNullOrWhiteSpace(request.operation))
+            {
+                throw new AgentRequestException("missing_operation", "operation is required.");
+            }
+
+            request.query = request.query ?? new RequestQuery();
+            request.limits = request.limits ?? new RequestLimits();
+            return request;
+        }
+
+        private static void ValidateRequestId(string requestId)
+        {
+            if (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 100)
+            {
+                throw new AgentRequestException("invalid_request_id", "requestId must contain 1-100 characters.");
+            }
+
+            foreach (char character in requestId)
+            {
+                bool valid = char.IsLetterOrDigit(character) || character == '-' || character == '_';
+                if (!valid)
+                {
+                    throw new AgentRequestException("invalid_request_id", "requestId may contain only letters, digits, '-' and '_'.");
+                }
+            }
+        }
+
+        private static void ProcessEnvelope(RequestEnvelope request, string requestPath)
+        {
+            DateTime requestedAtUtc = GetFileTimestampOrNow(requestPath);
+            DateTime startedAtUtc = DateTime.UtcNow;
+            var context = new OperationContext(request, requestedAtUtc, startedAtUtc);
+            string responsePath = Path.Combine(GetResponsesDirectory(), request.requestId + ".response.json");
+
+            try
+            {
+                DispatchOperation(context);
+                context.response.success = true;
+            }
+            catch (AgentRequestException exception)
+            {
+                context.response.success = false;
+                context.response.error = new ErrorInfo
+                {
+                    code = exception.Code,
+                    message = exception.Message,
+                    candidates = exception.Candidates.ToArray()
+                };
+            }
+            catch (Exception exception)
+            {
+                context.response.success = false;
+                context.response.error = new ErrorInfo
+                {
+                    code = "export_failed",
+                    message = exception.GetType().Name + ": " + exception.Message,
+                    candidates = new CandidateInfo[0]
+                };
+                UnityEngine.Debug.LogError("Agent Context v2 request failed: " + exception);
+            }
+            finally
+            {
+                context.response.completedAtUtc = DateTime.UtcNow.ToString("o");
+                context.response.outputPaths = context.outputPaths.ToArray();
+                context.response.warnings = context.warnings.ToArray();
+                AtomicWriteJson(responsePath, context.response, false);
+            }
+        }
+
+        private static void DispatchOperation(OperationContext context)
+        {
+            switch (context.request.operation)
+            {
+                case "editorStatus":
+                    ExportEditorStatus(context);
+                    break;
+                case "refreshAssets":
+                    RefreshAssets(context);
+                    break;
+                case "sceneIndex":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportSceneIndexes(context, scene));
+                    break;
+                case "assetIndex":
+                    ExportAssetIndex(context);
+                    break;
+                case "objectDetails":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportObjectDetails(context, scene));
+                    break;
+                case "assetDetails":
+                    ExportAssetDetails(context);
+                    break;
+                case "prefabQuery":
+                    ExportPrefabQuery(context);
+                    break;
+                case "prefabDetails":
+                    ExportPrefabDetails(context);
+                    break;
+                case "referenceSearch":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportReferenceSearch(context, scene));
+                    break;
+                default:
+                    throw new AgentRequestException("unsupported_operation", "Unsupported operation: " + context.request.operation);
+            }
+        }
+
+        private static void WithRequestedScene(string requestedPath, Action<Scene> action)
+        {
+            if (string.IsNullOrWhiteSpace(requestedPath))
+            {
+                Scene active = SceneManager.GetActiveScene();
+                if (!active.IsValid() || !active.isLoaded)
+                {
+                    throw new AgentRequestException("scene_unavailable", "No valid active scene is loaded.");
+                }
+
+                action(active);
+                return;
+            }
+
+            string scenePath = NormalizeAssetPath(requestedPath);
+            if (!scenePath.StartsWith("Assets/", StringComparison.Ordinal) || !scenePath.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AgentRequestException("invalid_scene_path", "scenePath must be an Assets/... .unity path.");
+            }
+
+            Scene scene = SceneManager.GetSceneByPath(scenePath);
+            bool loadedForRequest = false;
+            if (!scene.IsValid() || !scene.isLoaded)
+            {
+                if (AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) == null)
+                {
+                    throw new AgentRequestException("scene_not_found", "Could not find scene: " + scenePath);
+                }
+
+                scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+                loadedForRequest = true;
+            }
+
+            try
+            {
+                action(scene);
+            }
+            finally
+            {
+                if (loadedForRequest && scene.IsValid() && scene.isLoaded)
+                {
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+            }
+        }
+
+        private static GameObject ResolveSceneObject(Scene scene, RequestQuery query)
+        {
+            List<GameObject> objects = TraverseScene(scene).ToList();
+            return ResolveObject(objects, query, AssetDatabase.AssetPathToGUID(scene.path));
+        }
+
+        private static GameObject ResolveObject(IList<GameObject> objects, RequestQuery query, string containerGuid)
+        {
+            if (!string.IsNullOrWhiteSpace(query.globalObjectId))
+            {
+                GameObject match = objects.FirstOrDefault(item => string.Equals(GetStableId(item, containerGuid), query.globalObjectId, StringComparison.Ordinal));
+                if (match == null)
+                {
+                    throw new AgentRequestException("object_not_found", "No object matches globalObjectId.");
+                }
+
+                return match;
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.indexedPath))
+            {
+                string wanted = query.indexedPath.Trim('/');
+                GameObject match = objects.FirstOrDefault(item => string.Equals(GetSiblingIndexPath(item.transform), wanted, StringComparison.Ordinal));
+                if (match == null)
+                {
+                    throw new AgentRequestException("object_not_found", "No object matches indexedPath.");
+                }
+
+                return match;
+            }
+
+            IEnumerable<GameObject> candidates = objects;
+            if (!string.IsNullOrWhiteSpace(query.objectPath))
+            {
+                string wanted = NormalizeHierarchyPath(query.objectPath);
+                candidates = candidates.Where(item => string.Equals(NormalizeHierarchyPath(GetHierarchyPath(item.transform)), wanted, StringComparison.OrdinalIgnoreCase));
+            }
+            else if (!string.IsNullOrWhiteSpace(query.objectName))
+            {
+                candidates = candidates.Where(item => string.Equals(item.name, query.objectName, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                throw new AgentRequestException("missing_object_identity", "Set globalObjectId, indexedPath, objectPath, or objectName.");
+            }
+
+            List<GameObject> matches = candidates.ToList();
+            if (matches.Count == 0)
+            {
+                throw new AgentRequestException("object_not_found", "No object matches the requested identity.");
+            }
+
+            if (matches.Count > 1)
+            {
+                throw new AgentRequestException("ambiguous_object", "The object identity is ambiguous.", matches.Select(item => CreateCandidate(item, containerGuid)));
+            }
+
+            return matches[0];
+        }
+
+        private static CandidateInfo CreateCandidate(GameObject gameObject, string containerGuid)
+        {
+            return new CandidateInfo
+            {
+                globalObjectId = GetStableId(gameObject, containerGuid),
+                hierarchyPath = GetHierarchyPath(gameObject.transform),
+                indexedPath = GetSiblingIndexPath(gameObject.transform)
+            };
+        }
+
+        private static IEnumerable<GameObject> TraverseScene(Scene scene)
+        {
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                foreach (GameObject item in TraverseHierarchy(root))
+                {
+                    yield return item;
+                }
+            }
+        }
+
+        private static IEnumerable<GameObject> TraverseHierarchy(GameObject root)
+        {
+            var stack = new Stack<GameObject>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                GameObject current = stack.Pop();
+                yield return current;
+                for (int index = current.transform.childCount - 1; index >= 0; index--)
+                {
+                    stack.Push(current.transform.GetChild(index).gameObject);
+                }
+            }
+        }
+
+        private static string GetStableId(Object target, string containerGuid)
+        {
+            try
+            {
+                GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(target);
+                string value = globalId.ToString();
+                if (!string.IsNullOrEmpty(value) && value.IndexOf("-0-0", StringComparison.Ordinal) < 0)
+                {
+                    return value;
+                }
+            }
+            catch
+            {
+                // Prefab-content objects may not have a resolvable GlobalObjectId.
+            }
+
+            GameObject gameObject = target as GameObject;
+            if (gameObject == null && target is Component component)
+            {
+                gameObject = component.gameObject;
+            }
+
+            return "fallback:" + (containerGuid ?? string.Empty) + ":" + (gameObject == null ? target.GetInstanceID().ToString(CultureInfo.InvariantCulture) : GetSiblingIndexPath(gameObject.transform));
+        }
+
+        private static string GetSiblingIndexPath(Transform transform)
+        {
+            var indices = new Stack<int>();
+            Transform current = transform;
+            while (current != null)
+            {
+                indices.Push(current.GetSiblingIndex());
+                current = current.parent;
+            }
+
+            return string.Join("/", indices.Select(index => index.ToString(CultureInfo.InvariantCulture)).ToArray());
+        }
+
+        private static string GetHierarchyPath(Transform transform)
+        {
+            var names = new Stack<string>();
+            Transform current = transform;
+            while (current != null)
+            {
+                names.Push(current.name);
+                current = current.parent;
+            }
+
+            return string.Join("/", names.ToArray());
+        }
+
+        private static string NormalizeHierarchyPath(string value)
+        {
+            return string.IsNullOrEmpty(value) ? string.Empty : value.Replace('\\', '/').Trim('/');
+        }
+
+        private static string NormalizeAssetPath(string value)
+        {
+            return string.IsNullOrEmpty(value) ? string.Empty : value.Replace('\\', '/').Trim();
+        }
+
+        private static string GetPrefabSourcePath(GameObject gameObject)
+        {
+            GameObject source = PrefabUtility.GetCorrespondingObjectFromSource(gameObject);
+            return source == null ? string.Empty : AssetDatabase.GetAssetPath(source);
+        }
+
+        private static string[] GetComponentTypeNames(GameObject gameObject)
+        {
+            return gameObject.GetComponents<Component>()
+                .Select(component => component == null ? "Missing Script" : component.GetType().FullName)
+                .ToArray();
+        }
+
+        private static string GetScriptPath(Component component)
+        {
+            MonoBehaviour behaviour = component as MonoBehaviour;
+            if (behaviour == null)
+            {
+                return string.Empty;
+            }
+
+            MonoScript script = MonoScript.FromMonoBehaviour(behaviour);
+            return script == null ? string.Empty : AssetDatabase.GetAssetPath(script);
+        }
+
+        private static int GetMaxResults(RequestLimits limits)
+        {
+            return limits != null && limits.maxResults > 0 ? limits.maxResults : DefaultMaxResults;
+        }
+
+        private static void AtomicWriteJson(string path, object value, bool pretty)
+        {
+            string json = JsonUtility.ToJson(value, pretty);
+            AtomicWriteText(path, json + Environment.NewLine);
+        }
+
+        private static void AtomicWriteJsonLines(string path, IEnumerable<object> values)
+        {
+            string content = string.Join(Environment.NewLine, values.Select(value => JsonUtility.ToJson(value, false)).ToArray()) + Environment.NewLine;
+            AtomicWriteText(path, content);
+        }
+
+        private static void AtomicWriteText(string path, string content)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temporaryPath, content);
+            if (File.Exists(path))
+            {
+                File.Replace(temporaryPath, path, null);
+            }
+            else
+            {
+                File.Move(temporaryPath, path);
+            }
+        }
+
+        private static string RegisterResult(OperationContext context, string suffix)
+        {
+            string path = Path.Combine(GetResultsDirectory(), context.request.requestId + "." + suffix);
+            context.outputPaths.Add(path);
+            return path;
+        }
+
+        private static string GetContextDirectory()
+        {
+            return Path.Combine(Directory.GetParent(Application.dataPath).FullName, "AgentContext");
+        }
+
+        private static string GetRequestsDirectory()
+        {
+            return Path.Combine(GetContextDirectory(), "Requests");
+        }
+
+        private static string GetResponsesDirectory()
+        {
+            return Path.Combine(GetContextDirectory(), "Responses");
+        }
+
+        private static string GetResultsDirectory()
+        {
+            return Path.Combine(GetContextDirectory(), "Results");
+        }
+
+        private static string GetCommandLineValue(string key)
+        {
+            string[] arguments = Environment.GetCommandLineArgs();
+            for (int index = 0; index < arguments.Length - 1; index++)
+            {
+                if (string.Equals(arguments[index], key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return arguments[index + 1];
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private static DateTime GetFileTimestampOrNow(string path)
+        {
+            return File.Exists(path) ? File.GetCreationTimeUtc(path) : DateTime.UtcNow;
+        }
+
+        private static void TryDeleteRequest(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception exception)
+            {
+                UnityEngine.Debug.LogWarning("Could not delete Agent Context request: " + exception.Message);
+            }
+        }
+
+        private static void WriteMalformedRequestResponse(string requestPath, Exception exception)
+        {
+            string fileName = Path.GetFileName(requestPath);
+            string requestId = fileName.EndsWith(".request.json", StringComparison.OrdinalIgnoreCase)
+                ? fileName.Substring(0, fileName.Length - ".request.json".Length)
+                : "malformed-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+            if (requestId.Any(character => !(char.IsLetterOrDigit(character) || character == '-' || character == '_')))
+            {
+                requestId = "malformed-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+            }
+
+            AgentRequestException requestException = exception as AgentRequestException;
+            var response = CreateBaseResponse(null, GetFileTimestampOrNow(requestPath), DateTime.UtcNow);
+            response.success = false;
+            response.completedAtUtc = DateTime.UtcNow.ToString("o");
+            response.error = new ErrorInfo
+            {
+                code = requestException == null ? "malformed_request" : requestException.Code,
+                message = exception.Message,
+                candidates = requestException == null ? new CandidateInfo[0] : requestException.Candidates.ToArray()
+            };
+            AtomicWriteJson(Path.Combine(GetResponsesDirectory(), requestId + ".response.json"), response, false);
+        }
+
+        private static ResponseEnvelope CreateBaseResponse(RequestEnvelope request, DateTime requestedAtUtc, DateTime startedAtUtc)
+        {
+            Scene active = SceneManager.GetActiveScene();
+            return new ResponseEnvelope
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                request = request,
+                requestedAtUtc = requestedAtUtc.ToString("o"),
+                startedAtUtc = startedAtUtc.ToString("o"),
+                completedAtUtc = string.Empty,
+                editorSessionId = EditorSessionId,
+                editorProcessId = Process.GetCurrentProcess().Id,
+                projectPath = Directory.GetParent(Application.dataPath).FullName,
+                unityVersion = Application.unityVersion,
+                activeScenePath = active.IsValid() ? active.path : string.Empty,
+                success = false,
+                error = null,
+                outputPaths = new string[0],
+                counts = new CountInfo(),
+                warnings = new string[0]
+            };
+        }
+
+        [Serializable]
+        private sealed class RequestEnvelope
+        {
+            public string schemaVersion;
+            public string requestId;
+            public string operation;
+            public RequestQuery query;
+            public RequestLimits limits;
+        }
+
+        [Serializable]
+        private sealed class RequestQuery
+        {
+            public string scenePath;
+            public string assetPath;
+            public string[] assetRoots;
+            public string[] assetFilters;
+            public string pathContains;
+            public string typeContains;
+            public string componentTypeContains;
+            public string fieldPathContains;
+            public string globalObjectId;
+            public string indexedPath;
+            public string objectPath;
+            public string objectName;
+            public string rootGlobalObjectId;
+            public string rootIndexedPath;
+            public string rootPath;
+            public string targetAssetPath;
+            public string targetGlobalObjectId;
+        }
+
+        [Serializable]
+        private sealed class RequestLimits
+        {
+            public int maxResults;
+            public int maxSerializedNodes;
+            public int maxNestingDepth;
+            public int maxArrayElements;
+            public int maxStringLength;
+        }
+
+        [Serializable]
+        private sealed class ResponseEnvelope
+        {
+            public string schemaVersion;
+            public string exporterVersion;
+            public RequestEnvelope request;
+            public string requestedAtUtc;
+            public string startedAtUtc;
+            public string completedAtUtc;
+            public string editorSessionId;
+            public int editorProcessId;
+            public string projectPath;
+            public string unityVersion;
+            public string activeScenePath;
+            public bool success;
+            public ErrorInfo error;
+            public string[] outputPaths;
+            public CountInfo counts;
+            public string[] warnings;
+        }
+
+        [Serializable]
+        private sealed class ErrorInfo
+        {
+            public string code;
+            public string message;
+            public CandidateInfo[] candidates;
+        }
+
+        [Serializable]
+        private sealed class CandidateInfo
+        {
+            public string globalObjectId;
+            public string hierarchyPath;
+            public string indexedPath;
+        }
+
+        [Serializable]
+        private sealed class CountInfo
+        {
+            public int scanned;
+            public int matched;
+            public int returned;
+            public int omitted;
+            public bool hasMore;
+        }
+
+        private sealed class OperationContext
+        {
+            public readonly RequestEnvelope request;
+            public readonly ResponseEnvelope response;
+            public readonly List<string> outputPaths = new List<string>();
+            public readonly List<string> warnings = new List<string>();
+
+            public OperationContext(RequestEnvelope request, DateTime requestedAtUtc, DateTime startedAtUtc)
+            {
+                this.request = request;
+                response = CreateBaseResponse(request, requestedAtUtc, startedAtUtc);
+            }
+
+            public void Warn(string warning)
+            {
+                if (warnings.Count < DefaultMaxWarnings && !warnings.Contains(warning))
+                {
+                    warnings.Add(warning);
+                }
+            }
+        }
+
+        private sealed class AgentRequestException : Exception
+        {
+            public readonly string Code;
+            public readonly List<CandidateInfo> Candidates;
+
+            public AgentRequestException(string code, string message, IEnumerable<CandidateInfo> candidates = null) : base(message)
+            {
+                Code = code;
+                Candidates = candidates == null ? new List<CandidateInfo>() : candidates.ToList();
+            }
+        }
+    }
+}
+#pragma warning restore 0649
+#endif

@@ -1,0 +1,25 @@
+{
+  "name": "unity-scene-context",
+  "version": "2.0.0",
+  "description": "Token-efficient, read-only Unity scene, prefab, asset, Inspector, and reference queries for Codex.",
+  "author": {
+    "name": "DC MRC Studio",
+    "url": "https://github.com/DC-MRC-Studio"
+  },
+  "repository": "https://github.com/DC-MRC-Studio/codex-skills",
+  "keywords": ["unity", "editor", "scene", "prefab", "xr"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Unity Scene Context",
+    "shortDescription": "Query Unity context without reading large YAML files.",
+    "longDescription": "Search compact JSONL indexes and request focused, bounded details for Unity scenes, objects, prefabs, assets, Inspector fields, UnityEvents, and references.",
+    "developerName": "DC MRC Studio",
+    "category": "Developer Tools",
+    "capabilities": ["Read"],
+    "defaultPrompt": [
+      "Find a Unity object and inspect its configured fields.",
+      "Show which scene objects use a component.",
+      "Inspect a prefab child without opening prefab YAML."
+    ]
+  }
+}
