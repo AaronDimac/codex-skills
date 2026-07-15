@@ -1,6 +1,6 @@
 # Codex Skills
 
-An opt-in collection of Codex plugins maintained by DC MRC Studio. Clone or fork this repository so every developer can customize their local workflow without changing a project repository or another developer's installation.
+An opt-in collection of Codex plugins maintained by AaronDimac. Clone or fork this repository so every developer can customize their local workflow without changing a project repository or another developer's installation.
 
 ## Available plugins
 
