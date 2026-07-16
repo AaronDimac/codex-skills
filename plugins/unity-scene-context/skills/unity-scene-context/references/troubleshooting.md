@@ -1,6 +1,7 @@
 # Troubleshooting
 
 - Missing `exporter-ready.json`: confirm both exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record appears and matches the project, exporter version, and live Unity process.
+- Exporter reported missing but installed: resolve the nested Unity project root, then check both absolute source paths with `Test-Path -LiteralPath`. Do not infer absence from `rg`, `rg --files`, or Git status because the installer intentionally places `Assets/Editor/AgentContext/` in Git's local exclude file.
 - Exporter compile errors: inspect Unity's Console or Editor log. The practical API baseline is Unity 2019.4 LTS, but this exporter has only been demonstrated on Unity 6.
 - No response: confirm filename/envelope IDs match, schema is `2.0`, and the operation exists. The watcher pauses during compilation/update.
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor.

@@ -94,6 +94,10 @@ function Assert-Ignored {
 
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 try {
+    $skillInstructions = Get-Content -Raw -LiteralPath (Join-Path $sourceSkill 'SKILL.md')
+    Assert-True ($skillInstructions.Contains('Test-Path -LiteralPath')) 'Skill preflight must require direct literal exporter checks'
+    Assert-True ($skillInstructions.Contains('Do not use `rg`, `rg --files`, Git status')) 'Skill preflight must warn that Git-aware discovery hides excluded exporters'
+
     $workspaceMappings = [ordered]@{
         Codex = '.agents\skills'
         Claude = '.claude\skills'
@@ -165,6 +169,10 @@ try {
     New-UnityProject $gitProject -PreExistingEditor
     Invoke-Git $gitProject init | Out-Null
     & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $gitProject | Out-Null
+    $installedDiscovery = Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'
+    Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
+    $gitAwareFiles = (& rg --files $gitProject | Out-String)
+    Assert-True (-not $gitAwareFiles.Contains('AgentSceneSnapshotExporter.Discovery.cs')) 'Default rg discovery should reproduce the intentional Git-exclude false negative'
     New-Item -ItemType Directory -Force -Path (Join-Path $gitProject 'AgentContext') | Out-Null
     Set-Content -LiteralPath (Join-Path $gitProject 'Assets\Editor\AgentContext.meta') -Value 'dummy'
     Set-Content -LiteralPath (Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs.meta') -Value 'dummy'
