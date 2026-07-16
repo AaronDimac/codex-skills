@@ -46,8 +46,18 @@ foreach ($sourceFile in Get-ChildItem -LiteralPath $source -Filter '*.cs' -File)
     Copy-Item -LiteralPath $sourceFile.FullName -Destination $destinationFile -Force
 }
 
-$gitRoot = (& git -C $project rev-parse --show-toplevel 2>$null)
-if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitRoot)) {
+$gitRoot = $null
+try {
+    $resolvedGitRoot = (& git -C $project rev-parse --show-toplevel 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($resolvedGitRoot)) {
+        $gitRoot = $resolvedGitRoot
+    }
+}
+catch {
+    $gitRoot = $null
+}
+
+if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
     $gitRoot = [System.IO.Path]::GetFullPath($gitRoot.Trim())
     $excludePath = Join-Path $gitRoot '.git\info\exclude'
     $relativeExporter = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath $destination).Replace('\', '/')
@@ -65,6 +75,8 @@ else {
 }
 
 Write-Host "Installed Unity Scene Context exporter to $destination"
-Write-Host 'The exporter and generated AgentContext output are locally excluded so each developer can customize their workflow without affecting teammates.'
-Write-Host 'To share an exporter improvement, remove its local exclude entry, commit the intended source files, and open a pull request.'
+if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
+    Write-Host 'The exporter and generated AgentContext output are locally excluded so each developer can customize their workflow without affecting teammates.'
+    Write-Host 'To share an exporter improvement, remove its local exclude entry, commit the intended source files, and open a pull request.'
+}
 Write-Host 'Open Unity, click or focus the Editor once, and wait for exporter-ready.json before submitting requests.'
