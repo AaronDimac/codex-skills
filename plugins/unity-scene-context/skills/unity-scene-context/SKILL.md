@@ -14,8 +14,8 @@ Complete this preflight before creating any request:
 1. Require Windows. Stop and explain that this workflow does not support other operating systems.
 2. Find the Unity project root containing `Assets/` and `ProjectSettings/`.
 3. Confirm both exporter sources exist under `Assets/Editor/AgentContext/`: `AgentSceneSnapshotExporter.cs` and `AgentSceneSnapshotExporter.Discovery.cs`. If either is missing:
-   - Resolve the directory containing this `SKILL.md`, then resolve the bundled installer at `../../scripts/install-project.ps1`. This relative path works from both a plugin checkout and an installed plugin cache; do not assume the Unity project contains the plugin repository.
-   - Require that resolved installer path to exist. If it does not, stop and report that the plugin installation is incomplete.
+   - Resolve the directory containing this `SKILL.md`, then resolve the bundled installer at `scripts/install-project.ps1`. Do not assume the Unity project contains the source repository or a Codex plugin cache.
+   - Require that resolved installer path to exist. If it does not, stop and report that the skill installation is incomplete.
    - Give the user this exact command with absolute paths: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<installer-path>" -ProjectRoot "<project-root>"`. Run it only when the user asked to install or set up the exporter; otherwise ask the user to run or authorize it.
    - Repeat the source check after installation. Do not continue if either source is still missing.
 4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and its exporter version to match the source exporter's `ExporterVersion`. When using the watcher, also require its process ID to identify a running Unity Editor process.

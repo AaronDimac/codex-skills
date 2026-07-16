@@ -1,6 +1,8 @@
 # Agent Skills
 
-An opt-in collection of portable Agent Skills maintained by AaronDimac. Each skill has one canonical `SKILL.md` and can be installed for Codex, Claude Code, Gemini CLI, GitHub Copilot CLI, or Cursor. Clone or fork this repository so every developer can customize their local workflow without changing a project repository or another developer's installation.
+An opt-in collection of portable [Agent Skills](https://agentskills.io/specification) maintained by AaronDimac. Each skill is self-contained and can also be distributed through a provider-specific adapter. Clone or fork this repository so every developer can customize their local workflow without changing a project repository or another developer's installation.
+
+The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. Other Agent Skills-compatible clients are best-effort. Skill discovery is portable across providers; the Unity runtime workflow itself remains Windows-only.
 
 ## Available plugins
 
@@ -10,7 +12,7 @@ Provides token-efficient, read-only Unity scene, object, prefab, asset, Inspecto
 
 Unity Scene Context uses a Windows-only workflow because Unity Editor and its automation are best supported there. Its API baseline is Unity 2019.4 LTS, where `GlobalObjectId` and the required prefab APIs are available. This repository has only demonstrated the exporter on Unity 6; other versions should be treated as best-effort until verified. UnityEvent extraction is the most version-sensitive feature because it reads Unity's internal serialized property names. It degrades to warnings when those properties differ.
 
-## Install the marketplace
+## Install through the Codex marketplace
 
 Clone this repository, then register that local clone as a marketplace:
 
@@ -22,7 +24,9 @@ codex.cmd plugin add unity-scene-context@codex-skills
 
 Start a new Codex thread after installing or updating a plugin.
 
-## Install a portable skill directly
+This is the native Codex distribution. The marketplace plugin is an adapter around the same portable skill that other providers install directly.
+
+## Install the portable skill
 
 Clone this repository, then run the portable installer from PowerShell:
 
@@ -33,7 +37,19 @@ Clone this repository, then run the portable installer from PowerShell:
   -Scope User
 ```
 
-Supported providers are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, and `All`. User installs are available across projects. Workspace installs require `-WorkspaceRoot` and affect only that workspace:
+Provider-native user install, using Gemini CLI as an example:
+
+```powershell
+.\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Gemini -Scope User
+```
+
+The interoperable `Agents` target installs to the shared Agent Skills location:
+
+```powershell
+.\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Agents -Scope User
+```
+
+Supported targets are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCode`, `Agents`, and `All`. User installs are available across projects. Workspace installs require `-WorkspaceRoot` and affect only that workspace:
 
 ```powershell
 .\scripts\install-agent-skill.ps1 `
@@ -43,7 +59,9 @@ Supported providers are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, and `A
   -WorkspaceRoot '<path-to-a-project>'
 ```
 
-The installer copies the complete skill directory, including references and scripts, and records the source plugin version in `.agent-skill-installation.json`. It refuses to overwrite locally customized skill files unless `-Force` is supplied. `All` deduplicates shared destinations such as `.agents/skills`, which Codex, Gemini, and Copilot support.
+The installer recursively copies the complete skill directory, including `SKILL.md`, references, scripts, and assets, and records the source plugin version in `.agent-skill-installation.json`. It compares hashes and refuses to overwrite locally customized skill files unless `-Force` is supplied.
+
+Individual provider targets use their branded directories. `All` is a deduplicated hybrid install: it creates one interoperable `Agents` copy for Codex, Gemini, Copilot, Cursor, and OpenCode, plus one Claude copy.
 
 Provider destinations:
 
@@ -51,22 +69,30 @@ Provider destinations:
 | --- | --- | --- |
 | Codex | `~/.agents/skills/` | `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
-| Gemini CLI | `~/.agents/skills/` | `.agents/skills/` |
-| GitHub Copilot CLI | `~/.agents/skills/` | `.agents/skills/` |
+| Gemini CLI | `~/.gemini/skills/` | `.gemini/skills/` |
+| GitHub Copilot | `~/.copilot/skills/` | `.github/skills/` |
 | Cursor | `~/.cursor/skills/` | `.cursor/skills/` |
+| OpenCode | `~/.config/opencode/skills/` | `.opencode/skills/` |
+| Agents interoperability | `~/.agents/skills/` | `.agents/skills/` |
 
-Provider manifests remain packaging adapters. Keep portable instructions and bundled resources in `plugins/<plugin-name>/skills/<skill-name>/` so every provider receives the same workflow.
+Provider manifests remain packaging adapters. Portable instructions and bundled resources live together in `plugins/<plugin-name>/skills/<skill-name>/` so every provider receives the same workflow.
 
 ## Install Unity Scene Context into a project
 
 The Codex plugin supplies the agent instructions. Unity also needs the read-only Editor exporter:
 
 ```powershell
-& '<path-to-codex-skills>\plugins\unity-scene-context\scripts\install-project.ps1' `
+& '<installed-skill>\scripts\install-project.ps1' `
   -ProjectRoot '<path-to-the-Unity-project>'
 ```
 
-The installer copies the exporter to `Assets/Editor/AgentContext/` and adds that folder plus generated `AgentContext/` output to the clone's local `.git/info/exclude`. Nothing is added to the Unity repository's shared `.gitignore`.
+The installer copies the exporter to `Assets/Editor/AgentContext/` and uses Git's resolved local exclude file, including for worktrees and submodules. It excludes the exporter directory, its Unity `.meta` file, and generated `AgentContext/` output without changing the shared `.gitignore`. It excludes `Assets/Editor.meta` only when it created the previously absent `Assets/Editor` directory. In a non-Git project it installs successfully and warns that no local excludes were added.
+
+For a source checkout, the plugin-root path below remains a compatibility wrapper:
+
+```powershell
+& '.\plugins\unity-scene-context\scripts\install-project.ps1' -ProjectRoot '<path-to-the-Unity-project>'
+```
 
 These paths are excluded locally so each developer can customize the exporter or generated context without accidentally changing everyone else's workflow. If a customization would benefit the whole team, remove the exporter path from `.git/info/exclude`, commit the intended files, and open a pull request. Keep generated `AgentContext/` request, response, and result files local.
 
@@ -81,7 +107,7 @@ Each developer can edit their cloned plugin and rerun the installer. Keep person
 The skill and exporter implement one request contract. When changing operation or field names, update both together:
 
 - `plugins/unity-scene-context/skills/unity-scene-context/`
-- `plugins/unity-scene-context/assets/unity/Editor/AgentContext/`
+- `plugins/unity-scene-context/skills/unity-scene-context/assets/unity/Editor/AgentContext/`
 
 Reinstall the plugin and start a new Codex thread after changing skill instructions.
 

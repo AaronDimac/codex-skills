@@ -5,7 +5,7 @@ param(
     [string]$Name,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Codex', 'Claude', 'Gemini', 'Copilot', 'Cursor', 'All')]
+    [ValidateSet('Codex', 'Claude', 'Gemini', 'Copilot', 'Cursor', 'OpenCode', 'Agents', 'All')]
     [string]$Provider,
 
     [ValidateSet('User', 'Workspace')]
@@ -64,8 +64,12 @@ function Get-SkillsRoot {
         $base = (Resolve-Path -LiteralPath $Workspace).Path
         switch ($ProviderName) {
             'Claude' { return Join-Path $base '.claude\skills' }
+            'Gemini' { return Join-Path $base '.gemini\skills' }
+            'Copilot' { return Join-Path $base '.github\skills' }
             'Cursor' { return Join-Path $base '.cursor\skills' }
-            default { return Join-Path $base '.agents\skills' }
+            'OpenCode' { return Join-Path $base '.opencode\skills' }
+            { $_ -in @('Codex', 'Agents') } { return Join-Path $base '.agents\skills' }
+            default { throw "Unsupported provider: $ProviderName" }
         }
     }
 
@@ -77,18 +81,19 @@ function Get-SkillsRoot {
     switch ($ProviderName) {
         'Codex' { return Join-Path $profile '.agents\skills' }
         'Claude' { return Join-Path $profile '.claude\skills' }
-        'Gemini' { return Join-Path $profile '.agents\skills' }
-        'Copilot' { return Join-Path $profile '.agents\skills' }
+        'Gemini' { return Join-Path $profile '.gemini\skills' }
+        'Copilot' { return Join-Path $profile '.copilot\skills' }
         'Cursor' { return Join-Path $profile '.cursor\skills' }
+        'OpenCode' { return Join-Path $profile '.config\opencode\skills' }
+        'Agents' { return Join-Path $profile '.agents\skills' }
         default { throw "Unsupported provider: $ProviderName" }
     }
 }
 
-function Install-SkillDirectory {
+function Test-SkillDirectory {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
         [Parameter(Mandatory = $true)][string]$Destination,
-        [Parameter(Mandatory = $true)][object]$Metadata,
         [switch]$AllowOverwrite
     )
 
@@ -99,6 +104,16 @@ function Install-SkillDirectory {
     foreach ($sourceFile in Get-ChildItem -LiteralPath $Source -File -Recurse) {
         $relativePath = $sourceFile.FullName.Substring($Source.Length).TrimStart('\', '/')
         $destinationFile = Join-Path $Destination $relativePath
+        if (Test-Path -LiteralPath $destinationFile -PathType Container) {
+            throw "The destination is a directory, not a skill file: $destinationFile"
+        }
+        $destinationParent = Split-Path -Parent $destinationFile
+        while ($destinationParent.Length -gt $Destination.Length) {
+            if (Test-Path -LiteralPath $destinationParent -PathType Leaf) {
+                throw "The destination contains a file where a directory is required: $destinationParent"
+            }
+            $destinationParent = Split-Path -Parent $destinationParent
+        }
         if ((Test-Path -LiteralPath $destinationFile -PathType Leaf) -and -not $AllowOverwrite) {
             $sourceHash = (Get-FileHash -LiteralPath $sourceFile.FullName -Algorithm SHA256).Hash
             $destinationHash = (Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash
@@ -107,6 +122,14 @@ function Install-SkillDirectory {
             }
         }
     }
+}
+
+function Install-SkillDirectory {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination,
+        [Parameter(Mandatory = $true)][object]$Metadata
+    )
 
     if (-not $PSCmdlet.ShouldProcess($Destination, "Install skill '$Name'")) {
         return
@@ -133,7 +156,7 @@ function Install-SkillDirectory {
 }
 
 $package = Get-SkillSource -SkillName $Name
-$providers = if ($Provider -eq 'All') { @('Codex', 'Claude', 'Gemini', 'Copilot', 'Cursor') } else { @($Provider) }
+$providers = if ($Provider -eq 'All') { @('Agents', 'Claude') } else { @($Provider) }
 $destinations = @{}
 foreach ($providerName in $providers) {
     $skillsRoot = Get-SkillsRoot -ProviderName $providerName -InstallScope $Scope -Workspace $WorkspaceRoot
@@ -144,7 +167,13 @@ foreach ($providerName in $providers) {
     $destinations[$destination].Add($providerName)
 }
 
+# Check every destination before changing any of them. In particular, an All
+# installation must not update one copy and then fail on a customized second copy.
 foreach ($entry in $destinations.GetEnumerator()) {
-    Install-SkillDirectory -Source $package.Source -Destination $entry.Key -Metadata $package -AllowOverwrite:$Force
+    Test-SkillDirectory -Source $package.Source -Destination $entry.Key -AllowOverwrite:$Force
+}
+
+foreach ($entry in $destinations.GetEnumerator()) {
+    Install-SkillDirectory -Source $package.Source -Destination $entry.Key -Metadata $package
     Write-Host ("Installed {0} for {1} at {2}" -f $Name, ($entry.Value -join ', '), $entry.Key)
 }
