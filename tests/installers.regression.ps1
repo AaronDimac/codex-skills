@@ -76,6 +76,8 @@ function Assert-SkillCopy {
         'scripts\install-project.ps1',
         'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.cs',
         'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs',
+        'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.Artifacts.cs',
+        'assets\unity\Editor\AgentContext\AgentContextProjectionProvider.cs',
         '.agent-skill-installation.json'
     )) {
         Assert-True (Test-Path -LiteralPath (Join-Path $Destination $required) -PathType Leaf) "Installed package must contain $required"

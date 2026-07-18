@@ -20,8 +20,8 @@ namespace AgentContext.Editor
     [InitializeOnLoad]
     public static partial class AgentSceneSnapshotExporter
     {
-        private const string SchemaVersion = "2.0";
-        private const string ExporterVersion = "2.1.0";
+        private const string SchemaVersion = "2.1";
+        private const string ExporterVersion = "2.2.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -151,7 +151,7 @@ namespace AgentContext.Editor
 
             if (request == null || request.schemaVersion != SchemaVersion)
             {
-                throw new AgentRequestException("unsupported_schema", "schemaVersion must be " + SchemaVersion + ".");
+                throw new AgentRequestException("unsupported_schema", "schemaVersion must be " + SchemaVersion + ". Reinstall the exporter with install-project.ps1 -Force.");
             }
 
             ValidateRequestId(request.requestId);
@@ -182,8 +182,8 @@ namespace AgentContext.Editor
         {
             if (query.include != null)
             {
-                string[] allowed = { "hierarchy", "transform", "components", "components.type", "physics", "components.collider", "events", "components.unityEvents", "references", "components.references", "rendering", "components.rendering", "serializedFields", "components.serializedFields", "prefabOverrides" };
-                string invalid = query.include.FirstOrDefault(value => string.IsNullOrWhiteSpace(value) || !allowed.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)));
+                string[] allowed = { "hierarchy", "transform", "components", "components.type", "physics", "components.collider", "events", "components.unityEvents", "references", "components.references", "rendering", "components.rendering", "serializedFields", "components.serializedFields", "prefabOverrides", "all" };
+                string invalid = query.include.FirstOrDefault(value => string.IsNullOrWhiteSpace(value) || (!allowed.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)) && !AgentContextProjectionRegistry.Registrations.Any(item => string.Equals(item.Name, value, StringComparison.OrdinalIgnoreCase))));
                 if (!string.IsNullOrEmpty(invalid))
                 {
                     throw new AgentRequestException("invalid_projection", "Unsupported include projection: " + invalid);
@@ -195,6 +195,13 @@ namespace AgentContext.Editor
                 && !string.Equals(query.componentScope, "descendants", StringComparison.OrdinalIgnoreCase))
             {
                 throw new AgentRequestException("invalid_component_scope", "componentScope must be rootAndDescendants or descendants.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.componentMatchMode)
+                && !string.Equals(query.componentMatchMode, "assignable", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(query.componentMatchMode, "exact", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AgentRequestException("invalid_component_match_mode", "componentMatchMode must be assignable or exact.");
             }
 
             if (!string.IsNullOrWhiteSpace(query.compareScope)
@@ -222,6 +229,27 @@ namespace AgentContext.Editor
             }
         }
 
+        private static bool IsCoreProjectionName(string value)
+        {
+            string[] names = { "hierarchy", "transform", "components", "physics", "events", "references", "rendering", "serializedFields", "prefabOverrides", "all" };
+            return names.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string[] GetCompletedProjectionNames(OperationContext context)
+        {
+            return context.response.requestedProjections.Where(item => IsCoreProjectionName(item) && !context.partialProjections.Contains(item, StringComparer.OrdinalIgnoreCase)).Concat(context.completedProjections).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        private static string[] GetPartialProjectionNames(OperationContext context)
+        {
+            return context.partialProjections.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        private static ProjectionWarning[] GetProjectionWarnings(OperationContext context)
+        {
+            return context.projectionWarnings.GroupBy(item => (item.projection ?? string.Empty) + "\n" + (item.message ?? string.Empty), StringComparer.OrdinalIgnoreCase).Select(group => group.First()).OrderBy(item => item.projection, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.message, StringComparer.Ordinal).ToArray();
+        }
+
         private static void ProcessEnvelope(RequestEnvelope request, string requestPath)
         {
             DateTime requestedAtUtc = GetFileTimestampOrNow(requestPath);
@@ -229,10 +257,17 @@ namespace AgentContext.Editor
             var context = new OperationContext(request, requestedAtUtc, startedAtUtc);
             string responsePath = Path.Combine(GetResponsesDirectory(), request.requestId + ".response.json");
 
+            using (FileStream artifactLock = AcquireArtifactLock())
             try
             {
-                DispatchOperation(context);
-                context.response.success = true;
+                PrepareArtifactIdentity(context);
+                RecordActiveArtifact(context, responsePath);
+                if (!TryReuseArtifact(context))
+                {
+                    DispatchOperation(context);
+                    context.response.success = true;
+                    context.response.provenance = "live";
+                }
             }
             catch (AgentRequestException exception)
             {
@@ -258,10 +293,18 @@ namespace AgentContext.Editor
             finally
             {
                 context.response.completedAtUtc = DateTime.UtcNow.ToString("o");
+                foreach (string projection in context.response.requestedProjections.Where(IsCoreProjectionName))
+                {
+                    if (!context.partialProjections.Contains(projection, StringComparer.OrdinalIgnoreCase) && !context.completedProjections.Contains(projection, StringComparer.OrdinalIgnoreCase)) context.completedProjections.Add(projection);
+                }
+                context.response.completedProjections = context.completedProjections.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+                context.response.partialProjections = GetPartialProjectionNames(context);
+                context.response.projectionWarnings = GetProjectionWarnings(context);
                 context.response.outputPaths = context.outputPaths.ToArray();
                 context.response.outputs = CreateOutputMetadata(context.outputPaths);
                 context.response.warnings = context.warnings.ToArray();
                 AtomicWriteJson(responsePath, context.response, false);
+                UpdateArtifactManifest(context, responsePath);
             }
         }
 
@@ -301,6 +344,9 @@ namespace AgentContext.Editor
                     break;
                 case "descendantComponents":
                     ExportDescendantComponents(context);
+                    break;
+                case "maintainArtifacts":
+                    MaintainArtifacts(context);
                     break;
                 default:
                     throw new AgentRequestException("unsupported_operation", "Unsupported operation: " + context.request.operation);
@@ -674,28 +720,6 @@ namespace AgentContext.Editor
             return File.Exists(path) ? File.GetCreationTimeUtc(path) : DateTime.UtcNow;
         }
 
-        private static string GetRequestFingerprint(RequestEnvelope request)
-        {
-            if (request == null)
-            {
-                return string.Empty;
-            }
-
-            var canonical = new RequestEnvelope
-            {
-                schemaVersion = request.schemaVersion,
-                requestId = string.Empty,
-                operation = request.operation,
-                query = request.query,
-                limits = request.limits
-            };
-            byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(canonical, false));
-            using (SHA256 sha = SHA256.Create())
-            {
-                return string.Concat(sha.ComputeHash(bytes).Select(value => value.ToString("x2", CultureInfo.InvariantCulture)).ToArray());
-            }
-        }
-
         private static void TryDeleteRequest(string path)
         {
             try
@@ -746,12 +770,22 @@ namespace AgentContext.Editor
                 requestedAtUtc = requestedAtUtc.ToString("o"),
                 startedAtUtc = startedAtUtc.ToString("o"),
                 completedAtUtc = string.Empty,
-                requestFingerprint = GetRequestFingerprint(request),
+                requestFingerprint = string.Empty,
                 editorSessionId = EditorSessionId,
                 editorProcessId = Process.GetCurrentProcess().Id,
                 projectPath = Directory.GetParent(Application.dataPath).FullName,
                 unityVersion = Application.unityVersion,
                 activeScenePath = active.IsValid() ? active.path : string.Empty,
+                provenance = string.Empty,
+                fingerprintAlgorithm = "SHA256",
+                fingerprintVersion = "2",
+                projectIdentity = string.Empty,
+                contentIdentities = new ContentIdentity[0],
+                requestedProjections = GetRequestedProjectionNames(request == null ? null : request.query),
+                completedProjections = new string[0],
+                partialProjections = new string[0],
+                projectionWarnings = new ProjectionWarning[0],
+                sharedFromRequestId = string.Empty,
                 success = false,
                 error = null,
                 outputPaths = new string[0],
@@ -782,7 +816,10 @@ namespace AgentContext.Editor
             public string operation;
             public RequestQuery query;
             public RequestLimits limits;
+            public ArtifactMaintenance maintenance;
         }
+
+        [Serializable] private sealed class ArtifactMaintenance { public bool prune; public bool dryRun; public int retentionDays; public int maxRequestGroups; }
 
         [Serializable]
         private sealed class RequestQuery
@@ -807,9 +844,12 @@ namespace AgentContext.Editor
             public string[] include;
             public string[] componentTypes;
             public string componentScope;
+            public string componentMatchMode;
             public string compareScope;
             public CompareTarget left;
             public CompareTarget right;
+            public double absoluteTolerance;
+            public double relativeTolerance;
         }
 
         [Serializable]
@@ -849,6 +889,16 @@ namespace AgentContext.Editor
             public string projectPath;
             public string unityVersion;
             public string activeScenePath;
+            public string provenance;
+            public string fingerprintAlgorithm;
+            public string fingerprintVersion;
+            public string projectIdentity;
+            public ContentIdentity[] contentIdentities;
+            public string[] requestedProjections;
+            public string[] completedProjections;
+            public string[] partialProjections;
+            public ProjectionWarning[] projectionWarnings;
+            public string sharedFromRequestId;
             public bool success;
             public ErrorInfo error;
             public string[] outputPaths;
@@ -856,6 +906,9 @@ namespace AgentContext.Editor
             public CountInfo counts;
             public string[] warnings;
         }
+
+        [Serializable] private sealed class ContentIdentity { public string kind; public string path; public string identity; public bool live; public bool dirty; }
+        [Serializable] private sealed class ProjectionWarning { public string projection; public string message; }
 
         [Serializable]
         private sealed class OutputInfo
@@ -898,6 +951,9 @@ namespace AgentContext.Editor
             public readonly ResponseEnvelope response;
             public readonly List<string> outputPaths = new List<string>();
             public readonly List<string> warnings = new List<string>();
+            public readonly List<string> completedProjections = new List<string>();
+            public readonly List<string> partialProjections = new List<string>();
+            public readonly List<ProjectionWarning> projectionWarnings = new List<ProjectionWarning>();
 
             public OperationContext(RequestEnvelope request, DateTime requestedAtUtc, DateTime startedAtUtc)
             {

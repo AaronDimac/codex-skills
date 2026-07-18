@@ -1,48 +1,64 @@
 # Request and response contract
 
-Every request is UTF-8 JSON:
+Schema `2.1` is required. Schema `2.0` requests are rejected with upgrade guidance.
 
 ```json
-{"schemaVersion":"2.0","requestId":"unique-id","operation":"sceneIndex","query":{},"limits":{"maxResults":5000,"maxSerializedNodes":2000,"maxNestingDepth":8,"maxArrayElements":24,"maxStringLength":500}}
+{"schemaVersion":"2.1","requestId":"unique-id","operation":"sceneIndex","query":{},"limits":{"maxResults":5000,"maxSerializedNodes":2000,"maxNestingDepth":8,"maxArrayElements":24,"maxStringLength":500}}
 ```
 
-Omit or set non-positive limits to use defaults. `maxResults` bounds returned collections and `maxHierarchyDepth` bounds subtree/component traversal. Detail requests share one global node budget. Large arrays return the first `maxArrayElements` entries and report original, returned, and omitted element counts.
+Request files are UTF-8, written atomically to `AgentContext/Requests/<requestId>.request.json`, and never reuse an ID. IDs contain only letters, digits, `-`, and `_`. Paths must stay under `Assets/`.
 
-Query fields:
+## Queries and projections
 
-- Scene: `scenePath`.
-- Asset: `assetPath`.
-- Asset discovery: `assetRoots`, `assetFilters`, `pathContains`, `typeContains`.
-- Object identity: `globalObjectId`, `indexedPath`, `objectPath`, `objectName`.
-- Index/prefab root: `rootGlobalObjectId`, `rootIndexedPath`, `rootPath`.
-- Filters: `componentTypeContains`, `fieldPathContains`.
-- Reference target: `targetAssetPath` or `targetGlobalObjectId`.
-- Detail projections: `include` values `hierarchy`, `transform`, `components`, `physics`, `events`, `references`, `rendering`, `serializedFields`, or `prefabOverrides`; dotted aliases such as `components.type`, `components.collider`, and `components.unityEvents` are also accepted.
-- Component search: `componentTypes`, plus `componentScope` (`rootAndDescendants` by default or `descendants`).
-- Comparison: `left` and `right` targets, each with `scenePath` or prefab `assetPath` and an object identity; `compareScope` is `target` by default or `subtree`.
+- Object identities: prefer `globalObjectId`; otherwise use `indexedPath`. `objectPath` and `objectName` must resolve uniquely.
+- Asset discovery: `assetRoots`, `assetFilters`, `pathContains`, and `typeContains`.
+- Compact default projections: `hierarchy`, `transform`, and `components`.
+- Explicit core projections: `physics`, `events`, `references`, `rendering`, `serializedFields`, `prefabOverrides`, or `all`. Dotted aliases remain accepted.
+- Adapter projections: names advertised by fresh `editorStatus.capabilities.adapterProjections`; names are case-insensitive and namespaced, such as `xri.interactable`.
+- `references` and `serializedFields` are disjoint. Object-reference properties occur only in `references`; scalar and container data occur only in `serializedFields`.
+- Descendant search: `componentTypes`, optional `componentScope` (`rootAndDescendants`, the default, or `descendants`), and optional `componentMatchMode` (`assignable`, the default, or `exact`). Fully qualified type names are preferred. A simple name is accepted only when unique. Interfaces and base component types match implementations/derived types in assignable mode.
+- Comparison: `left`, `right`, `compareScope` (`target` or `subtree`), and optional invariant numeric `absoluteTolerance`/`relativeTolerance` (both default `1e-5`). Objects match first by identical stable ID where applicable, otherwise relative indexed path; components match by fully qualified type plus same-type ordinal; fields match by property path.
 
-All supplied Unity paths and roots must be under `Assets/`. The exporter rejects `Packages/` and every other project folder rather than broadening or redirecting a query.
+Limits use positive values or defaults. `maxResults` bounds returned collections/differences; `maxHierarchyDepth` bounds hierarchy traversal. Counts report exact `omitted` when known, `hasMore`, and warnings.
 
-Prefer stable identities. Ambiguous name/display-path requests return candidates.
+## Operations
 
-Operations and outputs under `AgentContext/Results/`:
+- `editorStatus`, `refreshAssets`
+- `sceneIndex`, `assetIndex`
+- `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`
+- `referenceSearch`, `compareObjects`, `descendantComponents`
+- `maintainArtifacts` for explicit pruning only
 
-- `editorStatus` -> `<id>.editor-status.json`
-- `refreshAssets` -> `<id>.refresh-assets.json`
-- `sceneIndex` -> `<id>.scene-objects.jsonl`, `<id>.scene-components.jsonl`
-- `assetIndex` -> `<id>.assets.jsonl`
-- `objectDetails` -> `<id>.object-details.json`
-- `assetDetails` -> `<id>.asset-details.json`
-- `prefabQuery` -> `<id>.prefab-objects.jsonl`
-- `prefabDetails` -> `<id>.prefab-details.json`
-- `referenceSearch` -> `<id>.references.json`
-- `compareObjects` -> `<id>.object-comparison.json`
-- `descendantComponents` -> `<id>.descendant-components.json`
+`editorStatus.capabilities` advertises request/output schemas, operations, core projections, adapter names/versions/categories/component types, component matching modes, feature flags, and provider warnings. Clients negotiate this record rather than requiring an exact exporter implementation version.
 
-Responses under `AgentContext/Responses/` echo the request and include request/start/completion timestamps, a request fingerprint, session/process identity, project path, success/error, exact output paths, and `outputs` metadata. Each output reports byte size, record count, and an advisory estimated context-token count. Counts include `hasMore`; `omitted` is exact after a complete scan and is otherwise accompanied by `hasMore: true`.
+## Artifacts, fingerprints, and provenance
 
-Before creating a request, require a matching `AgentContext/exporter-ready.json` preflight record from a live Unity process. This record proves the installed exporter compiled and its static initializer ran; it does not replace the fresh `editorStatus` idle barrier.
+`AgentContext/artifact-manifest.json` atomically catalogs request/operation/fingerprint, normalized project and content identities, Editor session, timestamps, response/result paths, sizes, status, provenance, supersession/shared-result data, and reference counts. Exporter writes and pruning share an exclusive lock.
 
-UnityEvent listener projection reads Unity's internal persistent-call property names. Treat warnings about a partial UnityEvent projection as a version-compatibility signal and preserve all other returned context.
+Fingerprints use `SHA256`, algorithm version `2`, over a property-order-independent canonical request (excluding `requestId`, applying defaults, sorting set-like projections/types/filters/roots, and including limits), normalized project identity, Unity/exporter/schema versions, Editor session, and operation content identities. Saved assets/scenes use Unity dependency hashes; dirty loaded scenes use a canonical live-object hash. Inputs are echoed for diagnosis.
 
-Create requests atomically: write a same-directory temporary file that does not end in `.request.json`, then rename it. Never reuse a request ID.
+Provenance is exactly:
+
+- `live`: newly exported from verified Editor state.
+- `cached`: exact fingerprint reused within the verified live Editor session.
+- `staleCached`: client-side offline fallback; never runtime-fresh.
+
+Responses include `requestedProjections`, `completedProjections`, `partialProjections`, and structured `projectionWarnings`. Provider failures affect only that adapter projection.
+
+## Explicit maintenance
+
+Nothing is pruned automatically. Submit `maintainArtifacts` with `maintenance.prune: true`; defaults are 30 retention days and 200 request groups. `dryRun` reports candidates without deleting them. Retained references protect shared result files; readiness data and active requests are never removed.
+
+```json
+{"schemaVersion":"2.1","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
+```
+
+Responses live under `AgentContext/Responses/` and echo timestamps, request, fingerprint/version/identity inputs, session/process/project data, provenance, output paths/metadata, counts, warnings, and errors. Open only exact `outputPaths`; never open a large JSONL result wholesale.
+
+If the schema is incompatible, pull the repository and run:
+
+```powershell
+& '<plugin>/skills/unity-scene-context/scripts/install-project.ps1' -ProjectRoot '<unity-project>' -Force
+```
+
+Then focus Unity, wait for compilation, and request a fresh `editorStatus`.

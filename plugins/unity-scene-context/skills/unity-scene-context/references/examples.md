@@ -1,70 +1,56 @@
 # Query examples
 
-Fresh status:
+Fresh capability/status barrier:
 
 ```json
-{"schemaVersion":"2.0","requestId":"status-20260715-01","operation":"editorStatus","query":{},"limits":{}}
+{"schemaVersion":"2.1","requestId":"status-01","operation":"editorStatus","query":{},"limits":{}}
 ```
 
-Scene discovery and bounded search:
+Compact object details (defaults to hierarchy, transform, and components):
 
 ```json
-{"schemaVersion":"2.0","requestId":"gameplay-scene-01","operation":"sceneIndex","query":{"scenePath":"Assets/Game/Scenes/Main.unity","componentTypeContains":"Narration"},"limits":{"maxResults":2000}}
+{"schemaVersion":"2.1","requestId":"object-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"limits":{"maxSerializedNodes":1200}}
 ```
 
-```powershell
-rg -n -m 20 'NarrationCue|NarrationAudioPlayer' 'AgentContext/Results/gameplay-scene-01.scene-components.jsonl'
-rg -n -m 20 'Control Panel' 'AgentContext/Results/gameplay-scene-01.scene-objects.jsonl'
-```
-
-Focused object:
+Explicit Inspector/reference projections:
 
 ```json
-{"schemaVersion":"2.0","requestId":"object-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"limits":{"maxSerializedNodes":1200,"maxArrayElements":24}}
+{"schemaVersion":"2.1","requestId":"inspector-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","indexedPath":"0/2","include":["hierarchy","components","serializedFields","references","events"]},"limits":{"maxSerializedNodes":2000,"maxArrayElements":24}}
 ```
 
-Asset index:
+Deterministic scene-to-prefab comparison with tolerance and truncation:
 
 ```json
-{"schemaVersion":"2.0","requestId":"assets-01","operation":"assetIndex","query":{"assetRoots":["Assets/Game"],"assetFilters":["t:ScriptableObject","t:AudioClip"],"pathContains":"Narration"},"limits":{"maxResults":500}}
+{"schemaVersion":"2.1","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","absoluteTolerance":0.00001,"relativeTolerance":0.00001,"include":["hierarchy","transform","components","physics","references"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxResults":500}}
 ```
 
-Prefab child query/details:
+Assignable descendant/interface search (inactive objects and disabled components are included; missing scripts are reported separately):
 
 ```json
-{"schemaVersion":"2.0","requestId":"prefab-query-01","operation":"prefabQuery","query":{"assetPath":"Assets/Game/Prefabs/Example.prefab","componentTypeContains":"AudioSource"},"limits":{"maxResults":500}}
+{"schemaVersion":"2.1","requestId":"components-01","operation":"descendantComponents","query":{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider","Game.IInteractable"],"componentScope":"rootAndDescendants","componentMatchMode":"assignable"},"limits":{"maxResults":500,"maxHierarchyDepth":16}}
 ```
+
+Custom adapter projection (only when advertised by `editorStatus`):
 
 ```json
-{"schemaVersion":"2.0","requestId":"prefab-child-01","operation":"prefabDetails","query":{"assetPath":"Assets/Game/Prefabs/Example.prefab","indexedPath":"0/2/1"},"limits":{"maxSerializedNodes":1000}}
+{"schemaVersion":"2.1","requestId":"xri-01","operation":"objectDetails","query":{"assetPath":"Assets/Game/Prefabs/Grab.prefab","indexedPath":"0","include":["hierarchy","components","xri.interactable"]},"limits":{}}
 ```
 
-Reference search:
+Explicit dry-run prune with locked defaults:
 
 ```json
-{"schemaVersion":"2.0","requestId":"refs-01","operation":"referenceSearch","query":{"scenePath":"Assets/Game/Scenes/Main.unity","targetAssetPath":"Assets/Game/Data/Narration.asset","fieldPathContains":"cue"},"limits":{"maxResults":100,"maxSerializedNodes":20000}}
+{"schemaVersion":"2.1","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
 ```
 
-Selective detail projection:
-
-```json
-{"schemaVersion":"2.0","requestId":"physics-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-...","include":["hierarchy","transform","components","physics","events"]},"limits":{"maxSerializedNodes":500}}
-```
-
-Independent scene/prefab comparison:
-
-```json
-{"schemaVersion":"2.0","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","include":["hierarchy","transform","components","physics","events","references","prefabOverrides"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxSerializedNodes":2000,"maxResults":500}}
-```
-
-Rooted physics/component search:
-
-```json
-{"schemaVersion":"2.0","requestId":"colliders-01","operation":"descendantComponents","query":{"scenePath":"Assets/Game/Scenes/Main.unity","rootGlobalObjectId":"GlobalObjectId_V1-...","componentTypes":["UnityEngine.Collider"],"componentScope":"rootAndDescendants"},"limits":{"maxResults":500,"maxHierarchyDepth":16}}
-```
-
-For the PowerShell wrapper, pass the query and limits as JSON strings:
+PowerShell helper:
 
 ```powershell
 & .\scripts\invoke-agent-context.ps1 -Operation descendantComponents -ProjectRoot C:\Game\MyProject -QueryJson '{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider"]}'
+& .\scripts\invoke-agent-context.ps1 -Operation maintainArtifacts -ProjectRoot C:\Game\MyProject -PruneArtifacts -PruneDryRun
+```
+
+Search JSONL results with a bound, never wholesale:
+
+```powershell
+rg -n -m 20 'NarrationCue|AudioSource' 'AgentContext/Results/<request>.scene-components.jsonl'
 ```

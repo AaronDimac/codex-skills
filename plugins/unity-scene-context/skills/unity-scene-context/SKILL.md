@@ -13,7 +13,7 @@ Complete this preflight before creating any request:
 
 1. Require Windows. Stop and explain that this workflow does not support other operating systems.
 2. Find the Unity project root containing `Assets/` and `ProjectSettings/`. A repository may contain the Unity project in a nested directory; use the directory that directly contains both required folders, not an outer repository root.
-3. Confirm both exporter sources exist under `Assets/Editor/AgentContext/`: `AgentSceneSnapshotExporter.cs` and `AgentSceneSnapshotExporter.Discovery.cs`.
+3. Confirm all exporter sources exist under `Assets/Editor/AgentContext/`: `AgentSceneSnapshotExporter.cs`, `AgentSceneSnapshotExporter.Discovery.cs`, `AgentSceneSnapshotExporter.Artifacts.cs`, and `AgentContextProjectionProvider.cs`.
    - Check each absolute path directly with PowerShell `Test-Path -LiteralPath <path> -PathType Leaf`.
    - Do not use `rg`, `rg --files`, Git status, or another Git-aware file listing for this check. The project installer intentionally adds the exporter directory to Git's local exclude file, so those commands can hide files that physically exist.
    - Treat a source as missing only when the direct `Test-Path` check returns false.
@@ -22,7 +22,7 @@ Complete this preflight before creating any request:
      - Require that resolved installer path to exist. If it does not, stop and report that the skill installation is incomplete.
      - Give the user this exact command with absolute paths: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<installer-path>" -ProjectRoot "<project-root>"`. Run it only when the user asked to install or set up the exporter; otherwise ask the user to run or authorize it.
      - Repeat the direct `Test-Path` source check after installation. Do not continue if either source is still missing.
-4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and its exporter version to match the source exporter's `ExporterVersion`. When using the watcher, also require its process ID to identify a running Unity Editor process.
+4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and schema `2.1`; negotiate implementation details from a fresh `editorStatus.capabilities` response. When using the watcher, also require its process ID to identify a running Unity Editor process.
 5. If the ready file is absent, stale, or mismatched, ask the user to keep Unity open and click or focus the Editor once. Wait for Unity to finish compiling, then repeat the preflight. Do not create a request until the ready file proves the exporter compiled and loaded.
 
 The first activation may require this manual focus because Unity can defer refresh or compilation while the agent works in the background. Later requests normally run without it.
@@ -43,9 +43,9 @@ Write requests atomically as `AgentContext/Requests/<requestId>.request.json`. U
 
 Read [references/request-contract.md](references/request-contract.md) before creating a request. Read [references/examples.md](references/examples.md) for operation examples and bounded `rg` commands. Read [references/troubleshooting.md](references/troubleshooting.md) only for failures, stale status, compilation, or missing responses.
 
-Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIndex`, `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, and `descendantComponents`.
+Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIndex`, `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, `descendantComponents`, and explicit `maintainArtifacts` pruning.
 
-For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper. It discovers a nested Unity root, validates the live exporter, creates unique atomic envelopes, performs the fresh status barrier, waits for the response, and returns concise output metadata. Pass `-AllowCached` only when inspection of a non-runtime-fresh result is acceptable; cached responses are labeled explicitly.
+For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper. It discovers a nested Unity root, negotiates schema/capabilities, creates unique atomic envelopes, performs the fresh status barrier, waits for the response, and returns concise output metadata. Pass `-AllowCached` only when inspection of a non-runtime-fresh result is acceptable; offline fallback is always labeled `staleCached`.
 
 ## Preserve project state
 
@@ -55,7 +55,7 @@ For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper
 - Apply explicit roots and filters before result limits. Treat an invalid explicit asset root as an error; never broaden it to all `Assets`.
 - Reject every scene, prefab, asset, root, or reference-target path outside `Assets/`, including `Packages/`.
 - Increase limits only after a response reports omissions, `hasMore`, or truncation warnings.
-- Use `include` projections (`hierarchy`, `transform`, `components`, `physics`, `events`, `references`, `rendering`, `serializedFields`, and `prefabOverrides`) when complete Inspector serialization is unnecessary. Omit `include` to preserve complete detail behavior.
+- Omit `include` for the compact `hierarchy`, `transform`, and `components` default. Request `serializedFields`, `references`, physics/rendering/events, prefab overrides, `all`, or advertised adapter projections explicitly.
 - Use `compareObjects` for a compact diff between independently resolved scene or prefab targets. It compares selected targets by default; set `compareScope` to `subtree` for a bounded relative-indexed-path hierarchy comparison.
 - Use `descendantComponents` with `componentTypes` and `rootGlobalObjectId`, `rootIndexedPath`, or `rootPath`. The default scope includes the root; set `componentScope` to `descendants` to exclude it.
 

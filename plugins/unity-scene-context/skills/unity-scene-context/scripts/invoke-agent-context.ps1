@@ -13,11 +13,22 @@ param(
 
     [int]$TimeoutSeconds = 60,
 
-    [switch]$AllowCached
+    [switch]$AllowCached,
+
+    [switch]$PruneArtifacts,
+
+    [switch]$PruneDryRun,
+
+    [int]$RetentionDays = 30,
+
+    [int]$MaxRequestGroups = 200
 )
 
 $ErrorActionPreference = 'Stop'
-$expectedExporterVersion = '2.1.0'
+$requiredSchemaVersion = '2.1'
+if (($PruneArtifacts -or $PruneDryRun) -and $Operation -ne 'maintainArtifacts') { throw '-PruneArtifacts and -PruneDryRun require -Operation maintainArtifacts.' }
+if ($Operation -eq 'maintainArtifacts' -and -not $PruneArtifacts) { throw 'Artifact maintenance deletes nothing unless -PruneArtifacts is explicitly set.' }
+if ($Operation -eq 'maintainArtifacts' -and $AllowCached) { throw 'Artifact maintenance requires a live exporter and cannot use -AllowCached.' }
 
 function ConvertTo-NormalizedPath {
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -96,7 +107,7 @@ function Get-ContextDirectories {
 function Assert-ExporterReady {
     param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)]$Directories)
     $sourceDirectory = Join-Path $Root 'Assets\Editor\AgentContext'
-    foreach ($source in @('AgentSceneSnapshotExporter.cs', 'AgentSceneSnapshotExporter.Discovery.cs')) {
+    foreach ($source in @('AgentSceneSnapshotExporter.cs', 'AgentSceneSnapshotExporter.Discovery.cs', 'AgentSceneSnapshotExporter.Artifacts.cs', 'AgentContextProjectionProvider.cs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sourceDirectory $source) -PathType Leaf)) {
             throw "Unity exporter source is missing: $(Join-Path $sourceDirectory $source)"
         }
@@ -110,8 +121,8 @@ function Assert-ExporterReady {
     if ((ConvertTo-NormalizedPath $ready.projectPath) -ne (ConvertTo-NormalizedPath $Root)) {
         throw "Exporter readiness belongs to a different project: $($ready.projectPath)"
     }
-    if ($ready.exporterVersion -ne $expectedExporterVersion) {
-        throw "Exporter version mismatch; expected $expectedExporterVersion but found $($ready.exporterVersion)."
+    if ($ready.schemaVersion -ne $requiredSchemaVersion) {
+        throw "Exporter schema mismatch; this client requires $requiredSchemaVersion but found $($ready.schemaVersion). Pull the repository and run install-project.ps1 -Force, then let Unity compile."
     }
     try { Get-Process -Id ([int]$ready.editorProcessId) -ErrorAction Stop | Out-Null }
     catch { throw "The Editor process from exporter-ready.json is not running; cached data may be used only with -AllowCached." }
@@ -152,6 +163,16 @@ function Invoke-LiveEnvelope {
     $responsePath = Join-Path $Directories.Responses ($Envelope.requestId + '.response.json')
     Write-AtomicJson -Path $requestPath -Value $Envelope
     return Wait-Response -Path $responsePath -Seconds $Seconds
+}
+
+function Assert-CapabilityRecord {
+    param([Parameter(Mandatory = $true)]$StatusDetails, [Parameter(Mandatory = $true)][string]$RequestedOperation)
+    if ($null -eq $StatusDetails.capabilities -or $requiredSchemaVersion -notin @($StatusDetails.capabilities.supportedRequestSchemas)) {
+        throw "Exporter capabilities are schema-incompatible. Pull the repository and run install-project.ps1 -Force, then let Unity compile."
+    }
+    if ($RequestedOperation -notin @($StatusDetails.capabilities.operations)) {
+        throw "The live exporter does not advertise operation '$RequestedOperation'. Reinstall/update the project exporter."
+    }
 }
 
 function Test-JsonSubset {
@@ -205,11 +226,17 @@ $limits = Read-JsonObject -Json $LimitsJson -Name 'LimitsJson'
 $root = Resolve-UnityProjectRoot -ExplicitRoot $ProjectRoot -SearchStart $StartPath
 $directories = Get-ContextDirectories -Root $root
 $envelope = [ordered]@{
-    schemaVersion = '2.0'
+    schemaVersion = $requiredSchemaVersion
     requestId = New-RequestId
     operation = $Operation
     query = $query
     limits = $limits
+    maintenance = [ordered]@{
+        prune = [bool]$PruneArtifacts
+        dryRun = [bool]$PruneDryRun
+        retentionDays = $RetentionDays
+        maxRequestGroups = $MaxRequestGroups
+    }
 }
 
 $ready = $null
@@ -223,13 +250,13 @@ catch {
     $cachedResponse = $cached[0].Response
     $exported = [DateTime]::Parse($cachedResponse.completedAtUtc).ToUniversalTime()
     $freshness = [pscustomobject]@{
-        kind = 'cached'
+        kind = 'staleCached'
         runtimeFresh = $false
         projectPath = $root
         editorSessionId = $cachedResponse.editorSessionId
         exportedAtUtc = $cachedResponse.completedAtUtc
         ageSeconds = [int]((Get-Date).ToUniversalTime().Subtract($exported).TotalSeconds)
-        note = 'Cached result is suitable for inspection but is not runtime-fresh.'
+        note = 'Offline cache fallback is unverifiable and is never runtime-fresh.'
     }
     New-Summary -Response $cachedResponse -ResponsePath $cached.Path -Freshness $freshness
     return
@@ -237,7 +264,7 @@ catch {
 
 if ($Operation -ne 'editorStatus') {
     $statusEnvelope = [ordered]@{
-        schemaVersion = '2.0'
+        schemaVersion = $requiredSchemaVersion
         requestId = New-RequestId
         operation = 'editorStatus'
         query = [pscustomobject]@{}
@@ -248,6 +275,7 @@ if ($Operation -ne 'editorStatus') {
     $statusOutput = $status.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
     if ($statusOutput) {
         $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
+        Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
         if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
             throw 'Unity Editor is not idle; wait for compilation/update/play mode to finish and retry.'
         }
@@ -257,12 +285,19 @@ if ($Operation -ne 'editorStatus') {
 $response = Invoke-LiveEnvelope -Directories $directories -Envelope $envelope -Seconds $TimeoutSeconds
 $responsePath = Join-Path $directories.Responses ($envelope.requestId + '.response.json')
 if (-not $response.success) {
-    New-Summary -Response $response -ResponsePath $responsePath -Freshness ([pscustomobject]@{ kind = 'live'; runtimeFresh = $true; projectPath = $root; editorSessionId = $response.editorSessionId; exportedAtUtc = $response.completedAtUtc })
+    New-Summary -Response $response -ResponsePath $responsePath -Freshness ([pscustomobject]@{ kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }; runtimeFresh = $true; projectPath = $root; editorSessionId = $response.editorSessionId; exportedAtUtc = $response.completedAtUtc })
     throw "Unity request failed: $($response.error.message)"
 }
 
+if ($Operation -eq 'editorStatus') {
+    $statusOutput = $response.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
+    if (-not $statusOutput) { throw 'The editorStatus response did not provide an editor-status output.' }
+    $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
+    Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
+}
+
 $freshness = [pscustomobject]@{
-    kind = 'live'
+    kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }
     runtimeFresh = $true
     projectPath = $root
     editorSessionId = $response.editorSessionId

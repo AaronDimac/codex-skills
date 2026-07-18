@@ -1,20 +1,22 @@
 # Troubleshooting
 
-- Missing `exporter-ready.json`: confirm both exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record appears and matches the project, exporter version, and live Unity process.
-- Exporter reported missing but installed: resolve the nested Unity project root, then check both absolute source paths with `Test-Path -LiteralPath`. Do not infer absence from `rg`, `rg --files`, or Git status because the installer intentionally places `Assets/Editor/AgentContext/` in Git's local exclude file.
+- Missing `exporter-ready.json`: confirm all four exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record matches the project, schema, and live Unity process.
+- Exporter reported missing but installed: resolve the nested Unity project root, then check all absolute source paths with `Test-Path -LiteralPath`. Do not infer absence from `rg`, `rg --files`, or Git status because the installer intentionally places `Assets/Editor/AgentContext/` in Git's local exclude file.
 - Exporter compile errors: inspect Unity's Console or Editor log. The practical API baseline is Unity 2019.4 LTS, but this exporter has only been demonstrated on Unity 6.
-- No response: confirm filename/envelope IDs match, schema is `2.0`, and the operation exists. The watcher pauses during compilation/update.
+- No response: confirm filename/envelope IDs match, schema is `2.1`, and the operation exists. The watcher pauses during compilation/update.
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor.
 - `invalid_asset_root`: correct the explicit root. Do not silently broaden the search.
 - `ambiguous_object`: retry with a candidate `globalObjectId` or `indexedPath`.
 - `object_not_found`: refresh the scene/prefab index because names and paths can change.
-- `unsupported_schema`: rewrite for v2; there is no v1 compatibility.
+- `unsupported_schema`: pull the repository and run `install-project.ps1 -Force`, then let Unity compile. Schema 2.0 is intentionally rejected.
+- `artifact_lock_timeout`: wait for the active export/prune to finish; do not delete the lock file while Unity is processing.
+- Prune removed nothing: `maintainArtifacts` requires `maintenance.prune: true`; dry runs intentionally delete nothing.
 - Exact `omitted > 0`: raise `maxResults` only if needed.
 - `hasMore: true`: raise the relevant global budget and retry the focused request.
 - If Unity is closed, use batch mode. If the project is already open, use the watcher.
 - Partial UnityEvent projection: report the warning. UnityEvent extraction depends on internal serialized property names that can differ by Unity version; other context remains usable.
 - `invalid_projection`, `invalid_component_scope`, or `invalid_compare_scope`: correct the request enum values listed in `request-contract.md`.
-- `invoke-agent-context.ps1` reports cached output: Unity was not proven live/idle. Treat the result as inspection-only and rerun without `-AllowCached` when runtime freshness matters.
+- `staleCached`: Unity was not proven live/idle. Treat the result as inspection-only and rerun without `-AllowCached` when runtime freshness matters. Live-session exact reuse is separately labeled `cached`.
 - Output metadata reports estimated context tokens before the result is opened. Use projections or lower limits when the estimate is larger than the available context budget.
 - `invalid_asset_path`, `invalid_asset_root`, or `invalid_scene_path`: use a path under `Assets/`. `Packages/` and other project folders are intentionally unsupported.
 

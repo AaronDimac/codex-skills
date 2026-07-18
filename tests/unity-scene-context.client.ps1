@@ -14,18 +14,44 @@ function Assert-True {
     if (-not $Condition) { throw "Assertion failed: $Message" }
 }
 
+function Start-FakeExporter {
+    param([string]$Root, [int]$RequestCount, [string]$TargetProvenance = 'live')
+    return Start-Job -ArgumentList $Root, $RequestCount, $TargetProvenance -ScriptBlock {
+        param($project, $count, $targetProvenance)
+        $handled = @{}
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while ($handled.Count -lt $count -and [DateTime]::UtcNow -lt $deadline) {
+            foreach ($path in @(Get-ChildItem -LiteralPath (Join-Path $project 'AgentContext\Requests') -Filter '*.request.json' -File -ErrorAction SilentlyContinue)) {
+                if ($handled.ContainsKey($path.FullName)) { continue }
+                try { $request = Get-Content -Raw -LiteralPath $path.FullName | ConvertFrom-Json } catch { continue }
+                $outputPaths = @()
+                if ($request.operation -eq 'editorStatus') {
+                    $output = Join-Path $project "AgentContext\Results\$($request.requestId).editor-status.json"
+                    [ordered]@{ schemaVersion = '2.1'; exporterVersion = 'fixture'; isCompiling = $false; isUpdating = $false; isPlaying = $false; capabilities = [ordered]@{ supportedRequestSchemas = @('2.1'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
+                    $outputPaths = @($output)
+                }
+                $provenance = if ($request.operation -eq 'editorStatus') { 'live' } else { $targetProvenance }
+                $now = [DateTime]::UtcNow.ToString('o')
+                [ordered]@{ schemaVersion = '2.1'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $PID; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
+                $handled[$path.FullName] = $true
+            }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+}
+
 New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'AgentContext\Responses') | Out-Null
 try {
     $request = [ordered]@{
-        schemaVersion = '2.0'
+        schemaVersion = '2.1'
         requestId = 'cached-01'
         operation = 'descendantComponents'
         query = [ordered]@{ scenePath = 'Assets/Fixture.unity'; rootPath = 'Root'; componentTypes = @('UnityEngine.Collider') }
         limits = [ordered]@{ maxResults = 50 }
     }
     $response = [ordered]@{
-        schemaVersion = '2.0'
-        exporterVersion = '2.1.0'
+        schemaVersion = '2.1'
+        exporterVersion = '2.2.0'
         request = $request
         requestedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
         startedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
@@ -47,14 +73,31 @@ try {
     $response | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $responsePath -Encoding UTF8
 
     $result = & $client -Operation descendantComponents -StartPath (Join-Path $testRoot 'nested') -AllowCached
-    Assert-True ($result.freshness.kind -eq 'cached') 'AllowCached must label a fallback as cached'
+    Assert-True ($result.freshness.kind -eq 'staleCached') 'AllowCached must label an offline fallback as staleCached'
     Assert-True (-not $result.freshness.runtimeFresh) 'Cached fallback must not claim runtime freshness'
     Assert-True ($result.editorSessionId -eq 'offline-session') 'Cached fallback must preserve session metadata'
     Assert-True ($result.projectPath -eq [System.IO.Path]::GetFullPath($projectRoot)) 'Nested root discovery must select the cached project'
 
+    $sourceDirectory = Join-Path $projectRoot 'Assets\Editor\AgentContext'
+    New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'AgentContext\Requests'), (Join-Path $projectRoot 'AgentContext\Results') | Out-Null
+    foreach ($name in @('AgentSceneSnapshotExporter.cs','AgentSceneSnapshotExporter.Discovery.cs','AgentSceneSnapshotExporter.Artifacts.cs','AgentContextProjectionProvider.cs')) { Set-Content -LiteralPath (Join-Path $sourceDirectory $name) -Value '// fixture' }
+    [ordered]@{ schemaVersion='2.1'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
+
+    $liveJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
+    $liveResult = & $client -Operation editorStatus -ProjectRoot $projectRoot
+    Wait-Job $liveJob | Out-Null; Remove-Job $liveJob
+    Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+
+    $cachedJob = Start-FakeExporter -Root $projectRoot -RequestCount 2 -TargetProvenance cached
+    $cachedLiveResult = & $client -Operation descendantComponents -ProjectRoot $projectRoot
+    Wait-Job $cachedJob | Out-Null; Remove-Job $cachedJob
+    Assert-True ($cachedLiveResult.freshness.kind -eq 'cached') 'An exact reuse in a verified live session must be cached'
+
     $failed = $false
-    try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $true }
-    Assert-True $failed 'Live-only requests must fail when no ready Editor exists'
+    (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
+    try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $_.Exception.Message -match 'install-project.ps1 -Force' }
+    Assert-True $failed 'Schema mismatch must provide actionable forced reinstall guidance'
     Write-Host "Unity Scene Context client tests passed ($script:assertions assertions)."
 }
 finally {
