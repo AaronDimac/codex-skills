@@ -1,7 +1,7 @@
 {
   "name": "unity-scene-context",
-  "version": "2.0.0+codex.20260716165450",
-  "description": "Windows-only, read-only Unity scene, prefab, asset, Inspector, and reference queries for Assets content.",
+  "version": "2.1.0+codex.20260718213143",
+  "description": "Windows-only, read-only Unity scene, prefab, asset, Inspector, comparison, physics-component, and reference queries for Assets content.",
   "author": {
     "name": "Aaron Dimac",
     "url": "https://github.com/AaronDimac"
@@ -17,17 +17,18 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Unity Scene Context",
-    "shortDescription": "Query Unity Assets context without reading large YAML files.",
-    "longDescription": "On Windows, search compact JSONL indexes and request focused, bounded details for Unity scenes, objects, prefabs, assets, Inspector fields, UnityEvents, and references under Assets/.",
+    "shortDescription": "Compare and query Unity Assets context without reading large YAML files.",
+    "longDescription": "On Windows, search compact JSONL indexes and request focused, projected details, cross-scene/prefab comparisons, descendant component searches, UnityEvents, and references under Assets/.",
     "developerName": "Aaron Dimac",
     "category": "Developer Tools",
     "capabilities": [
       "Read"
     ],
     "defaultPrompt": [
-      "Find a Unity object and inspect its configured fields.",
-      "Show which scene objects use a component.",
-      "Inspect a prefab child without opening prefab YAML."
+      "Compare two Unity objects and show only meaningful differences.",
+      "Find all colliders or custom components below a scene or prefab root.",
+      "Inspect projected prefab or scene details without opening YAML.",
+      "Invoke a bounded Unity query through the PowerShell request client."
     ]
   }
 }

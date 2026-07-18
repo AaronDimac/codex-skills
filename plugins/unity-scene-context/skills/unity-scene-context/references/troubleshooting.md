@@ -13,6 +13,9 @@
 - `hasMore: true`: raise the relevant global budget and retry the focused request.
 - If Unity is closed, use batch mode. If the project is already open, use the watcher.
 - Partial UnityEvent projection: report the warning. UnityEvent extraction depends on internal serialized property names that can differ by Unity version; other context remains usable.
+- `invalid_projection`, `invalid_component_scope`, or `invalid_compare_scope`: correct the request enum values listed in `request-contract.md`.
+- `invoke-agent-context.ps1` reports cached output: Unity was not proven live/idle. Treat the result as inspection-only and rerun without `-AllowCached` when runtime freshness matters.
+- Output metadata reports estimated context tokens before the result is opened. Use projections or lower limits when the estimate is larger than the available context budget.
 - `invalid_asset_path`, `invalid_asset_root`, or `invalid_scene_path`: use a path under `Assets/`. `Packages/` and other project folders are intentionally unsupported.
 
 Non-active scenes are loaded additively and closed without saving. If loaded/active/dirty scene state changes, stop and report it; never save scenes to repair exporter behavior.

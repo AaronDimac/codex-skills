@@ -43,7 +43,9 @@ Write requests atomically as `AgentContext/Requests/<requestId>.request.json`. U
 
 Read [references/request-contract.md](references/request-contract.md) before creating a request. Read [references/examples.md](references/examples.md) for operation examples and bounded `rg` commands. Read [references/troubleshooting.md](references/troubleshooting.md) only for failures, stale status, compilation, or missing responses.
 
-Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIndex`, `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, and `referenceSearch`.
+Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIndex`, `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, and `descendantComponents`.
+
+For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper. It discovers a nested Unity root, validates the live exporter, creates unique atomic envelopes, performs the fresh status barrier, waits for the response, and returns concise output metadata. Pass `-AllowCached` only when inspection of a non-runtime-fresh result is acceptable; cached responses are labeled explicitly.
 
 ## Preserve project state
 
@@ -53,6 +55,9 @@ Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `assetIn
 - Apply explicit roots and filters before result limits. Treat an invalid explicit asset root as an error; never broaden it to all `Assets`.
 - Reject every scene, prefab, asset, root, or reference-target path outside `Assets/`, including `Packages/`.
 - Increase limits only after a response reports omissions, `hasMore`, or truncation warnings.
+- Use `include` projections (`hierarchy`, `transform`, `components`, `physics`, `events`, `references`, `rendering`, `serializedFields`, and `prefabOverrides`) when complete Inspector serialization is unnecessary. Omit `include` to preserve complete detail behavior.
+- Use `compareObjects` for a compact diff between independently resolved scene or prefab targets. It compares selected targets by default; set `compareScope` to `subtree` for a bounded relative-indexed-path hierarchy comparison.
+- Use `descendantComponents` with `componentTypes` and `rootGlobalObjectId`, `rootIndexedPath`, or `rootPath`. The default scope includes the root; set `componentScope` to `descendants` to exclude it.
 
 ## Verify the Editor
 

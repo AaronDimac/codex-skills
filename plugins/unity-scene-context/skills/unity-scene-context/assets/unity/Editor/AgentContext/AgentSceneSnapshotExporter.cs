@@ -6,6 +6,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEditor.SceneManagement;
@@ -19,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "2.0";
-        private const string ExporterVersion = "2.0.0";
+        private const string ExporterVersion = "2.1.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -172,7 +174,35 @@ namespace AgentContext.Editor
 
             request.query = request.query ?? new RequestQuery();
             request.limits = request.limits ?? new RequestLimits();
+            ValidateQueryOptions(request.query);
             return request;
+        }
+
+        private static void ValidateQueryOptions(RequestQuery query)
+        {
+            if (query.include != null)
+            {
+                string[] allowed = { "hierarchy", "transform", "components", "components.type", "physics", "components.collider", "events", "components.unityEvents", "references", "components.references", "rendering", "components.rendering", "serializedFields", "components.serializedFields", "prefabOverrides" };
+                string invalid = query.include.FirstOrDefault(value => string.IsNullOrWhiteSpace(value) || !allowed.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)));
+                if (!string.IsNullOrEmpty(invalid))
+                {
+                    throw new AgentRequestException("invalid_projection", "Unsupported include projection: " + invalid);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.componentScope)
+                && !string.Equals(query.componentScope, "rootAndDescendants", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(query.componentScope, "descendants", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AgentRequestException("invalid_component_scope", "componentScope must be rootAndDescendants or descendants.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.compareScope)
+                && !string.Equals(query.compareScope, "target", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(query.compareScope, "subtree", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new AgentRequestException("invalid_compare_scope", "compareScope must be target or subtree.");
+            }
         }
 
         private static void ValidateRequestId(string requestId)
@@ -229,6 +259,7 @@ namespace AgentContext.Editor
             {
                 context.response.completedAtUtc = DateTime.UtcNow.ToString("o");
                 context.response.outputPaths = context.outputPaths.ToArray();
+                context.response.outputs = CreateOutputMetadata(context.outputPaths);
                 context.response.warnings = context.warnings.ToArray();
                 AtomicWriteJson(responsePath, context.response, false);
             }
@@ -264,6 +295,12 @@ namespace AgentContext.Editor
                     break;
                 case "referenceSearch":
                     WithRequestedScene(context.request.query.scenePath, scene => ExportReferenceSearch(context, scene));
+                    break;
+                case "compareObjects":
+                    ExportObjectComparison(context);
+                    break;
+                case "descendantComponents":
+                    ExportDescendantComponents(context);
                     break;
                 default:
                     throw new AgentRequestException("unsupported_operation", "Unsupported operation: " + context.request.operation);
@@ -521,6 +558,29 @@ namespace AgentContext.Editor
             AtomicWriteText(path, content);
         }
 
+        private static OutputInfo[] CreateOutputMetadata(IEnumerable<string> paths)
+        {
+            return paths.Select(path =>
+            {
+                long bytes = File.Exists(path) ? new FileInfo(path).Length : 0L;
+                int records = 0;
+                if (bytes > 0)
+                {
+                    records = path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+                        ? File.ReadLines(path).Count(line => !string.IsNullOrWhiteSpace(line))
+                        : 1;
+                }
+
+                return new OutputInfo
+                {
+                    path = path,
+                    byteSize = bytes,
+                    recordCount = records,
+                    estimatedContextTokens = (int)Math.Min(int.MaxValue, Math.Max(0L, (bytes + 3L) / 4L))
+                };
+            }).ToArray();
+        }
+
         private static void AtomicWriteText(string path, string content)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -614,6 +674,28 @@ namespace AgentContext.Editor
             return File.Exists(path) ? File.GetCreationTimeUtc(path) : DateTime.UtcNow;
         }
 
+        private static string GetRequestFingerprint(RequestEnvelope request)
+        {
+            if (request == null)
+            {
+                return string.Empty;
+            }
+
+            var canonical = new RequestEnvelope
+            {
+                schemaVersion = request.schemaVersion,
+                requestId = string.Empty,
+                operation = request.operation,
+                query = request.query,
+                limits = request.limits
+            };
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(canonical, false));
+            using (SHA256 sha = SHA256.Create())
+            {
+                return string.Concat(sha.ComputeHash(bytes).Select(value => value.ToString("x2", CultureInfo.InvariantCulture)).ToArray());
+            }
+        }
+
         private static void TryDeleteRequest(string path)
         {
             try
@@ -664,6 +746,7 @@ namespace AgentContext.Editor
                 requestedAtUtc = requestedAtUtc.ToString("o"),
                 startedAtUtc = startedAtUtc.ToString("o"),
                 completedAtUtc = string.Empty,
+                requestFingerprint = GetRequestFingerprint(request),
                 editorSessionId = EditorSessionId,
                 editorProcessId = Process.GetCurrentProcess().Id,
                 projectPath = Directory.GetParent(Application.dataPath).FullName,
@@ -672,6 +755,7 @@ namespace AgentContext.Editor
                 success = false,
                 error = null,
                 outputPaths = new string[0],
+                outputs = new OutputInfo[0],
                 counts = new CountInfo(),
                 warnings = new string[0]
             };
@@ -720,6 +804,23 @@ namespace AgentContext.Editor
             public string rootPath;
             public string targetAssetPath;
             public string targetGlobalObjectId;
+            public string[] include;
+            public string[] componentTypes;
+            public string componentScope;
+            public string compareScope;
+            public CompareTarget left;
+            public CompareTarget right;
+        }
+
+        [Serializable]
+        private sealed class CompareTarget
+        {
+            public string scenePath;
+            public string assetPath;
+            public string globalObjectId;
+            public string indexedPath;
+            public string objectPath;
+            public string objectName;
         }
 
         [Serializable]
@@ -730,6 +831,7 @@ namespace AgentContext.Editor
             public int maxNestingDepth;
             public int maxArrayElements;
             public int maxStringLength;
+            public int maxHierarchyDepth;
         }
 
         [Serializable]
@@ -741,6 +843,7 @@ namespace AgentContext.Editor
             public string requestedAtUtc;
             public string startedAtUtc;
             public string completedAtUtc;
+            public string requestFingerprint;
             public string editorSessionId;
             public int editorProcessId;
             public string projectPath;
@@ -749,8 +852,18 @@ namespace AgentContext.Editor
             public bool success;
             public ErrorInfo error;
             public string[] outputPaths;
+            public OutputInfo[] outputs;
             public CountInfo counts;
             public string[] warnings;
+        }
+
+        [Serializable]
+        private sealed class OutputInfo
+        {
+            public string path;
+            public long byteSize;
+            public int recordCount;
+            public int estimatedContextTokens;
         }
 
         [Serializable]

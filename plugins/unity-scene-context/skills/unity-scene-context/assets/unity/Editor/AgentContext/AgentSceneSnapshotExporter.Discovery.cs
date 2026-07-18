@@ -182,6 +182,8 @@ namespace AgentContext.Editor
         private static SceneComponentIndexLine CreateSceneComponentLine(GameObject owner, Component component, Scene scene, string sceneGuid)
         {
             Behaviour behaviour = component as Behaviour;
+            Collider colliderState = component as Collider;
+            Renderer rendererState = component as Renderer;
             return new SceneComponentIndexLine
             {
                 schemaVersion = SchemaVersion,
@@ -195,8 +197,8 @@ namespace AgentContext.Editor
                 componentGlobalObjectId = component == null ? string.Empty : GetStableId(component, sceneGuid),
                 componentType = component == null ? "Missing Script" : component.GetType().FullName,
                 scriptPath = component == null ? string.Empty : GetScriptPath(component),
-                hasEnabledState = behaviour != null,
-                enabled = behaviour != null && behaviour.enabled,
+                hasEnabledState = behaviour != null || colliderState != null || rendererState != null,
+                enabled = behaviour != null ? behaviour.enabled : colliderState != null ? colliderState.enabled : rendererState != null && rendererState.enabled,
                 prefabSourcePath = GetPrefabSourcePath(owner)
             };
         }
@@ -308,7 +310,7 @@ namespace AgentContext.Editor
             string sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
             GameObject gameObject = ResolveSceneObject(scene, context.request.query);
             BudgetState budget = new BudgetState(context.request.limits, context);
-            ObjectDetailsResult result = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget);
+            ObjectDetailsResult result = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget, context.request.query);
             string path = RegisterResult(context, "object-details.json");
             AtomicWriteJson(path, result, false);
             context.response.counts.scanned = 1;
@@ -319,10 +321,15 @@ namespace AgentContext.Editor
 
         private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget)
         {
+            return CreateObjectDetails(gameObject, containerPath, containerGuid, budget, null);
+        }
+
+        private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget, RequestQuery query)
+        {
             var components = new List<ComponentDetails>();
             foreach (Component component in gameObject.GetComponents<Component>())
             {
-                components.Add(CreateComponentDetails(component, containerGuid, budget));
+                components.Add(CreateComponentDetails(component, containerGuid, budget, query));
             }
 
             return new ObjectDetailsResult
@@ -341,11 +348,50 @@ namespace AgentContext.Editor
                 prefabSourcePath = GetPrefabSourcePath(gameObject),
                 childCount = gameObject.transform.childCount,
                 components = components.ToArray(),
+                prefabOverrides = (IsCompleteProjection(query) || IncludesProjection(query, "prefabOverrides")) ? CreatePrefabOverrides(gameObject, containerGuid, budget) : new PrefabOverrideInfo[0],
                 limits = budget.Snapshot()
             };
         }
 
+        private static PrefabOverrideInfo[] CreatePrefabOverrides(GameObject gameObject, string containerGuid, BudgetState budget)
+        {
+            PropertyModification[] modifications;
+            try
+            {
+                modifications = PrefabUtility.GetPropertyModifications(gameObject) ?? new PropertyModification[0];
+            }
+            catch (Exception exception)
+            {
+                budget.Context.Warn("Could not inspect prefab overrides: " + exception.Message);
+                return new PrefabOverrideInfo[0];
+            }
+
+            var result = new List<PrefabOverrideInfo>();
+            foreach (PropertyModification modification in modifications)
+            {
+                if (!budget.TryConsumeNode())
+                {
+                    break;
+                }
+
+                result.Add(new PrefabOverrideInfo
+                {
+                    targetType = modification.target == null ? string.Empty : modification.target.GetType().FullName,
+                    propertyPath = modification.propertyPath,
+                    value = modification.value,
+                    reference = CreateReferenceForObject(modification.objectReference, containerGuid)
+                });
+            }
+
+            return result.ToArray();
+        }
+
         private static ComponentDetails CreateComponentDetails(Component component, string containerGuid, BudgetState budget)
+        {
+            return CreateComponentDetails(component, containerGuid, budget, null);
+        }
+
+        private static ComponentDetails CreateComponentDetails(Component component, string containerGuid, BudgetState budget, RequestQuery query)
         {
             if (component == null)
             {
@@ -361,14 +407,36 @@ namespace AgentContext.Editor
             }
 
             Behaviour behaviour = component as Behaviour;
-            Projection projection = CreateProjection(component);
+            Collider colliderState = component as Collider;
+            Renderer rendererState = component as Renderer;
+            bool complete = IsCompleteProjection(query);
+            bool includeComponents = complete || IncludesProjection(query, "components");
+            bool includePhysics = complete || IncludesProjection(query, "physics");
+            bool includeRendering = complete || IncludesProjection(query, "rendering");
+            bool includeTransform = complete || IncludesProjection(query, "transform");
+            bool includeSerialized = complete || IncludesProjection(query, "serializedFields") || IncludesProjection(query, "references");
+            bool includeEvents = complete || IncludesProjection(query, "events");
+            Projection projection = includeTransform && component is Transform || includePhysics && (component is Collider || component is Rigidbody || component is Collider2D || component is Rigidbody2D)
+                || includeRendering && component is Renderer
+                ? CreateProjection(component)
+                : new Projection { kind = includeComponents ? "metadata" : "omitted", values = new ProjectionValue[0] };
             var notes = new List<string>();
             List<SerializedField> fields = new List<SerializedField>();
             List<UnityEventListener> events = new List<UnityEventListener>();
-            if (component is MonoBehaviour)
+            if (component is MonoBehaviour && (includeSerialized || includeEvents))
             {
-                fields = SerializeFields(component, containerGuid, budget);
-                events = ExtractUnityEvents(component, containerGuid, budget);
+                if (includeSerialized)
+                {
+                    fields = SerializeFields(component, containerGuid, budget);
+                    if (!complete && IncludesProjection(query, "references") && !IncludesProjection(query, "serializedFields"))
+                    {
+                        fields = fields.Where(field => field.reference != null).ToList();
+                    }
+                }
+                if (includeEvents)
+                {
+                    events = ExtractUnityEvents(component, containerGuid, budget);
+                }
             }
             else if (projection.kind == "unsupported")
             {
@@ -380,11 +448,11 @@ namespace AgentContext.Editor
                 componentGlobalObjectId = GetStableId(component, containerGuid),
                 componentType = component.GetType().FullName,
                 scriptPath = GetScriptPath(component),
-                hasEnabledState = behaviour != null,
-                enabled = behaviour != null && behaviour.enabled,
+                hasEnabledState = behaviour != null || colliderState != null || rendererState != null,
+                enabled = behaviour != null ? behaviour.enabled : colliderState != null ? colliderState.enabled : rendererState != null && rendererState.enabled,
                 projection = projection,
-                summaryFields = fields.Where(IsMeaningfulSummaryField).ToArray(),
-                serializedFields = fields.ToArray(),
+                summaryFields = includeSerialized ? fields.Where(IsMeaningfulSummaryField).ToArray() : new SerializedField[0],
+                serializedFields = includeSerialized ? fields.ToArray() : new SerializedField[0],
                 unityEvents = events.ToArray(),
                 notes = notes.ToArray()
             };
@@ -403,6 +471,28 @@ namespace AgentContext.Editor
             }
 
             return field.value != "0" && field.value != "False" && field.value != "";
+        }
+
+        private static bool IsCompleteProjection(RequestQuery query)
+        {
+            return query == null || query.include == null || query.include.Length == 0;
+        }
+
+        private static bool IncludesProjection(RequestQuery query, string category)
+        {
+            return query != null && query.include != null && query.include.Any(item => string.Equals(NormalizeProjectionCategory(item), category, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string NormalizeProjectionCategory(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            if (string.Equals(value, "components.type", StringComparison.OrdinalIgnoreCase)) return "components";
+            if (string.Equals(value, "components.collider", StringComparison.OrdinalIgnoreCase)) return "physics";
+            if (string.Equals(value, "components.unityEvents", StringComparison.OrdinalIgnoreCase)) return "events";
+            if (string.Equals(value, "components.references", StringComparison.OrdinalIgnoreCase)) return "references";
+            if (string.Equals(value, "components.rendering", StringComparison.OrdinalIgnoreCase)) return "rendering";
+            if (string.Equals(value, "components.serializedFields", StringComparison.OrdinalIgnoreCase)) return "serializedFields";
+            return value;
         }
 
         private static Projection CreateProjection(Component component)
@@ -466,9 +556,36 @@ namespace AgentContext.Editor
             else if (component is Collider collider)
             {
                 kind = "physics";
+                Add(values, "enabled", collider.enabled);
                 Add(values, "isTrigger", collider.isTrigger);
                 Add(values, "material", DescribeObject(collider.sharedMaterial));
                 Add(values, "bounds", collider.bounds);
+                if (collider is BoxCollider box)
+                {
+                    Add(values, "shape", "Box");
+                    Add(values, "center", box.center);
+                    Add(values, "size", box.size);
+                }
+                else if (collider is SphereCollider sphere)
+                {
+                    Add(values, "shape", "Sphere");
+                    Add(values, "center", sphere.center);
+                    Add(values, "radius", sphere.radius);
+                }
+                else if (collider is CapsuleCollider capsule)
+                {
+                    Add(values, "shape", "Capsule");
+                    Add(values, "center", capsule.center);
+                    Add(values, "radius", capsule.radius);
+                    Add(values, "height", capsule.height);
+                    Add(values, "direction", capsule.direction);
+                }
+                else if (collider is MeshCollider mesh)
+                {
+                    Add(values, "shape", "Mesh");
+                    Add(values, "convex", mesh.convex);
+                    Add(values, "sharedMesh", DescribeObject(mesh.sharedMesh));
+                }
             }
             else if (component is Rigidbody2D rigidbody2D)
             {
@@ -480,6 +597,7 @@ namespace AgentContext.Editor
             else if (component is Collider2D collider2D)
             {
                 kind = "physics2D";
+                Add(values, "enabled", collider2D.enabled);
                 Add(values, "isTrigger", collider2D.isTrigger);
                 Add(values, "material", DescribeObject(collider2D.sharedMaterial));
                 Add(values, "bounds", collider2D.bounds);
@@ -645,7 +763,7 @@ namespace AgentContext.Editor
                 string guid = AssetDatabase.AssetPathToGUID(assetPath);
                 GameObject target = ResolveObject(TraverseHierarchy(root).ToList(), context.request.query, guid);
                 BudgetState budget = new BudgetState(context.request.limits, context);
-                ObjectDetailsResult result = CreateObjectDetails(target, assetPath, guid, budget);
+                ObjectDetailsResult result = CreateObjectDetails(target, assetPath, guid, budget, context.request.query);
                 string path = RegisterResult(context, "prefab-details.json");
                 AtomicWriteJson(path, result, false);
                 context.response.counts.scanned = 1;
@@ -657,6 +775,216 @@ namespace AgentContext.Editor
             {
                 PrefabUtility.UnloadPrefabContents(root);
             }
+        }
+
+        private static void ExportDescendantComponents(OperationContext context)
+        {
+            RequestQuery query = context.request.query;
+            if (query.componentTypes == null || query.componentTypes.Length == 0)
+            {
+                throw new AgentRequestException("missing_component_types", "componentTypes must contain at least one component type.");
+            }
+
+            Type[] requestedTypes = ResolveComponentTypes(query.componentTypes);
+            if (!string.IsNullOrWhiteSpace(query.assetPath))
+            {
+                string assetPath = RequirePrefabPath(query.assetPath);
+                GameObject prefabRoot = PrefabUtility.LoadPrefabContents(assetPath);
+                try
+                {
+                    ExportDescendantComponentsInContainer(context, query, requestedTypes, TraverseHierarchy(prefabRoot).ToList(), assetPath, AssetDatabase.AssetPathToGUID(assetPath));
+                }
+                finally
+                {
+                    PrefabUtility.UnloadPrefabContents(prefabRoot);
+                }
+            }
+            else
+            {
+                WithRequestedScene(query.scenePath, scene => ExportDescendantComponentsInContainer(context, query, requestedTypes, TraverseScene(scene).ToList(), scene.path, AssetDatabase.AssetPathToGUID(scene.path)));
+            }
+        }
+
+        private static Type[] ResolveComponentTypes(string[] names)
+        {
+            var result = new List<Type>();
+            foreach (string name in names.Where(item => !string.IsNullOrWhiteSpace(item)))
+            {
+                string wanted = name.Trim();
+                Type match = null;
+                foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    try
+                    {
+                        match = assembly.GetTypes().FirstOrDefault(type => string.Equals(type.FullName, wanted, StringComparison.Ordinal) || string.Equals(type.Name, wanted, StringComparison.Ordinal));
+                    }
+                    catch (System.Reflection.ReflectionTypeLoadException)
+                    {
+                        // Optional package assemblies can contain unloadable editor types.
+                    }
+
+                    if (match != null)
+                    {
+                        break;
+                    }
+                }
+
+                if (match == null || !typeof(Component).IsAssignableFrom(match))
+                {
+                    throw new AgentRequestException("invalid_component_type", "Could not resolve a Unity Component type: " + wanted);
+                }
+
+                if (!result.Contains(match))
+                {
+                    result.Add(match);
+                }
+            }
+
+            if (result.Count == 0)
+            {
+                throw new AgentRequestException("missing_component_types", "componentTypes must contain at least one component type.");
+            }
+
+            return result.ToArray();
+        }
+
+        private static void ExportDescendantComponentsInContainer(OperationContext context, RequestQuery query, Type[] requestedTypes, IList<GameObject> objects, string containerPath, string containerGuid)
+        {
+            GameObject root = ResolveSearchRoot(objects, query, containerGuid);
+            bool descendantsOnly = string.Equals(query.componentScope, "descendants", StringComparison.OrdinalIgnoreCase);
+            int maxResults = GetMaxResults(context.request.limits);
+            int maxDepth = context.request.limits.maxHierarchyDepth > 0 ? context.request.limits.maxHierarchyDepth : 32;
+            var matches = new List<ComponentSearchMatch>();
+            int scanned = 0;
+            foreach (GameObject gameObject in TraverseHierarchy(root))
+            {
+                int relativeDepth = GetRelativeDepth(root.transform, gameObject.transform);
+                if (relativeDepth > maxDepth || (descendantsOnly && relativeDepth == 0))
+                {
+                    continue;
+                }
+
+                foreach (Component component in gameObject.GetComponents<Component>())
+                {
+                    scanned++;
+                    if (component == null || !requestedTypes.Any(type => type.IsAssignableFrom(component.GetType())))
+                    {
+                        continue;
+                    }
+
+                    if (matches.Count >= maxResults)
+                    {
+                        continue;
+                    }
+
+                    Behaviour behaviour = component as Behaviour;
+                    Collider colliderState = component as Collider;
+                    Renderer rendererState = component as Renderer;
+                    matches.Add(new ComponentSearchMatch
+                    {
+                        globalObjectId = GetStableId(gameObject, containerGuid),
+                        componentGlobalObjectId = GetStableId(component, containerGuid),
+                        hierarchyPath = GetHierarchyPath(gameObject.transform),
+                        indexedPath = GetSiblingIndexPath(gameObject.transform),
+                        relativeIndexedPath = GetRelativeIndexedPath(root.transform, gameObject.transform),
+                        name = gameObject.name,
+                        activeSelf = gameObject.activeSelf,
+                        activeInHierarchy = gameObject.activeInHierarchy,
+                        layer = gameObject.layer,
+                        componentType = component.GetType().FullName,
+                        componentOrdinal = GetComponentOrdinal(gameObject, component),
+                        hasEnabledState = behaviour != null || colliderState != null || rendererState != null,
+                        enabled = behaviour != null ? behaviour.enabled : colliderState != null ? colliderState.enabled : rendererState != null && rendererState.enabled,
+                        projection = CreateSearchProjection(component, query)
+                    });
+                }
+            }
+
+            var result = new ComponentSearchResult
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                containerPath = containerPath,
+                rootGlobalObjectId = GetStableId(root, containerGuid),
+                rootHierarchyPath = GetHierarchyPath(root.transform),
+                rootIndexedPath = GetSiblingIndexPath(root.transform),
+                componentTypes = requestedTypes.Select(type => type.FullName).ToArray(),
+                scope = descendantsOnly ? "descendants" : "rootAndDescendants",
+                matches = matches.ToArray()
+            };
+            string path = RegisterResult(context, "descendant-components.json");
+            AtomicWriteJson(path, result, false);
+            context.response.counts.scanned = scanned;
+            context.response.counts.matched = matches.Count;
+            context.response.counts.returned = matches.Count;
+            context.response.counts.omitted = Math.Max(0, scanned - matches.Count);
+            context.response.counts.hasMore = matches.Count >= maxResults;
+            if (context.response.counts.hasMore)
+            {
+                context.Warn("Component results were truncated by maxResults.");
+            }
+        }
+
+        private static GameObject ResolveSearchRoot(IList<GameObject> objects, RequestQuery query, string containerGuid)
+        {
+            if (!string.IsNullOrWhiteSpace(query.rootGlobalObjectId) || !string.IsNullOrWhiteSpace(query.rootIndexedPath) || !string.IsNullOrWhiteSpace(query.rootPath))
+            {
+                return ResolveObject(objects, new RequestQuery
+                {
+                    globalObjectId = query.rootGlobalObjectId,
+                    indexedPath = query.rootIndexedPath,
+                    objectPath = query.rootPath
+                }, containerGuid);
+            }
+
+            if (!string.IsNullOrWhiteSpace(query.globalObjectId) || !string.IsNullOrWhiteSpace(query.indexedPath) || !string.IsNullOrWhiteSpace(query.objectPath) || !string.IsNullOrWhiteSpace(query.objectName))
+            {
+                return ResolveObject(objects, query, containerGuid);
+            }
+
+            throw new AgentRequestException("missing_root_identity", "Set rootGlobalObjectId, rootIndexedPath, rootPath, or an object identity.");
+        }
+
+        private static int GetRelativeDepth(Transform root, Transform target)
+        {
+            int depth = 0;
+            Transform current = target;
+            while (current != null && current != root)
+            {
+                depth++;
+                current = current.parent;
+            }
+
+            return current == root ? depth : int.MaxValue;
+        }
+
+        private static string GetRelativeIndexedPath(Transform root, Transform target)
+        {
+            var indices = new Stack<int>();
+            Transform current = target;
+            while (current != null && current != root)
+            {
+                indices.Push(current.GetSiblingIndex());
+                current = current.parent;
+            }
+
+            return indices.Count == 0 ? string.Empty : string.Join("/", indices.Select(index => index.ToString(CultureInfo.InvariantCulture)).ToArray());
+        }
+
+        private static int GetComponentOrdinal(GameObject gameObject, Component component)
+        {
+            return gameObject.GetComponents<Component>().TakeWhile(item => item != component).Count(item => item != null && item.GetType() == component.GetType());
+        }
+
+        private static Projection CreateSearchProjection(Component component, RequestQuery query)
+        {
+            if (IsCompleteProjection(query))
+            {
+                return CreateProjection(component);
+            }
+
+            string category = ProjectionCategory(CreateProjection(component), null);
+            return IncludesProjection(query, category) ? CreateProjection(component) : new Projection { kind = "metadata", values = new ProjectionValue[0] };
         }
 
         private static string RequirePrefabPath(string path)
@@ -896,6 +1224,289 @@ namespace AgentContext.Editor
                 + ", bool=" + (boolArgument == null ? "" : boolArgument.boolValue.ToString());
         }
 
+        private static void ExportObjectComparison(OperationContext context)
+        {
+            RequestQuery query = context.request.query;
+            if (!HasCompareTarget(query.left) || !HasCompareTarget(query.right))
+            {
+                throw new AgentRequestException("missing_compare_target", "compareObjects requires left and right targets.");
+            }
+
+            TargetCapture left = CaptureCompareTarget(context, query.left, query);
+            TargetCapture right = CaptureCompareTarget(context, query.right, query);
+            List<ComparisonDifference> differences = CompareCaptures(left, right, query);
+            var result = new ObjectComparisonResult
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                scope = string.Equals(query.compareScope, "subtree", StringComparison.OrdinalIgnoreCase) ? "subtree" : "target",
+                left = left.summary,
+                right = right.summary,
+                differences = differences.ToArray()
+            };
+            string path = RegisterResult(context, "object-comparison.json");
+            AtomicWriteJson(path, result, false);
+            context.response.counts.scanned = left.records.Count + right.records.Count;
+            context.response.counts.matched = differences.Count;
+            context.response.counts.returned = differences.Count;
+        }
+
+        private static bool HasCompareTarget(CompareTarget target)
+        {
+            return target != null
+                && (!string.IsNullOrWhiteSpace(target.assetPath) || !string.IsNullOrWhiteSpace(target.scenePath) || !string.IsNullOrWhiteSpace(target.globalObjectId) || !string.IsNullOrWhiteSpace(target.indexedPath) || !string.IsNullOrWhiteSpace(target.objectPath) || !string.IsNullOrWhiteSpace(target.objectName))
+                && (!string.IsNullOrWhiteSpace(target.assetPath) || !string.IsNullOrWhiteSpace(target.globalObjectId) || !string.IsNullOrWhiteSpace(target.indexedPath) || !string.IsNullOrWhiteSpace(target.objectPath) || !string.IsNullOrWhiteSpace(target.objectName));
+        }
+
+        private static TargetCapture CaptureCompareTarget(OperationContext context, CompareTarget target, RequestQuery query)
+        {
+            if (!string.IsNullOrWhiteSpace(target.assetPath))
+            {
+                string assetPath = RequirePrefabPath(target.assetPath);
+                GameObject prefabRoot = PrefabUtility.LoadPrefabContents(assetPath);
+                try
+                {
+                    return CaptureCompareTargetInContainer(context, target, query, TraverseHierarchy(prefabRoot).ToList(), assetPath, AssetDatabase.AssetPathToGUID(assetPath));
+                }
+                finally
+                {
+                    PrefabUtility.UnloadPrefabContents(prefabRoot);
+                }
+            }
+
+            TargetCapture capture = null;
+            WithRequestedScene(target.scenePath, scene =>
+            {
+                capture = CaptureCompareTargetInContainer(context, target, query, TraverseScene(scene).ToList(), scene.path, AssetDatabase.AssetPathToGUID(scene.path));
+            });
+            return capture;
+        }
+
+        private static TargetCapture CaptureCompareTargetInContainer(OperationContext context, CompareTarget target, RequestQuery query, IList<GameObject> objects, string containerPath, string containerGuid)
+        {
+            GameObject selected = ResolveObject(objects, new RequestQuery
+            {
+                globalObjectId = target.globalObjectId,
+                indexedPath = target.indexedPath,
+                objectPath = target.objectPath,
+                objectName = target.objectName
+            }, containerGuid);
+            bool subtree = string.Equals(query.compareScope, "subtree", StringComparison.OrdinalIgnoreCase);
+            int maxDepth = context.request.limits.maxHierarchyDepth > 0 ? context.request.limits.maxHierarchyDepth : 16;
+            var records = new List<ComparisonObjectRecord>();
+            foreach (GameObject item in TraverseHierarchy(selected))
+            {
+                int depth = GetRelativeDepth(selected.transform, item.transform);
+                if (!subtree && depth > 0 || depth > maxDepth)
+                {
+                    continue;
+                }
+
+                BudgetState budget = new BudgetState(context.request.limits, context);
+                records.Add(new ComparisonObjectRecord
+                {
+                    relativeIndexedPath = GetRelativeIndexedPath(selected.transform, item.transform),
+                    details = CreateObjectDetails(item, containerPath, containerGuid, budget, query)
+                });
+            }
+
+            return new TargetCapture
+            {
+                summary = new ComparisonTargetSummary
+                {
+                    containerPath = containerPath,
+                    globalObjectId = GetStableId(selected, containerGuid),
+                    hierarchyPath = GetHierarchyPath(selected.transform),
+                    indexedPath = GetSiblingIndexPath(selected.transform),
+                    name = selected.name
+                },
+                records = records
+            };
+        }
+
+        private static ObjectReferenceInfo CreateReferenceForObject(Object value, string containerGuid)
+        {
+            if (value == null)
+            {
+                return null;
+            }
+
+            string assetPath = AssetDatabase.GetAssetPath(value);
+            GameObject gameObject = value as GameObject;
+            if (gameObject == null && value is Component component)
+            {
+                gameObject = component.gameObject;
+            }
+
+            return new ObjectReferenceInfo
+            {
+                name = value.name,
+                type = value.GetType().FullName,
+                assetPath = assetPath,
+                guid = string.IsNullOrEmpty(assetPath) ? string.Empty : AssetDatabase.AssetPathToGUID(assetPath),
+                globalObjectId = GetStableId(value, containerGuid),
+                hierarchyPath = gameObject == null ? string.Empty : GetHierarchyPath(gameObject.transform),
+                indexedPath = gameObject == null ? string.Empty : GetSiblingIndexPath(gameObject.transform)
+            };
+        }
+
+        private static List<ComparisonDifference> CompareCaptures(TargetCapture left, TargetCapture right, RequestQuery query)
+        {
+            bool complete = IsCompleteProjection(query);
+            var differences = new List<ComparisonDifference>();
+            var leftByPath = left.records.ToDictionary(record => record.relativeIndexedPath, StringComparer.Ordinal);
+            var rightByPath = right.records.ToDictionary(record => record.relativeIndexedPath, StringComparer.Ordinal);
+            foreach (string relativePath in leftByPath.Keys.Union(rightByPath.Keys).OrderBy(value => value, StringComparer.Ordinal))
+            {
+                ComparisonObjectRecord leftRecord = leftByPath.ContainsKey(relativePath) ? leftByPath[relativePath] : null;
+                ComparisonObjectRecord rightRecord = rightByPath.ContainsKey(relativePath) ? rightByPath[relativePath] : null;
+                if (leftRecord == null || rightRecord == null)
+                {
+                    AddDifference(differences, "hierarchy", relativePath, leftRecord == null ? "added" : "removed", leftRecord == null ? string.Empty : leftRecord.details.name, rightRecord == null ? string.Empty : rightRecord.details.name);
+                    continue;
+                }
+
+                CompareObjectDetails(differences, relativePath, leftRecord.details, rightRecord.details, query, complete);
+            }
+
+            return differences;
+        }
+
+        private static void CompareObjectDetails(List<ComparisonDifference> differences, string path, ObjectDetailsResult left, ObjectDetailsResult right, RequestQuery query, bool complete)
+        {
+            string prefix = string.IsNullOrEmpty(path) ? string.Empty : path + ".";
+            if (ShouldCompare(query, "hierarchy") || complete)
+            {
+                CompareValue(differences, "hierarchy", prefix + "name", left.name, right.name);
+                CompareValue(differences, "hierarchy", prefix + "activeSelf", left.activeSelf.ToString(), right.activeSelf.ToString());
+                CompareValue(differences, "hierarchy", prefix + "layer", left.layer.ToString(CultureInfo.InvariantCulture), right.layer.ToString(CultureInfo.InvariantCulture));
+            }
+
+            var leftComponents = left.components ?? new ComponentDetails[0];
+            var rightComponents = right.components ?? new ComponentDetails[0];
+            int count = Math.Max(leftComponents.Length, rightComponents.Length);
+            for (int index = 0; index < count; index++)
+            {
+                ComponentDetails leftComponent = index < leftComponents.Length ? leftComponents[index] : null;
+                ComponentDetails rightComponent = index < rightComponents.Length ? rightComponents[index] : null;
+                string componentPath = prefix + "components[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+                if (leftComponent == null || rightComponent == null)
+                {
+                    AddDifference(differences, "components", componentPath, leftComponent == null ? "added" : "removed", leftComponent == null ? string.Empty : leftComponent.componentType, rightComponent == null ? string.Empty : rightComponent.componentType);
+                    continue;
+                }
+
+                if (ShouldCompare(query, "components") || complete)
+                {
+                    CompareValue(differences, "components", componentPath + ".type", leftComponent.componentType, rightComponent.componentType);
+                    CompareValue(differences, "components", componentPath + ".enabled", leftComponent.enabled.ToString(), rightComponent.enabled.ToString());
+                }
+
+                if (ShouldCompare(query, "transform") || ShouldCompare(query, "physics") || ShouldCompare(query, "rendering") || complete)
+                {
+                    string category = ProjectionCategory(leftComponent.projection, rightComponent.projection);
+                    if (complete || ShouldCompare(query, category))
+                    {
+                        CompareProjectionValues(differences, category, componentPath, leftComponent.projection, rightComponent.projection);
+                    }
+                }
+
+                if (ShouldCompare(query, "serializedFields") || ShouldCompare(query, "references") || complete)
+                {
+                    CompareSerializedFields(differences, componentPath, leftComponent.serializedFields, rightComponent.serializedFields, query, complete);
+                }
+
+                if (ShouldCompare(query, "events") || complete)
+                {
+                    CompareEvents(differences, componentPath, leftComponent.unityEvents, rightComponent.unityEvents);
+                }
+            }
+
+            if (ShouldCompare(query, "prefabOverrides") || complete)
+            {
+                string leftOverrides = string.Join(";", (left.prefabOverrides ?? new PrefabOverrideInfo[0]).Select(item => item.propertyPath + "=" + item.value + ReferenceSuffix(item.reference)).ToArray());
+                string rightOverrides = string.Join(";", (right.prefabOverrides ?? new PrefabOverrideInfo[0]).Select(item => item.propertyPath + "=" + item.value + ReferenceSuffix(item.reference)).ToArray());
+                CompareValue(differences, "prefabOverrides", prefix + "overrides", leftOverrides, rightOverrides);
+            }
+        }
+
+        private static string ProjectionCategory(Projection left, Projection right)
+        {
+            string kind = left == null ? string.Empty : left.kind;
+            if (string.IsNullOrEmpty(kind) && right != null)
+            {
+                kind = right.kind;
+            }
+
+            if (kind == "transform" || kind == "rectTransform") return "transform";
+            if (kind == "physics" || kind == "physics2D") return "physics";
+            if (kind == "renderer") return "rendering";
+            return "components";
+        }
+
+        private static void CompareProjectionValues(List<ComparisonDifference> differences, string category, string path, Projection left, Projection right)
+        {
+            var leftValues = (left == null || left.values == null ? new ProjectionValue[0] : left.values).ToDictionary(value => value.name, value => value.value, StringComparer.Ordinal);
+            var rightValues = (right == null || right.values == null ? new ProjectionValue[0] : right.values).ToDictionary(value => value.name, value => value.value, StringComparer.Ordinal);
+            foreach (string name in leftValues.Keys.Union(rightValues.Keys).OrderBy(value => value, StringComparer.Ordinal))
+            {
+                CompareValue(differences, category, path + "." + name, leftValues.ContainsKey(name) ? leftValues[name] : string.Empty, rightValues.ContainsKey(name) ? rightValues[name] : string.Empty);
+            }
+        }
+
+        private static void CompareSerializedFields(List<ComparisonDifference> differences, string path, SerializedField[] left, SerializedField[] right, RequestQuery query, bool complete)
+        {
+            IEnumerable<SerializedField> leftFields = left ?? new SerializedField[0];
+            IEnumerable<SerializedField> rightFields = right ?? new SerializedField[0];
+            if (!complete && ShouldCompare(query, "references") && !ShouldCompare(query, "serializedFields"))
+            {
+                leftFields = leftFields.Where(field => field.reference != null);
+                rightFields = rightFields.Where(field => field.reference != null);
+            }
+
+            var leftValues = leftFields.ToDictionary(value => value.path, value => value, StringComparer.Ordinal);
+            var rightValues = rightFields.ToDictionary(value => value.path, value => value, StringComparer.Ordinal);
+            foreach (string fieldPath in leftValues.Keys.Union(rightValues.Keys).OrderBy(value => value, StringComparer.Ordinal))
+            {
+                SerializedField leftField = leftValues.ContainsKey(fieldPath) ? leftValues[fieldPath] : null;
+                SerializedField rightField = rightValues.ContainsKey(fieldPath) ? rightValues[fieldPath] : null;
+                string leftValue = leftField == null ? string.Empty : leftField.value + ReferenceSuffix(leftField.reference);
+                string rightValue = rightField == null ? string.Empty : rightField.value + ReferenceSuffix(rightField.reference);
+                string category = !complete && ShouldCompare(query, "references") && !ShouldCompare(query, "serializedFields") ? "references" : "serializedFields";
+                CompareValue(differences, category, path + "." + fieldPath, leftValue, rightValue);
+            }
+        }
+
+        private static string ReferenceSuffix(ObjectReferenceInfo reference)
+        {
+            return reference == null ? string.Empty : "|reference=" + reference.globalObjectId + "|asset=" + reference.assetPath;
+        }
+
+        private static void CompareEvents(List<ComparisonDifference> differences, string path, UnityEventListener[] left, UnityEventListener[] right)
+        {
+            string leftValue = string.Join(";", (left ?? new UnityEventListener[0]).Select(listener => listener.eventPath + "|" + listener.method + "|" + listener.mode + "|" + (listener.target == null ? string.Empty : listener.target.globalObjectId)).ToArray());
+            string rightValue = string.Join(";", (right ?? new UnityEventListener[0]).Select(listener => listener.eventPath + "|" + listener.method + "|" + listener.mode + "|" + (listener.target == null ? string.Empty : listener.target.globalObjectId)).ToArray());
+            CompareValue(differences, "events", path + ".listeners", leftValue, rightValue);
+        }
+
+        private static bool ShouldCompare(RequestQuery query, string category)
+        {
+            return IncludesProjection(query, category);
+        }
+
+        private static void CompareValue(List<ComparisonDifference> differences, string category, string path, string left, string right)
+        {
+            if (!string.Equals(left ?? string.Empty, right ?? string.Empty, StringComparison.Ordinal))
+            {
+                AddDifference(differences, category, path, "changed", left ?? string.Empty, right ?? string.Empty);
+            }
+        }
+
+        private static void AddDifference(List<ComparisonDifference> differences, string category, string path, string kind, string left, string right)
+        {
+            differences.Add(new ComparisonDifference { category = category, path = path, kind = kind, leftValue = left, rightValue = right });
+        }
+
         private static void ExportReferenceSearch(OperationContext context, Scene scene)
         {
             RequestQuery query = context.request.query;
@@ -1081,17 +1692,25 @@ namespace AgentContext.Editor
         [Serializable] private sealed class SceneComponentIndexLine { public string schemaVersion; public string exporterVersion; public string recordType; public string sceneGuid; public string scenePath; public string ownerGlobalObjectId; public string ownerHierarchyPath; public string ownerIndexedPath; public string componentGlobalObjectId; public string componentType; public string scriptPath; public bool hasEnabledState; public bool enabled; public string prefabSourcePath; }
         [Serializable] private sealed class AssetIndexLine { public string schemaVersion; public string exporterVersion; public string recordType; public string guid; public string assetPath; public string mainType; public string scriptClass; public string scriptKind; public string[] labels; }
         [Serializable] private sealed class PrefabObjectIndexLine { public string schemaVersion; public string exporterVersion; public string recordType; public string prefabGuid; public string prefabPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string parentGlobalObjectId; public string name; public bool activeSelf; public int childCount; public int descendantCount; public string[] componentTypes; }
-        [Serializable] private sealed class ObjectDetailsResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public string tag; public int layer; public string prefabSourcePath; public int childCount; public ComponentDetails[] components; public LimitsResult limits; }
+        [Serializable] private sealed class ObjectDetailsResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public string tag; public int layer; public string prefabSourcePath; public int childCount; public ComponentDetails[] components; public PrefabOverrideInfo[] prefabOverrides; public LimitsResult limits; }
         [Serializable] private sealed class ComponentDetails { public string componentGlobalObjectId; public string componentType; public string scriptPath; public bool hasEnabledState; public bool enabled; public Projection projection; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public UnityEventListener[] unityEvents; public string[] notes; }
         [Serializable] private sealed class Projection { public string kind; public ProjectionValue[] values; }
         [Serializable] private sealed class ProjectionValue { public string name; public string value; }
         [Serializable] private sealed class SerializedField { public string path; public string displayName; public string type; public int depth; public string value; public ObjectReferenceInfo reference; public int originalArraySize; public int returnedArrayElements; public int omittedArrayElements; }
         [Serializable] private sealed class ObjectReferenceInfo { public string name; public string type; public string assetPath; public string guid; public string globalObjectId; public string hierarchyPath; public string indexedPath; }
         [Serializable] private sealed class UnityEventListener { public string eventPath; public ObjectReferenceInfo target; public string component; public string method; public string mode; public string argument; }
+        [Serializable] private sealed class PrefabOverrideInfo { public string targetType; public string propertyPath; public string value; public ObjectReferenceInfo reference; }
         [Serializable] private sealed class AssetDetailsResult { public string schemaVersion; public string exporterVersion; public string assetPath; public string guid; public string name; public string type; public string[] labels; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public string[] notes; public LimitsResult limits; }
         [Serializable] private sealed class LimitsResult { public int maxSerializedNodes; public int serializedNodesUsed; public int maxNestingDepth; public int maxArrayElements; public int maxStringLength; public bool hasMore; }
         [Serializable] private sealed class ReferenceMatch { public string ownerGlobalObjectId; public string ownerHierarchyPath; public string ownerIndexedPath; public string componentType; public string fieldPath; public ObjectReferenceInfo referenced; }
         [Serializable] private sealed class ReferenceSearchResult { public string schemaVersion; public string exporterVersion; public string scenePath; public string targetAssetPath; public string targetGlobalObjectId; public ReferenceMatch[] matches; }
+        [Serializable] private sealed class ComponentSearchResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string rootGlobalObjectId; public string rootHierarchyPath; public string rootIndexedPath; public string[] componentTypes; public string scope; public ComponentSearchMatch[] matches; }
+        [Serializable] private sealed class ComponentSearchMatch { public string globalObjectId; public string componentGlobalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public int layer; public string componentType; public int componentOrdinal; public bool hasEnabledState; public bool enabled; public Projection projection; }
+        [Serializable] private sealed class ObjectComparisonResult { public string schemaVersion; public string exporterVersion; public string scope; public ComparisonTargetSummary left; public ComparisonTargetSummary right; public ComparisonDifference[] differences; }
+        [Serializable] private sealed class ComparisonTargetSummary { public string containerPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string name; }
+        [Serializable] private sealed class ComparisonDifference { public string category; public string path; public string kind; public string leftValue; public string rightValue; }
+        private sealed class TargetCapture { public ComparisonTargetSummary summary; public List<ComparisonObjectRecord> records; }
+        private sealed class ComparisonObjectRecord { public string relativeIndexedPath; public ObjectDetailsResult details; }
     }
 }
 #endif

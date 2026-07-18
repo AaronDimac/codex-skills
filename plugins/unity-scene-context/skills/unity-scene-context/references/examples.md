@@ -44,3 +44,27 @@ Reference search:
 ```json
 {"schemaVersion":"2.0","requestId":"refs-01","operation":"referenceSearch","query":{"scenePath":"Assets/Game/Scenes/Main.unity","targetAssetPath":"Assets/Game/Data/Narration.asset","fieldPathContains":"cue"},"limits":{"maxResults":100,"maxSerializedNodes":20000}}
 ```
+
+Selective detail projection:
+
+```json
+{"schemaVersion":"2.0","requestId":"physics-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-...","include":["hierarchy","transform","components","physics","events"]},"limits":{"maxSerializedNodes":500}}
+```
+
+Independent scene/prefab comparison:
+
+```json
+{"schemaVersion":"2.0","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","include":["hierarchy","transform","components","physics","events","references","prefabOverrides"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxSerializedNodes":2000,"maxResults":500}}
+```
+
+Rooted physics/component search:
+
+```json
+{"schemaVersion":"2.0","requestId":"colliders-01","operation":"descendantComponents","query":{"scenePath":"Assets/Game/Scenes/Main.unity","rootGlobalObjectId":"GlobalObjectId_V1-...","componentTypes":["UnityEngine.Collider"],"componentScope":"rootAndDescendants"},"limits":{"maxResults":500,"maxHierarchyDepth":16}}
+```
+
+For the PowerShell wrapper, pass the query and limits as JSON strings:
+
+```powershell
+& .\scripts\invoke-agent-context.ps1 -Operation descendantComponents -ProjectRoot C:\Game\MyProject -QueryJson '{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider"]}'
+```
