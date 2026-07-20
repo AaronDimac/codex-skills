@@ -49,14 +49,14 @@ The interoperable `Agents` target installs to the shared Agent Skills location:
 .\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Agents -Scope User
 ```
 
-Supported targets are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCode`, `Agents`, and `All`. User installs are available across projects. Workspace installs require `-WorkspaceRoot` and affect only that workspace:
+Supported targets are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCode`, `Agents`, and `All`. User installs are available across projects. Workspace installs require `-RepoRoot` and affect only that repository. `RepoRoot` is the repository root—the folder you get by right-clicking the repository name in GitHub Desktop and choosing **Copy repo path**:
 
 ```powershell
 .\scripts\install-agent-skill.ps1 `
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -WorkspaceRoot '<path-to-a-project>'
+  -RepoRoot '<path-to-the-repository>'
 ```
 
 The installer recursively copies the complete skill directory, including `SKILL.md`, references, scripts, and assets, and records the source plugin version in `.agent-skill-installation.json`. It compares hashes and refuses to overwrite locally customized skill files unless `-Force` is supplied.
@@ -83,15 +83,17 @@ The Codex plugin supplies the agent instructions. Unity also needs the read-only
 
 ```powershell
 & '<installed-skill>\scripts\install-project.ps1' `
-  -ProjectRoot '<path-to-the-Unity-project>'
+  -UnityProjectRoot '<path-to-the-Unity-project>'
 ```
+
+`UnityProjectRoot` is the folder that directly contains both `Assets` and `ProjectSettings`. In Unity Hub, right-click the project and choose **Show in Explorer**, then copy the path of the folder Explorer highlights. Do not copy the breadcrumb path at the top; it commonly identifies only the folder containing the Unity project.
 
 The installer copies the exporter to `Assets/Editor/AgentContext/` and uses Git's resolved local exclude file, including for worktrees and submodules. It excludes the exporter directory, its Unity `.meta` file, and generated `AgentContext/` output without changing the shared `.gitignore`. It excludes `Assets/Editor.meta` only when it created the previously absent `Assets/Editor` directory. In a non-Git project it installs successfully and warns that no local excludes were added.
 
 For a source checkout, the plugin-root path below remains a compatibility wrapper:
 
 ```powershell
-& '.\plugins\unity-scene-context\scripts\install-project.ps1' -ProjectRoot '<path-to-the-Unity-project>'
+& '.\plugins\unity-scene-context\scripts\install-project.ps1' -UnityProjectRoot '<path-to-the-Unity-project>'
 ```
 
 These paths are excluded locally so each developer can customize the exporter or generated context without accidentally changing everyone else's workflow. If a customization would benefit the whole team, remove the exporter path from `.git/info/exclude`, commit the intended files, and open a pull request. Keep generated `AgentContext/` request, response, and result files local.

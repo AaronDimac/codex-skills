@@ -1,9 +1,19 @@
+<##
+.SYNOPSIS
+Submits a bounded Unity Scene Context query.
+
+.PARAMETER UnityProjectRoot
+The Unity project root: the folder that directly contains both Assets and
+ProjectSettings. In Unity Hub, use the project's context menu and choose
+"Show in Explorer", then copy the path of the highlighted folder—not the
+breadcrumb path, which commonly names only the containing folder.
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$Operation,
 
-    [string]$ProjectRoot,
+    [string]$UnityProjectRoot,
 
     [string]$StartPath = (Get-Location).Path,
 
@@ -80,7 +90,7 @@ function Resolve-UnityProjectRoot {
 
     $unique = @($candidates | Sort-Object -Unique)
     if ($unique.Count -eq 0) { throw "Could not find a Unity project below or above $start" }
-    if ($unique.Count -gt 1) { throw "Multiple Unity projects found; pass -ProjectRoot explicitly: $($unique -join ', ')" }
+        if ($unique.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly: $($unique -join ', ')" }
     return $unique[0]
 }
 
@@ -223,7 +233,7 @@ function New-Summary {
 
 $query = Read-JsonObject -Json $QueryJson -Name 'QueryJson'
 $limits = Read-JsonObject -Json $LimitsJson -Name 'LimitsJson'
-$root = Resolve-UnityProjectRoot -ExplicitRoot $ProjectRoot -SearchStart $StartPath
+$root = Resolve-UnityProjectRoot -ExplicitRoot $UnityProjectRoot -SearchStart $StartPath
 $directories = Get-ContextDirectories -Root $root
 $envelope = [ordered]@{
     schemaVersion = $requiredSchemaVersion

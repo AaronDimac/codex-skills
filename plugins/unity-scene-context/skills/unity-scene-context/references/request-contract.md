@@ -58,7 +58,7 @@ Responses live under `AgentContext/Responses/` and echo timestamps, request, fin
 If the schema is incompatible, pull the repository and run:
 
 ```powershell
-& '<plugin>/skills/unity-scene-context/scripts/install-project.ps1' -ProjectRoot '<unity-project>' -Force
+& '<plugin>/skills/unity-scene-context/scripts/install-project.ps1' -UnityProjectRoot '<unity-project>' -Force
 ```
 
 Then focus Unity, wait for compilation, and request a fresh `editorStatus`.

@@ -1,3 +1,18 @@
+<##
+.SYNOPSIS
+Installs a published skill for a Codex provider.
+
+.PARAMETER RepoRoot
+The repository root that should receive a workspace-scoped install. This is
+the folder containing the repository's .git directory. In GitHub Desktop,
+right-click the repository name and choose "Copy repo path".
+
+.PARAMETER Scope
+Use Workspace to install only in RepoRoot, or User to install for all repositories.
+
+.EXAMPLE
+.\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot 'C:\src\my-repo'
+#>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory = $true)]
@@ -11,7 +26,7 @@ param(
     [ValidateSet('User', 'Workspace')]
     [string]$Scope = 'User',
 
-    [string]$WorkspaceRoot,
+    [string]$RepoRoot,
 
     [switch]$Force
 )
@@ -58,7 +73,7 @@ function Get-SkillsRoot {
 
     if ($InstallScope -eq 'Workspace') {
         if ([string]::IsNullOrWhiteSpace($Workspace)) {
-            throw 'WorkspaceRoot is required when Scope is Workspace.'
+            throw 'RepoRoot is required when Scope is Workspace.'
         }
 
         $base = (Resolve-Path -LiteralPath $Workspace).Path
@@ -159,7 +174,7 @@ $package = Get-SkillSource -SkillName $Name
 $providers = if ($Provider -eq 'All') { @('Agents', 'Claude') } else { @($Provider) }
 $destinations = @{}
 foreach ($providerName in $providers) {
-    $skillsRoot = Get-SkillsRoot -ProviderName $providerName -InstallScope $Scope -Workspace $WorkspaceRoot
+    $skillsRoot = Get-SkillsRoot -ProviderName $providerName -InstallScope $Scope -Workspace $RepoRoot
     $destination = [System.IO.Path]::GetFullPath((Join-Path $skillsRoot $Name))
     if (-not $destinations.ContainsKey($destination)) {
         $destinations[$destination] = New-Object System.Collections.Generic.List[string]

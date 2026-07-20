@@ -1,7 +1,20 @@
+<##
+.SYNOPSIS
+Installs or updates the Unity Scene Context exporter in a Unity project.
+
+.PARAMETER UnityProjectRoot
+The Unity project root: the folder that directly contains both Assets and
+ProjectSettings. In Unity Hub, right-click the project and choose "Show in
+Explorer"; copy the path of the folder Explorer highlights. Do not copy the
+breadcrumb path, which commonly points to the folder containing the project.
+
+.EXAMPLE
+.\install-project.ps1 -UnityProjectRoot 'C:\src\my-repo\UnityProject' -Force
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$ProjectRoot,
+    [string]$UnityProjectRoot,
 
     [switch]$Force
 )
@@ -22,10 +35,10 @@ function Get-PortableRelativePath {
     return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', $separator)
 }
 
-$project = (Resolve-Path -LiteralPath $ProjectRoot).Path
+$project = (Resolve-Path -LiteralPath $UnityProjectRoot).Path
 foreach ($requiredDirectory in @('Assets', 'ProjectSettings')) {
     if (-not (Test-Path -LiteralPath (Join-Path $project $requiredDirectory) -PathType Container)) {
-        throw "ProjectRoot is not a Unity project; missing $requiredDirectory at $project"
+        throw "UnityProjectRoot is not a Unity project; missing $requiredDirectory at $project"
     }
 }
 

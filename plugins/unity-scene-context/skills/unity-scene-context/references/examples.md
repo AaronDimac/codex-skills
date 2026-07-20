@@ -45,8 +45,8 @@ Explicit dry-run prune with locked defaults:
 PowerShell helper:
 
 ```powershell
-& .\scripts\invoke-agent-context.ps1 -Operation descendantComponents -ProjectRoot C:\Game\MyProject -QueryJson '{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider"]}'
-& .\scripts\invoke-agent-context.ps1 -Operation maintainArtifacts -ProjectRoot C:\Game\MyProject -PruneArtifacts -PruneDryRun
+& .\scripts\invoke-agent-context.ps1 -Operation descendantComponents -UnityProjectRoot C:\Game\MyProject -QueryJson '{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider"]}'
+& .\scripts\invoke-agent-context.ps1 -Operation maintainArtifacts -UnityProjectRoot C:\Game\MyProject -PruneArtifacts -PruneDryRun
 ```
 
 Search JSONL results with a bound, never wholesale:

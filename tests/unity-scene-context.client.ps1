@@ -84,13 +84,13 @@ try {
     [ordered]@{ schemaVersion='2.1'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
 
     $liveJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
-    $liveResult = & $client -Operation editorStatus -ProjectRoot $projectRoot
+    $liveResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
     Wait-Job $liveJob | Out-Null; Remove-Job $liveJob
     Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
     $cachedJob = Start-FakeExporter -Root $projectRoot -RequestCount 2 -TargetProvenance cached
-    $cachedLiveResult = & $client -Operation descendantComponents -ProjectRoot $projectRoot
+    $cachedLiveResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot
     Wait-Job $cachedJob | Out-Null; Remove-Job $cachedJob
     Assert-True ($cachedLiveResult.freshness.kind -eq 'cached') 'An exact reuse in a verified live session must be cached'
 

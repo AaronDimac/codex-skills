@@ -122,10 +122,10 @@ try {
     foreach ($provider in $workspaceMappings.Keys) {
         $workspace = Join-Path $testRoot "workspace-$provider"
         New-Item -ItemType Directory -Path $workspace | Out-Null
-        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -WorkspaceRoot $workspace | Out-Null
+        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -RepoRoot $workspace | Out-Null
         $destination = Join-Path (Join-Path $workspace $workspaceMappings[$provider]) 'unity-scene-context'
         Assert-SkillCopy $destination
-        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -WorkspaceRoot $workspace | Out-Null
+        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -RepoRoot $workspace | Out-Null
         Assert-SkillCopy $destination
     }
 
@@ -142,7 +142,7 @@ try {
 
     $allWorkspace = Join-Path $testRoot 'workspace-all'
     New-Item -ItemType Directory -Path $allWorkspace | Out-Null
-    & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -WorkspaceRoot $allWorkspace | Out-Null
+    & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $allWorkspace | Out-Null
     $allCopies = @(Get-ChildItem -LiteralPath $allWorkspace -Filter '.agent-skill-installation.json' -File -Recurse)
     Assert-Equal 2 $allCopies.Count 'All must create exactly two deduplicated copies'
     $agentsCopy = Join-Path $allWorkspace '.agents\skills\unity-scene-context'
@@ -152,9 +152,9 @@ try {
 
     $customSkill = Join-Path $claudeCopy 'SKILL.md'
     Set-Content -LiteralPath $customSkill -Value 'local customization' -NoNewline
-    Assert-Throws { & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -WorkspaceRoot $allWorkspace | Out-Null } 'local changes' 'A differing portable skill file must be refused'
+    Assert-Throws { & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $allWorkspace | Out-Null } 'local changes' 'A differing portable skill file must be refused'
     Assert-Equal 'local customization' (Get-Content -Raw -LiteralPath $customSkill) 'Refusal must preserve local customization'
-    & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -WorkspaceRoot $allWorkspace -Force | Out-Null
+    & $portableInstaller -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $allWorkspace -Force | Out-Null
     Assert-SkillCopy $claudeCopy
 
     # Run the project installer from the installed package, with no dependency on
@@ -162,7 +162,7 @@ try {
     $nonGitProject = Join-Path $testRoot 'unity-non-git'
     New-UnityProject $nonGitProject
     $warnings = @()
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $nonGitProject -WarningVariable warnings | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $nonGitProject -WarningVariable warnings | Out-Null
     Assert-True ($warnings.Count -gt 0) 'A non-Git install must warn about missing local excludes'
     Assert-True (($warnings | Out-String) -match 'No Git worktree') 'The non-Git warning must make no ignore claim'
     Assert-True (Test-Path -LiteralPath (Join-Path $nonGitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs')) 'Copied installer must install its bundled exporter'
@@ -170,7 +170,7 @@ try {
     $gitProject = Join-Path $testRoot 'unity-git-existing-editor'
     New-UnityProject $gitProject -PreExistingEditor
     Invoke-Git $gitProject init | Out-Null
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $gitProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject | Out-Null
     $installedDiscovery = Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'
     Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
     $gitAwareFiles = (& rg --files $gitProject | Out-String)
@@ -188,14 +188,14 @@ try {
     $excludePath = [string]$excludePathOutput
     if (-not [System.IO.Path]::IsPathRooted($excludePath)) { $excludePath = Join-Path $gitProject $excludePath }
     $before = @(Get-Content -LiteralPath $excludePath)
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $gitProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject | Out-Null
     $after = @(Get-Content -LiteralPath $excludePath)
     Assert-Equal $before.Count $after.Count 'Project installer exclusions must be idempotent'
 
     $createdEditorProject = Join-Path $testRoot 'unity-git-created-editor'
     New-UnityProject $createdEditorProject
     Invoke-Git $createdEditorProject init | Out-Null
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $createdEditorProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $createdEditorProject | Out-Null
     Set-Content -LiteralPath (Join-Path $createdEditorProject 'Assets\Editor.meta') -Value 'generated editor metadata'
     Assert-Ignored $createdEditorProject 'Assets/Editor.meta' $true
 
@@ -203,14 +203,14 @@ try {
     New-UnityProject $conflictProject -PreExistingEditor
     New-Item -ItemType Directory -Force -Path (Join-Path $conflictProject 'Assets\Editor\AgentContext') | Out-Null
     Set-Content -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Value 'local exporter'
-    Assert-Throws { & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $conflictProject | Out-Null } 'local changes' 'A differing exporter must be refused'
+    Assert-Throws { & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject | Out-Null } 'local changes' 'A differing exporter must be refused'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'))) 'Conflict preflight must prevent a partial exporter copy'
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $conflictProject -Force -WarningAction SilentlyContinue | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject -Force -WarningAction SilentlyContinue | Out-Null
     Assert-Equal (Get-FileHash -LiteralPath (Join-Path $agentsCopy 'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Algorithm SHA256).Hash (Get-FileHash -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Algorithm SHA256).Hash '-Force must intentionally replace a customized exporter'
 
     $wrapperProject = Join-Path $testRoot 'unity-wrapper'
     New-UnityProject $wrapperProject
-    & $compatibilityInstaller -ProjectRoot $wrapperProject -WarningAction SilentlyContinue | Out-Null
+    & $compatibilityInstaller -UnityProjectRoot $wrapperProject -WarningAction SilentlyContinue | Out-Null
     Assert-True (Test-Path -LiteralPath (Join-Path $wrapperProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs')) 'Compatibility wrapper must invoke the canonical installer'
 
     $mainRepository = Join-Path $testRoot 'worktree-main'
@@ -224,7 +224,7 @@ try {
     Invoke-Git $mainRepository commit -m seed | Out-Null
     Invoke-Git $mainRepository worktree add -b unity-test $worktree | Out-Null
     New-UnityProject $worktree
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -ProjectRoot $worktree | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $worktree | Out-Null
     $worktreeExcludeOutput = Invoke-Git $worktree rev-parse --git-path info/exclude
     $worktreeExclude = [string]$worktreeExcludeOutput
     if (-not [System.IO.Path]::IsPathRooted($worktreeExclude)) { $worktreeExclude = Join-Path $worktree $worktreeExclude }

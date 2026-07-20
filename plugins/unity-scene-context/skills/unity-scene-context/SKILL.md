@@ -20,7 +20,7 @@ Complete this preflight before creating any request:
    - If either source is missing:
      - Resolve the directory containing this `SKILL.md`, then resolve the bundled installer at `scripts/install-project.ps1`. Do not assume the Unity project contains the source repository or a Codex plugin cache.
      - Require that resolved installer path to exist. If it does not, stop and report that the skill installation is incomplete.
-     - Give the user this exact command with absolute paths: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<installer-path>" -ProjectRoot "<project-root>"`. Run it only when the user asked to install or set up the exporter; otherwise ask the user to run or authorize it.
+     - Give the user this exact command with absolute paths: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<installer-path>" -UnityProjectRoot "<project-root>"`. Run it only when the user asked to install or set up the exporter; otherwise ask the user to run or authorize it.
      - Repeat the direct `Test-Path` source check after installation. Do not continue if either source is still missing.
 4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and schema `2.1`; negotiate implementation details from a fresh `editorStatus.capabilities` response. When using the watcher, also require its process ID to identify a running Unity Editor process.
 5. If the ready file is absent, stale, or mismatched, ask the user to keep Unity open and click or focus the Editor once. Wait for Unity to finish compiling, then repeat the preflight. Do not create a request until the ready file proves the exporter compiled and loaded.
