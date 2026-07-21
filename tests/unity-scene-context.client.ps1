@@ -89,8 +89,10 @@ try {
     Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
+    $queryPath = Join-Path $testRoot 'query-with-spaces.json'
+    Set-Content -LiteralPath $queryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
     $cachedJob = Start-FakeExporter -Root $projectRoot -RequestCount 2 -TargetProvenance cached
-    $cachedLiveResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot
+    $cachedLiveResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -QueryJsonPath $queryPath
     Wait-Job $cachedJob | Out-Null; Remove-Job $cachedJob
     Assert-True ($cachedLiveResult.freshness.kind -eq 'cached') 'An exact reuse in a verified live session must be cached'
 

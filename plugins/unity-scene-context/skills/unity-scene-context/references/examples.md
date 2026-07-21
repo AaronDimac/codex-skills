@@ -45,9 +45,26 @@ Explicit dry-run prune with locked defaults:
 PowerShell helper:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\invoke-agent-context.ps1 -Operation findObjects -UnityProjectRoot C:\Game\MyProject -QueryJsonPath C:\tmp\find-query.json -LimitsJsonPath C:\tmp\find-limits.json
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\invoke-agent-context.ps1 -Operation maintainArtifacts -UnityProjectRoot C:\Game\MyProject -PruneArtifacts -PruneDryRun
+$skillDirectory = '<skill-directory>'
+$unityProjectRoot = '<unity-project-root>'
+$queryPath = (New-TemporaryFile).FullName
+try {
+    @'
+{"scenePath":"Assets/Game/Scenes/Main.unity","objectName":"XR - ALUMAPRO","include":["hierarchy","components","events","references"]}
+'@ | Set-Content -LiteralPath $queryPath -Encoding UTF8
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+        -Operation findObjects -UnityProjectRoot $unityProjectRoot -QueryJsonPath $queryPath
+}
+finally {
+    Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue
+}
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+    -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
+
+Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot\AgentContext\Requests\`; do not add `schemaVersion` or `requestId` to the query file.
 
 Search JSONL results with a bound, never wholesale:
 

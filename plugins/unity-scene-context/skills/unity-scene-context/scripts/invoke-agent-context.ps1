@@ -2,6 +2,14 @@
 .SYNOPSIS
 Submits a bounded Unity Scene Context query.
 
+.PARAMETER QueryJsonPath
+Path to a UTF-8 JSON object containing the operation-specific query. Prefer
+this for values with spaces, quotes, arrays, or nested objects.
+
+.PARAMETER QueryJson
+Inline JSON query object. Use QueryJsonPath when nested PowerShell/native
+argument forwarding could alter quoting.
+
 .PARAMETER UnityProjectRoot
 The Unity project root: the folder that directly contains both Assets and
 ProjectSettings. In Unity Hub, use the project's context menu and choose

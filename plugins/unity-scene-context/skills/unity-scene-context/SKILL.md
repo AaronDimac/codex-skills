@@ -7,12 +7,19 @@ description: On Windows, query Unity Editor scene hierarchies, GameObjects, comp
 
 Use the Windows-only Editor v2 exporter as a read-only query service. Inspect only files under `Assets/`; never query `Packages/` or other Unity project folders.
 
+Keep these locations distinct:
+
+- `$unityProjectRoot` is the Unity project directory containing `Assets/` and `ProjectSettings/`. It may be nested below the repository or wrapper directory.
+- `$unityProjectRoot\Assets\Editor\AgentContext\` contains exporter C# sources.
+- `$unityProjectRoot\AgentContext\` contains runtime readiness, requests, responses, and result indexes.
+- The directory containing this `SKILL.md` is the skill directory, not the Unity project root.
+
 ## Run the preflight
 
 Complete this preflight before creating any request:
 
 1. Require Windows. Stop and explain that this workflow does not support other operating systems.
-2. Resolve and store `$unityProjectRoot` first with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\resolve-unity-project-root.ps1" -StartPath "<start>"`. It validates an explicit root, searches ancestors and descendants to depth 4, normalizes one absolute result, and reports candidates when multiple projects exist. Resolve it before exporter checks, relative paths, or `rg`; run project commands from that root and target its absolute `Assets` path.
+2. Resolve and store `$unityProjectRoot` first with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\resolve-unity-project-root.ps1" -StartPath "<start>"`. It validates an explicit root, searches ancestors and descendants to depth 4, normalizes one absolute result, and reports candidates when multiple projects exist. If `<start>` is a repository or wrapper directory, use the resolver's final absolute output as the root; do not substitute the current directory. Resolve it before exporter checks, relative paths, or `rg`; run project commands from that root and target its absolute `Assets` path.
 3. Confirm all exporter sources exist under `Assets/Editor/AgentContext/`: `AgentSceneSnapshotExporter.cs`, `AgentSceneSnapshotExporter.Discovery.cs`, `AgentSceneSnapshotExporter.Artifacts.cs`, and `AgentContextProjectionProvider.cs`.
    - Check each absolute path directly with PowerShell `Test-Path -LiteralPath <path> -PathType Leaf`.
    - Do not use `rg`, `rg --files`, Git status, or another Git-aware file listing for this check. The project installer intentionally adds the exporter directory to Git's local exclude file, so those commands can hide files that physically exist.
@@ -22,7 +29,7 @@ Complete this preflight before creating any request:
      - Require that resolved installer path to exist. If it does not, stop and report that the skill installation is incomplete.
      - Give the user this exact command with absolute paths: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<installer-path>" -UnityProjectRoot "<project-root>"`. Run it only when the user asked to install or set up the exporter; otherwise ask the user to run or authorize it.
      - Repeat the direct `Test-Path` source check after installation. Do not continue if either source is still missing.
-4. Read `AgentContext/exporter-ready.json`. Require its project path to match the project root and schema `2.2`; negotiate implementation details from a fresh `editorStatus.capabilities` response. When using the watcher, also require its process ID to identify a running Unity Editor process.
+4. Read `$unityProjectRoot\AgentContext\exporter-ready.json` (not `Assets\Editor\AgentContext\`). Require its project path to match the project root and schema `2.2`; negotiate implementation details from a fresh `editorStatus.capabilities` response. When using the watcher, also require its process ID to identify a running Unity Editor process.
 5. If the ready file is absent, stale, or mismatched, ask the user to keep Unity open and click or focus the Editor once. Wait for Unity to finish compiling, then repeat the preflight. Do not create a request until the ready file proves the exporter compiled and loaded.
 
 The first activation may require this manual focus because Unity can defer refresh or compilation while the agent works in the background. Later requests normally run without it.
@@ -30,22 +37,24 @@ The first activation may require this manual focus because Unity can defer refre
 ## Route the query
 
 1. Search C# under `Assets/` first with `rg --glob '*.cs'`.
-2. Search existing `AgentContext/Results/*.jsonl` indexes with bounded commands such as `rg -n -m 20 'TypeOrName' <index>`.
+2. Search existing `$unityProjectRoot\AgentContext\Results\*.jsonl` indexes with bounded commands such as `rg -n -m 20 'TypeOrName' <index>`.
 3. Identify a target by `globalObjectId` when available, otherwise by `indexedPath`. Treat display-name hierarchy paths as informational.
 4. Submit a focused request only when the indexes do not answer the question.
-5. Read `AgentContext/Responses/<requestId>.response.json`, then open only its exact `outputPaths`.
+5. Read `$unityProjectRoot\AgentContext\Responses\<requestId>.response.json`, then open only its exact `outputPaths`.
+
+For scene-wiring verification, use `findObjects` to locate a display name or component, then use its returned `globalObjectId` or `indexedPath` in a focused `objectDetails` request with `events`, `references`, and any needed serialized projections. Do not treat an object name as unique evidence.
 
 Never open a large `.jsonl` index wholesale. Never inspect `.unity`, `.prefab`, `.asset`, `.mat`, `.controller`, or `.anim` YAML unless the user explicitly requests it.
 
 ## Use v2 requests
 
-Write requests atomically as `AgentContext/Requests/<requestId>.request.json`. Use a unique ID containing only letters, digits, `-`, or `_`; the filename ID must equal the envelope `requestId`.
+Write requests atomically as `$unityProjectRoot\AgentContext\Requests\<requestId>.request.json`. Use a unique ID containing only letters, digits, `-`, or `_`; the filename ID must equal the envelope `requestId`.
 
 References resolve beside this `SKILL.md`, never beneath `Assets/Editor/AgentContext`. Read [references/request-contract.md](references/request-contract.md) before creating a request. Read [references/examples.md](references/examples.md) for operation examples and bounded `rg` commands. Read [references/troubleshooting.md](references/troubleshooting.md) only for failures, stale status, compilation, or missing responses.
 
 Supported operations are `editorStatus`, `refreshAssets`, `sceneIndex`, `findObjects`, `assetIndex`, `objectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, `descendantComponents`, and explicit `maintainArtifacts` pruning.
 
-For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper. It discovers a nested Unity root, negotiates schema/capabilities, creates unique atomic envelopes, performs the fresh status barrier, waits for the response, and returns concise output metadata. Pass `-AllowCached` only when inspection of a non-runtime-fresh result is acceptable; offline fallback is always labeled `staleCached`.
+For repeated requests, use the bundled `scripts/invoke-agent-context.ps1` helper. Always launch it through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" ...`; direct `& script.ps1` invocation can be blocked by the host execution policy. It discovers a nested Unity root, negotiates schema/capabilities, creates unique atomic envelopes, performs the fresh status barrier, waits for the response, and returns concise output metadata. Prefer `-QueryJsonPath` for any query containing strings, spaces, or nested objects; pass `-AllowCached` only when inspection of a non-runtime-fresh result is acceptable, and treat the resulting `staleCached` label as non-live.
 
 ## Preserve project state
 
