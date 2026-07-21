@@ -165,7 +165,10 @@ try {
     & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $nonGitProject -WarningVariable warnings | Out-Null
     Assert-True ($warnings.Count -gt 0) 'A non-Git install must warn about missing local excludes'
     Assert-True (($warnings | Out-String) -match 'No Git worktree') 'The non-Git warning must make no ignore claim'
-    Assert-True (Test-Path -LiteralPath (Join-Path $nonGitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs')) 'Copied installer must install its bundled exporter'
+    $installedExporter = Join-Path $nonGitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs'
+    Assert-True (Test-Path -LiteralPath $installedExporter) 'Copied installer must install its bundled exporter'
+    $installedExporterSource = Get-Content -Raw -LiteralPath $installedExporter
+    Assert-True ($installedExporterSource -match '(?s)private sealed class RequestQuery\s*\{.*?public string\[\] fieldPaths;.*?\}\s*\[Serializable\]\s*private sealed class CompareTarget') 'Installed RequestQuery must declare the top-level fieldPaths contract'
 
     $gitProject = Join-Path $testRoot 'unity-git-existing-editor'
     New-UnityProject $gitProject -PreExistingEditor

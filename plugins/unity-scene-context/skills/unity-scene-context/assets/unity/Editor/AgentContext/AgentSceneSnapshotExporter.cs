@@ -21,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "2.2";
-        private const string ExporterVersion = "2.3.0";
+        private const string ExporterVersion = "2.3.1";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -854,6 +854,7 @@ namespace AgentContext.Editor
             public string indexedPath;
             public string objectPath;
             public string objectName;
+            public string[] fieldPaths;
             public string rootGlobalObjectId;
             public string rootIndexedPath;
             public string rootPath;
