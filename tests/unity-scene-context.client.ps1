@@ -27,12 +27,12 @@ function Start-FakeExporter {
                 $outputPaths = @()
                 if ($request.operation -eq 'editorStatus') {
                     $output = Join-Path $project "AgentContext\Results\$($request.requestId).editor-status.json"
-                    [ordered]@{ schemaVersion = '2.1'; exporterVersion = 'fixture'; isCompiling = $false; isUpdating = $false; isPlaying = $false; capabilities = [ordered]@{ supportedRequestSchemas = @('2.1'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
+                    [ordered]@{ schemaVersion = '2.2'; exporterVersion = 'fixture'; isCompiling = $false; isUpdating = $false; isPlaying = $false; capabilities = [ordered]@{ supportedRequestSchemas = @('2.2'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
                     $outputPaths = @($output)
                 }
                 $provenance = if ($request.operation -eq 'editorStatus') { 'live' } else { $targetProvenance }
                 $now = [DateTime]::UtcNow.ToString('o')
-                [ordered]@{ schemaVersion = '2.1'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $PID; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
+                [ordered]@{ schemaVersion = '2.2'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $PID; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
                 $handled[$path.FullName] = $true
             }
             Start-Sleep -Milliseconds 50
@@ -43,15 +43,15 @@ function Start-FakeExporter {
 New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'AgentContext\Responses') | Out-Null
 try {
     $request = [ordered]@{
-        schemaVersion = '2.1'
+        schemaVersion = '2.2'
         requestId = 'cached-01'
         operation = 'descendantComponents'
         query = [ordered]@{ scenePath = 'Assets/Fixture.unity'; rootPath = 'Root'; componentTypes = @('UnityEngine.Collider') }
         limits = [ordered]@{ maxResults = 50 }
     }
     $response = [ordered]@{
-        schemaVersion = '2.1'
-        exporterVersion = '2.2.0'
+        schemaVersion = '2.2'
+        exporterVersion = '2.3.0'
         request = $request
         requestedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
         startedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
@@ -81,7 +81,7 @@ try {
     $sourceDirectory = Join-Path $projectRoot 'Assets\Editor\AgentContext'
     New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'AgentContext\Requests'), (Join-Path $projectRoot 'AgentContext\Results') | Out-Null
     foreach ($name in @('AgentSceneSnapshotExporter.cs','AgentSceneSnapshotExporter.Discovery.cs','AgentSceneSnapshotExporter.Artifacts.cs','AgentContextProjectionProvider.cs')) { Set-Content -LiteralPath (Join-Path $sourceDirectory $name) -Value '// fixture' }
-    [ordered]@{ schemaVersion='2.1'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
+    [ordered]@{ schemaVersion='2.2'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
 
     $liveJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $liveResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot

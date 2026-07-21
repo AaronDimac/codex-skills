@@ -55,7 +55,7 @@ namespace AgentContext.Editor
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             RequestQuery query = request == null ? null : request.query;
-            bool usesActiveScene = request != null && (request.operation == "sceneIndex" || request.operation == "objectDetails" || request.operation == "referenceSearch" || request.operation == "compareObjects" || (request.operation == "descendantComponents" && (request.query == null || string.IsNullOrEmpty(request.query.assetPath))));
+            bool usesActiveScene = request != null && (request.operation == "sceneIndex" || request.operation == "findObjects" || request.operation == "objectDetails" || request.operation == "referenceSearch" || request.operation == "compareObjects" || (request.operation == "descendantComponents" && (request.query == null || string.IsNullOrEmpty(request.query.assetPath))));
             if (query != null)
             {
                 AddIdentityPath(paths, query.scenePath); AddIdentityPath(paths, query.assetPath); AddIdentityPath(paths, query.targetAssetPath);
@@ -152,7 +152,7 @@ namespace AgentContext.Editor
                 + "scene=" + NormalizeAssetPath(q.scenePath) + "\nasset=" + NormalizeAssetPath(q.assetPath) + "\nroots=" + string.Join("|", roots) + "\nfilters=" + string.Join("|", filters)
                 + "\npathContains=" + (q.pathContains ?? string.Empty) + "\ntypeContains=" + (q.typeContains ?? string.Empty) + "\ncomponentTypeContains=" + (q.componentTypeContains ?? string.Empty)
                 + "\nfieldPathContains=" + (q.fieldPathContains ?? string.Empty) + "\nglobalObjectId=" + (q.globalObjectId ?? string.Empty) + "\nindexedPath=" + (q.indexedPath ?? string.Empty)
-                + "\nobjectPath=" + NormalizeHierarchyPath(q.objectPath) + "\nobjectName=" + (q.objectName ?? string.Empty) + "\nrootGlobalObjectId=" + (q.rootGlobalObjectId ?? string.Empty)
+                + "\nobjectPath=" + NormalizeHierarchyPath(q.objectPath) + "\nobjectName=" + (q.objectName ?? string.Empty) + "\nfieldPaths=" + string.Join("|", (q.fieldPaths ?? new string[0]).OrderBy(item => item, StringComparer.Ordinal)) + "\nrootGlobalObjectId=" + (q.rootGlobalObjectId ?? string.Empty)
                 + "\nrootIndexedPath=" + (q.rootIndexedPath ?? string.Empty) + "\nrootPath=" + NormalizeHierarchyPath(q.rootPath) + "\ntargetAsset=" + NormalizeAssetPath(q.targetAssetPath)
                 + "\ntargetId=" + (q.targetGlobalObjectId ?? string.Empty) + "\ninclude=" + string.Join("|", include) + "\ncomponentTypes=" + string.Join("|", types)
                 + "\ncomponentScope=" + (string.IsNullOrWhiteSpace(q.componentScope) ? "rootAndDescendants" : q.componentScope.ToLowerInvariant()) + "\ncomponentMatchMode=" + (string.IsNullOrWhiteSpace(q.componentMatchMode) ? "assignable" : q.componentMatchMode.ToLowerInvariant()) + "\ncompareScope=" + (string.IsNullOrWhiteSpace(q.compareScope) ? "target" : q.compareScope.ToLowerInvariant())

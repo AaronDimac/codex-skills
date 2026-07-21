@@ -20,8 +20,8 @@ namespace AgentContext.Editor
     [InitializeOnLoad]
     public static partial class AgentSceneSnapshotExporter
     {
-        private const string SchemaVersion = "2.1";
-        private const string ExporterVersion = "2.2.0";
+        private const string SchemaVersion = "2.2";
+        private const string ExporterVersion = "2.3.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -210,6 +210,12 @@ namespace AgentContext.Editor
             {
                 throw new AgentRequestException("invalid_compare_scope", "compareScope must be target or subtree.");
             }
+
+            if (query.fieldPaths != null && query.fieldPaths.Length > 0
+                && !IncludesProjection(query, "serializedFields") && !IncludesProjection(query, "references") && !IsCompleteProjection(query))
+            {
+                throw new AgentRequestException("invalid_field_paths", "fieldPaths requires serializedFields, references, or all in include.");
+            }
         }
 
         private static void ValidateRequestId(string requestId)
@@ -319,7 +325,11 @@ namespace AgentContext.Editor
                     RefreshAssets(context);
                     break;
                 case "sceneIndex":
+                    RejectSceneIndexFilters(context.request.query);
                     WithRequestedScene(context.request.query.scenePath, scene => ExportSceneIndexes(context, scene));
+                    break;
+                case "findObjects":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportFindObjects(context, scene));
                     break;
                 case "assetIndex":
                     ExportAssetIndex(context);
@@ -653,6 +663,14 @@ namespace AgentContext.Editor
             }
         }
 
+        private static void RejectSceneIndexFilters(RequestQuery query)
+        {
+            if (!string.IsNullOrWhiteSpace(query.objectName) || !string.IsNullOrWhiteSpace(query.pathContains) || (query.componentTypes != null && query.componentTypes.Length > 0))
+            {
+                throw new AgentRequestException("unsupported_scene_index_filter", "sceneIndex does not accept objectName, pathContains, or componentTypes; use findObjects.");
+            }
+        }
+
         private static void ReplaceFileWithFallback(string temporaryPath, string destinationPath)
         {
             File.Copy(temporaryPath, destinationPath, true);
@@ -861,6 +879,7 @@ namespace AgentContext.Editor
             public string indexedPath;
             public string objectPath;
             public string objectName;
+            public string[] fieldPaths;
         }
 
         [Serializable]

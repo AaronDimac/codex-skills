@@ -19,7 +19,11 @@ param(
 
     [string]$QueryJson = '{}',
 
+    [string]$QueryJsonPath,
+
     [string]$LimitsJson = '{}',
+
+    [string]$LimitsJsonPath,
 
     [int]$TimeoutSeconds = 60,
 
@@ -35,63 +39,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$requiredSchemaVersion = '2.1'
+$requiredSchemaVersion = '2.2'
+if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
+if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
 if (($PruneArtifacts -or $PruneDryRun) -and $Operation -ne 'maintainArtifacts') { throw '-PruneArtifacts and -PruneDryRun require -Operation maintainArtifacts.' }
 if ($Operation -eq 'maintainArtifacts' -and -not $PruneArtifacts) { throw 'Artifact maintenance deletes nothing unless -PruneArtifacts is explicitly set.' }
 if ($Operation -eq 'maintainArtifacts' -and $AllowCached) { throw 'Artifact maintenance requires a live exporter and cannot use -AllowCached.' }
 
 function ConvertTo-NormalizedPath {
     param([Parameter(Mandatory = $true)][string]$Path)
-    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-}
-
-function Test-UnityProjectRoot {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    return (Test-Path -LiteralPath (Join-Path $Path 'Assets') -PathType Container) -and
-        (Test-Path -LiteralPath (Join-Path $Path 'ProjectSettings') -PathType Container)
-}
-
-function Resolve-UnityProjectRoot {
-    param(
-        [string]$ExplicitRoot,
-        [Parameter(Mandatory = $true)][string]$SearchStart
-    )
-
-    if (-not [string]::IsNullOrWhiteSpace($ExplicitRoot)) {
-        $resolved = ConvertTo-NormalizedPath (Resolve-Path -LiteralPath $ExplicitRoot).Path
-        if (-not (Test-UnityProjectRoot $resolved)) {
-            throw "ProjectRoot is not a Unity project; expected Assets and ProjectSettings: $resolved"
-        }
-        return $resolved
-    }
-
-    $start = ConvertTo-NormalizedPath (Resolve-Path -LiteralPath $SearchStart).Path
-    if (Test-Path -LiteralPath $start -PathType Leaf) {
-        $start = Split-Path -Parent $start
-    }
-
-    $candidates = New-Object System.Collections.Generic.List[string]
-    $current = $start
-    while (-not [string]::IsNullOrWhiteSpace($current)) {
-        if (Test-UnityProjectRoot $current) { $candidates.Add($current) }
-        $parent = Split-Path -Parent $current
-        if ($parent -eq $current) { break }
-        $current = $parent
-    }
-
-    # A repository may contain a nested Unity project. Keep the recursive search
-    # bounded to avoid walking generated Library/Temp trees indefinitely.
-    foreach ($assetsDirectory in @(Get-ChildItem -LiteralPath $start -Directory -Filter Assets -Recurse -Depth 4 -Force -ErrorAction SilentlyContinue)) {
-        $candidate = Split-Path -Parent $assetsDirectory.FullName
-        if ((Test-UnityProjectRoot $candidate) -and -not $candidates.Contains($candidate)) {
-            $candidates.Add($candidate)
-        }
-    }
-
-    $unique = @($candidates | Sort-Object -Unique)
-    if ($unique.Count -eq 0) { throw "Could not find a Unity project below or above $start" }
-        if ($unique.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly: $($unique -join ', ')" }
-    return $unique[0]
+    [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
 }
 
 function Read-JsonObject {
@@ -231,9 +188,18 @@ function New-Summary {
     }
 }
 
-$query = Read-JsonObject -Json $QueryJson -Name 'QueryJson'
-$limits = Read-JsonObject -Json $LimitsJson -Name 'LimitsJson'
-$root = Resolve-UnityProjectRoot -ExplicitRoot $UnityProjectRoot -SearchStart $StartPath
+$resolver = Join-Path $PSScriptRoot 'resolve-unity-project-root.ps1'
+if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root resolver is missing: $resolver" }
+$resolverArguments = @('-StartPath', $StartPath)
+if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
+$rootOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
+if ($LASTEXITCODE -ne 0) { throw "Unity project root resolution failed." }
+$root = [string]($rootOutput | Select-Object -Last 1)
+if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }
+$queryInput = if ($QueryJsonPath) { if (-not (Test-Path -LiteralPath $QueryJsonPath -PathType Leaf)) { throw "QueryJsonPath does not exist: $QueryJsonPath" }; Get-Content -Raw -LiteralPath $QueryJsonPath } else { $QueryJson }
+$limitsInput = if ($LimitsJsonPath) { if (-not (Test-Path -LiteralPath $LimitsJsonPath -PathType Leaf)) { throw "LimitsJsonPath does not exist: $LimitsJsonPath" }; Get-Content -Raw -LiteralPath $LimitsJsonPath } else { $LimitsJson }
+$query = Read-JsonObject -Json $queryInput -Name 'QueryJson'
+$limits = Read-JsonObject -Json $limitsInput -Name 'LimitsJson'
 $directories = Get-ContextDirectories -Root $root
 $envelope = [ordered]@{
     schemaVersion = $requiredSchemaVersion

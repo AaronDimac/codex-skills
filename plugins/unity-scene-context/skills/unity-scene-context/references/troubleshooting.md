@@ -3,12 +3,12 @@
 - Missing `exporter-ready.json`: confirm all four exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record matches the project, schema, and live Unity process.
 - Exporter reported missing but installed: resolve the nested Unity project root, then check all absolute source paths with `Test-Path -LiteralPath`. Do not infer absence from `rg`, `rg --files`, or Git status because the installer intentionally places `Assets/Editor/AgentContext/` in Git's local exclude file.
 - Exporter compile errors: inspect Unity's Console or Editor log. The practical API baseline is Unity 2019.4 LTS, but this exporter has only been demonstrated on Unity 6.
-- No response: confirm filename/envelope IDs match, schema is `2.1`, and the operation exists. The watcher pauses during compilation/update.
+- No response: confirm filename/envelope IDs match, schema is `2.2`, and the operation exists. The watcher pauses during compilation/update.
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor.
 - `invalid_asset_root`: correct the explicit root. Do not silently broaden the search.
 - `ambiguous_object`: retry with a candidate `globalObjectId` or `indexedPath`.
 - `object_not_found`: refresh the scene/prefab index because names and paths can change.
-- `unsupported_schema`: pull the repository and run `install-project.ps1 -Force`, then let Unity compile. Schema 2.0 is intentionally rejected.
+- `unsupported_schema`: pull the repository and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<plugin>\skills\unity-scene-context\scripts\install-project.ps1" -UnityProjectRoot "<unity-project>" -Force`, then let Unity compile. Schema 2.1 and earlier are intentionally rejected.
 - `artifact_lock_timeout`: wait for the active export/prune to finish; do not delete the lock file while Unity is processing.
 - Prune removed nothing: `maintainArtifacts` requires `maintenance.prune: true`; dry runs intentionally delete nothing.
 - Exact `omitted > 0`: raise `maxResults` only if needed.

@@ -314,11 +314,60 @@ namespace AgentContext.Editor
             BudgetState budget = new BudgetState(context.request.limits, context);
             ObjectDetailsResult result = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget, context.request.query);
             string path = RegisterResult(context, "object-details.json");
-            AtomicWriteJson(path, result, false);
+            AtomicWriteJson(path, result, true);
             context.response.counts.scanned = 1;
             context.response.counts.matched = 1;
             context.response.counts.returned = 1;
             context.response.counts.hasMore = budget.HasMore;
+        }
+
+        private static void ExportFindObjects(OperationContext context, Scene scene)
+        {
+            RequestQuery query = context.request.query;
+            if (string.IsNullOrWhiteSpace(query.objectName) && string.IsNullOrWhiteSpace(query.pathContains) && (query.componentTypes == null || query.componentTypes.Length == 0))
+            {
+                throw new AgentRequestException("missing_find_filter", "findObjects requires objectName, pathContains, or componentTypes.");
+            }
+            Type[] requestedTypes = query.componentTypes == null || query.componentTypes.Length == 0 ? new Type[0] : ResolveComponentTypes(query.componentTypes);
+            List<GameObject> allObjects = TraverseScene(scene).ToList();
+            GameObject root = ResolveOptionalRoot(allObjects, query, AssetDatabase.AssetPathToGUID(scene.path));
+            IList<GameObject> scannedObjects = root == null ? allObjects : TraverseHierarchy(root).ToList();
+            int maxResults = context.request.limits != null && context.request.limits.maxResults > 0 ? context.request.limits.maxResults : 100;
+            var matches = new List<FindObjectLine>();
+            int matched = 0;
+            foreach (GameObject gameObject in scannedObjects)
+            {
+                bool nameMatch = string.IsNullOrWhiteSpace(query.objectName) || string.Equals(gameObject.name, query.objectName, StringComparison.OrdinalIgnoreCase);
+                bool pathMatch = string.IsNullOrWhiteSpace(query.pathContains) || NormalizeHierarchyPath(GetHierarchyPath(gameObject.transform)).IndexOf(NormalizeHierarchyPath(query.pathContains), StringComparison.OrdinalIgnoreCase) >= 0;
+                Component[] components = gameObject.GetComponents<Component>();
+                bool typeMatch = requestedTypes.Length == 0 || requestedTypes.Any(wanted => components.Any(component => component != null && (string.Equals(query.componentMatchMode, "exact", StringComparison.OrdinalIgnoreCase) ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType()))));
+                if (!nameMatch || !pathMatch || !typeMatch) continue;
+                matched++;
+                if (matches.Count < maxResults)
+                {
+                    matches.Add(CreateFindObjectLine(gameObject, scene, requestedTypes, query.componentMatchMode));
+                }
+            }
+            string path = RegisterResult(context, "find-objects.jsonl");
+            AtomicWriteJsonLines(path, matches.Cast<object>());
+            context.response.counts.scanned = scannedObjects.Count;
+            context.response.counts.matched = matched;
+            context.response.counts.returned = matches.Count;
+            context.response.counts.omitted = matched - matches.Count;
+            context.response.counts.hasMore = context.response.counts.omitted > 0;
+            if (context.response.counts.hasMore) context.Warn("findObjects results were truncated by maxResults.");
+        }
+
+        private static FindObjectLine CreateFindObjectLine(GameObject gameObject, Scene scene, Type[] requestedTypes, string matchMode)
+        {
+            Component[] components = gameObject.GetComponents<Component>();
+            return new FindObjectLine
+            {
+                schemaVersion = SchemaVersion, exporterVersion = ExporterVersion, recordType = "findObject", scenePath = scene.path,
+                name = gameObject.name, hierarchyPath = GetHierarchyPath(gameObject.transform), indexedPath = GetSiblingIndexPath(gameObject.transform),
+                globalObjectId = GetStableId(gameObject, AssetDatabase.AssetPathToGUID(scene.path)),
+                matchedComponentTypes = components.Where(component => component != null && (requestedTypes.Length == 0 || requestedTypes.Any(wanted => string.Equals(matchMode, "exact", StringComparison.OrdinalIgnoreCase) ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType())))).Select(component => component.GetType().FullName).Distinct().ToArray()
+            };
         }
 
         private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget)
@@ -332,11 +381,11 @@ namespace AgentContext.Editor
             {
                 supportedRequestSchemas = new[] { SchemaVersion },
                 supportedOutputSchemas = new[] { SchemaVersion },
-                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "assetIndex", "objectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "descendantComponents", "maintainArtifacts" },
+                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "findObjects", "assetIndex", "objectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "descendantComponents", "maintainArtifacts" },
                 coreProjections = new[] { "hierarchy", "transform", "components", "physics", "events", "references", "rendering", "serializedFields", "prefabOverrides", "all" },
                 adapterProjections = AgentContextProjectionRegistry.Registrations.Select(item => new AdapterCapability { name = item.Name, version = item.Version, category = item.Category, supportedComponentTypes = item.SupportedTypes.Select(type => type.FullName).ToArray() }).ToArray(),
                 componentMatchingModes = new[] { "assignable", "fullyQualified", "uniqueSimpleName" },
-                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "projectionProviders" },
+                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects" },
                 warnings = AgentContextProjectionRegistry.Warnings
             };
         }
@@ -344,8 +393,10 @@ namespace AgentContext.Editor
         private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget, RequestQuery query)
         {
             var components = new List<ComponentDetails>();
+            Type[] selectedTypes = query == null || query.componentTypes == null || query.componentTypes.Length == 0 ? new Type[0] : ResolveComponentTypes(query.componentTypes);
             foreach (Component component in gameObject.GetComponents<Component>())
             {
+                if (selectedTypes.Length > 0 && (component == null || !selectedTypes.Any(wanted => string.Equals(query.componentMatchMode, "exact", StringComparison.OrdinalIgnoreCase) ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType())))) continue;
                 components.Add(CreateComponentDetails(component, containerGuid, budget, query));
             }
 
@@ -450,7 +501,7 @@ namespace AgentContext.Editor
             {
                 if (includeSerialized)
                 {
-                    fields = SerializeFields(component, containerGuid, budget);
+                    fields = SerializeFields(component, containerGuid, budget, query);
                 }
                 if (includeEvents)
                 {
@@ -1086,7 +1137,7 @@ namespace AgentContext.Editor
             return normalized;
         }
 
-        private static List<SerializedField> SerializeFields(Object target, string containerGuid, BudgetState budget)
+        private static List<SerializedField> SerializeFields(Object target, string containerGuid, BudgetState budget, RequestQuery query = null)
         {
             var fields = new List<SerializedField>();
             try
@@ -1101,6 +1152,8 @@ namespace AgentContext.Editor
                     {
                         continue;
                     }
+
+                    if (query != null && query.fieldPaths != null && query.fieldPaths.Length > 0 && !query.fieldPaths.Any(selected => string.Equals(property.propertyPath, selected, StringComparison.Ordinal) || property.propertyPath.StartsWith(selected + ".", StringComparison.Ordinal))) continue;
 
                     if (property.depth > budget.MaxDepth)
                     {
@@ -1864,6 +1917,7 @@ namespace AgentContext.Editor
         [Serializable] private sealed class ReferenceMatch { public string ownerGlobalObjectId; public string ownerHierarchyPath; public string ownerIndexedPath; public string componentType; public string fieldPath; public ObjectReferenceInfo referenced; }
         [Serializable] private sealed class ReferenceSearchResult { public string schemaVersion; public string exporterVersion; public string scenePath; public string targetAssetPath; public string targetGlobalObjectId; public ReferenceMatch[] matches; }
         [Serializable] private sealed class ComponentSearchResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string rootGlobalObjectId; public string rootHierarchyPath; public string rootIndexedPath; public string[] componentTypes; public string scope; public string matchMode; public ComponentSearchMatch[] matches; public MissingScriptMatch[] missingScripts; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
+        [Serializable] private sealed class FindObjectLine { public string schemaVersion; public string exporterVersion; public string recordType; public string scenePath; public string name; public string hierarchyPath; public string indexedPath; public string globalObjectId; public string[] matchedComponentTypes; }
         [Serializable] private sealed class ComponentSearchMatch { public string globalObjectId; public string componentGlobalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public int layer; public string componentType; public int componentOrdinal; public bool hasEnabledState; public bool enabled; public Projection projection; }
         [Serializable] private sealed class MissingScriptMatch { public string globalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; }
         [Serializable] private sealed class ObjectComparisonResult { public string schemaVersion; public string exporterVersion; public string scope; public ComparisonTargetSummary left; public ComparisonTargetSummary right; public ComparisonDifference[] differences; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }

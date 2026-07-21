@@ -22,4 +22,5 @@ if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "The canonical Unity Scene Context project installer is missing: $installer"
 }
 
-& $installer @PSBoundParameters
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer @PSBoundParameters
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
