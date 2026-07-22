@@ -148,13 +148,15 @@ namespace AgentContext.Editor
             string[] types = (q.componentTypes ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
             string[] roots = (q.assetRoots ?? new string[0]).Select(NormalizeAssetPath).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
             string[] filters = (q.assetFilters ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] targetSpecs = (q.targets ?? new ObjectTarget[0]).Select(CanonicalObjectTarget).OrderBy(item => item, StringComparer.Ordinal).ToArray();
             return "schema=" + SchemaVersion + "\noperation=" + (request.operation ?? string.Empty).Trim() + "\n"
                 + "scene=" + NormalizeAssetPath(q.scenePath) + "\nasset=" + NormalizeAssetPath(q.assetPath) + "\nroots=" + string.Join("|", roots) + "\nfilters=" + string.Join("|", filters)
                 + "\npathContains=" + (q.pathContains ?? string.Empty) + "\ntypeContains=" + (q.typeContains ?? string.Empty) + "\ncomponentTypeContains=" + (q.componentTypeContains ?? string.Empty)
                 + "\nfieldPathContains=" + (q.fieldPathContains ?? string.Empty) + "\nglobalObjectId=" + (q.globalObjectId ?? string.Empty) + "\nindexedPath=" + (q.indexedPath ?? string.Empty)
                 + "\nobjectPath=" + NormalizeHierarchyPath(q.objectPath) + "\nobjectName=" + (q.objectName ?? string.Empty) + "\nfieldPaths=" + string.Join("|", (q.fieldPaths ?? new string[0]).OrderBy(item => item, StringComparer.Ordinal)) + "\nrootGlobalObjectId=" + (q.rootGlobalObjectId ?? string.Empty)
                 + "\nrootIndexedPath=" + (q.rootIndexedPath ?? string.Empty) + "\nrootPath=" + NormalizeHierarchyPath(q.rootPath) + "\ntargetAsset=" + NormalizeAssetPath(q.targetAssetPath)
-                + "\ntargetId=" + (q.targetGlobalObjectId ?? string.Empty) + "\ninclude=" + string.Join("|", include) + "\ncomponentTypes=" + string.Join("|", types)
+                + "\ntargetId=" + (q.targetGlobalObjectId ?? string.Empty) + "\ninclude=" + string.Join("|", include) + "\nincludeSpec=" + string.Join("|", (q.include ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray()) + "\ncomponentTypes=" + string.Join("|", types)
+                + "\nmatchAll=" + q.matchAll + "\ntargets=" + string.Join("|", targetSpecs)
                 + "\ncomponentScope=" + (string.IsNullOrWhiteSpace(q.componentScope) ? "rootAndDescendants" : q.componentScope.ToLowerInvariant()) + "\ncomponentMatchMode=" + (string.IsNullOrWhiteSpace(q.componentMatchMode) ? "assignable" : q.componentMatchMode.ToLowerInvariant()) + "\ncompareScope=" + (string.IsNullOrWhiteSpace(q.compareScope) ? "target" : q.compareScope.ToLowerInvariant())
                 + "\nleft=" + CanonicalTarget(q.left) + "\nright=" + CanonicalTarget(q.right) + "\nabsTol=" + (q.absoluteTolerance > 0 ? q.absoluteTolerance : 1e-5).ToString("R", CultureInfo.InvariantCulture)
                 + "\nrelTol=" + (q.relativeTolerance > 0 ? q.relativeTolerance : 1e-5).ToString("R", CultureInfo.InvariantCulture)
@@ -167,6 +169,12 @@ namespace AgentContext.Editor
         {
             if (target == null) return string.Empty;
             return NormalizeAssetPath(target.scenePath) + "|" + NormalizeAssetPath(target.assetPath) + "|" + (target.globalObjectId ?? string.Empty) + "|" + (target.indexedPath ?? string.Empty) + "|" + NormalizeHierarchyPath(target.objectPath) + "|" + (target.objectName ?? string.Empty);
+        }
+
+        private static string CanonicalObjectTarget(ObjectTarget target)
+        {
+            if (target == null) return string.Empty;
+            return (target.globalObjectId ?? string.Empty) + "|" + (target.indexedPath ?? string.Empty) + "|" + NormalizeHierarchyPath(target.objectPath) + "|" + (target.objectName ?? string.Empty) + "|" + string.Join(",", (target.componentTypes ?? new string[0]).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
         private static string Sha256(string value)

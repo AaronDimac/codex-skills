@@ -1,6 +1,6 @@
 {
   "name": "unity-scene-context",
-  "version": "2.3.1+codex.20260721181633",
+  "version": "2.4.0+codex.20260722120000",
   "description": "Windows-only, read-only Unity scene, prefab, asset, Inspector, comparison, physics-component, and reference queries for Assets content.",
   "author": {
     "name": "Aaron Dimac",

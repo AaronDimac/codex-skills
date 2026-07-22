@@ -20,8 +20,8 @@ namespace AgentContext.Editor
     [InitializeOnLoad]
     public static partial class AgentSceneSnapshotExporter
     {
-        private const string SchemaVersion = "2.2";
-        private const string ExporterVersion = "2.3.1";
+        private const string SchemaVersion = "2.3";
+        private const string ExporterVersion = "2.4.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -174,20 +174,35 @@ namespace AgentContext.Editor
 
             request.query = request.query ?? new RequestQuery();
             request.limits = request.limits ?? new RequestLimits();
-            ValidateQueryOptions(request.query);
+            ValidateQueryOptions(request.operation, request.query);
             return request;
         }
 
-        private static void ValidateQueryOptions(RequestQuery query)
+        private static void ValidateQueryOptions(string operation, RequestQuery query)
         {
             if (query.include != null)
             {
-                string[] allowed = { "hierarchy", "transform", "components", "components.type", "physics", "components.collider", "events", "components.unityEvents", "references", "components.references", "rendering", "components.rendering", "serializedFields", "components.serializedFields", "prefabOverrides", "all" };
+                string[] allowed = { "hierarchy", "transform", "components", "components.type", "physics", "components.collider", "events", "events:summary", "eventSummary", "unityEvents:summary", "components.unityEvents", "references", "references:summary", "keyReferences", "components.references", "rendering", "components.rendering", "serializedFields", "components.serializedFields", "prefabOverrides", "identity", "activeState", "all" };
                 string invalid = query.include.FirstOrDefault(value => string.IsNullOrWhiteSpace(value) || (!allowed.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)) && !AgentContextProjectionRegistry.Registrations.Any(item => string.Equals(item.Name, value, StringComparison.OrdinalIgnoreCase))));
                 if (!string.IsNullOrEmpty(invalid))
                 {
                     throw new AgentRequestException("invalid_projection", "Unsupported include projection: " + invalid);
                 }
+
+                if (string.Equals(operation, "findObjects", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new AgentRequestException("invalid_find_projection", "findObjects returns identity-only records; omit include and use objectDetails or batchObjectDetails for projections.");
+                }
+            }
+
+            if (string.Equals(operation, "batchObjectDetails", StringComparison.OrdinalIgnoreCase) && (query.targets == null || query.targets.Length == 0))
+            {
+                throw new AgentRequestException("missing_batch_targets", "batchObjectDetails requires a non-empty targets array.");
+            }
+
+            if (string.Equals(operation, "sceneWiringSummary", StringComparison.OrdinalIgnoreCase) && (query.componentTypes == null || query.componentTypes.Length == 0))
+            {
+                throw new AgentRequestException("missing_component_types", "sceneWiringSummary requires componentTypes.");
             }
 
             if (!string.IsNullOrWhiteSpace(query.componentScope)
@@ -337,6 +352,9 @@ namespace AgentContext.Editor
                 case "objectDetails":
                     WithRequestedScene(context.request.query.scenePath, scene => ExportObjectDetails(context, scene));
                     break;
+                case "batchObjectDetails":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportBatchObjectDetails(context, scene));
+                    break;
                 case "assetDetails":
                     ExportAssetDetails(context);
                     break;
@@ -354,6 +372,9 @@ namespace AgentContext.Editor
                     break;
                 case "descendantComponents":
                     ExportDescendantComponents(context);
+                    break;
+                case "sceneWiringSummary":
+                    WithRequestedScene(context.request.query.scenePath, scene => ExportSceneWiringSummary(context, scene));
                     break;
                 case "maintainArtifacts":
                     MaintainArtifacts(context);
@@ -862,6 +883,7 @@ namespace AgentContext.Editor
             public string targetGlobalObjectId;
             public string[] include;
             public string[] componentTypes;
+            public bool matchAll;
             public string componentScope;
             public string componentMatchMode;
             public string compareScope;
@@ -869,6 +891,17 @@ namespace AgentContext.Editor
             public CompareTarget right;
             public double absoluteTolerance;
             public double relativeTolerance;
+            public ObjectTarget[] targets;
+        }
+
+        [Serializable]
+        private sealed class ObjectTarget
+        {
+            public string globalObjectId;
+            public string indexedPath;
+            public string objectPath;
+            public string objectName;
+            public string[] componentTypes;
         }
 
         [Serializable]

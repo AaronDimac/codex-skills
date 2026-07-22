@@ -35,6 +35,35 @@ param(
 
     [int]$TimeoutSeconds = 60,
 
+    [string]$StatusToken,
+
+    [switch]$SkipStatusBarrier,
+
+    [ValidateRange(1, 300)]
+    [int]$StatusFreshnessSeconds = 30,
+
+    [string]$TargetJson,
+
+    [string]$TargetJsonPath,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxResults,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxSerializedNodes,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxArrayElements,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxNestingDepth,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxStringLength,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxHierarchyDepth,
+
     [switch]$AllowCached,
 
     [switch]$PruneArtifacts,
@@ -47,12 +76,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$requiredSchemaVersion = '2.2'
+$requiredSchemaVersion = '2.3'
 if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
 if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
+if ($TargetJsonPath -and $PSBoundParameters.ContainsKey('TargetJson')) { throw 'TargetJson and TargetJsonPath are mutually exclusive.' }
+if ($SkipStatusBarrier -and $PSBoundParameters.ContainsKey('StatusToken')) { throw 'StatusToken and SkipStatusBarrier are mutually exclusive.' }
 if (($PruneArtifacts -or $PruneDryRun) -and $Operation -ne 'maintainArtifacts') { throw '-PruneArtifacts and -PruneDryRun require -Operation maintainArtifacts.' }
 if ($Operation -eq 'maintainArtifacts' -and -not $PruneArtifacts) { throw 'Artifact maintenance deletes nothing unless -PruneArtifacts is explicitly set.' }
 if ($Operation -eq 'maintainArtifacts' -and $AllowCached) { throw 'Artifact maintenance requires a live exporter and cannot use -AllowCached.' }
+
+$typedLimitNames = @('MaxResults', 'MaxSerializedNodes', 'MaxArrayElements', 'MaxNestingDepth', 'MaxStringLength', 'MaxHierarchyDepth')
+$typedLimitsRequested = @($typedLimitNames | Where-Object { $PSBoundParameters.ContainsKey($_) })
+if ($typedLimitsRequested.Count -gt 0 -and ($LimitsJsonPath -or $PSBoundParameters.ContainsKey('LimitsJson'))) {
+    throw 'Typed limit parameters cannot be combined with LimitsJson or LimitsJsonPath.'
+}
 
 function ConvertTo-NormalizedPath {
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -63,6 +100,28 @@ function Read-JsonObject {
     param([Parameter(Mandatory = $true)][string]$Json, [Parameter(Mandatory = $true)][string]$Name)
     try { return ($Json | ConvertFrom-Json) }
     catch { throw "$Name must be valid JSON: $($_.Exception.Message)" }
+}
+
+function Add-TargetIdentityToQuery {
+    param([Parameter(Mandatory = $true)]$Query, [Parameter(Mandatory = $true)]$Target)
+    $identityNames = @('scenePath', 'globalObjectId', 'indexedPath', 'objectPath', 'objectName')
+    foreach ($name in $identityNames) {
+        $targetProperty = $Target.PSObject.Properties[$name]
+        if ($null -eq $targetProperty -or [string]::IsNullOrWhiteSpace([string]$targetProperty.Value)) { continue }
+        $queryProperty = $Query.PSObject.Properties[$name]
+        if ($null -ne $queryProperty -and -not [string]::IsNullOrWhiteSpace([string]$queryProperty.Value) -and [string]$queryProperty.Value -ne [string]$targetProperty.Value) {
+            throw "TargetJson conflicts with QueryJson.$name."
+        }
+        if ($null -eq $queryProperty) {
+            $Query | Add-Member -NotePropertyName $name -NotePropertyValue $targetProperty.Value
+        }
+    }
+
+    $handleProperty = $Target.PSObject.Properties['handle']
+    if ($null -ne $handleProperty -and $Query.PSObject.Properties['indexedPath'] -eq $null -and -not [string]::IsNullOrWhiteSpace([string]$handleProperty.Value)) {
+        $Query | Add-Member -NotePropertyName 'indexedPath' -NotePropertyValue ([string]$handleProperty.Value)
+    }
+    return $Query
 }
 
 function Get-ContextDirectories {
@@ -180,7 +239,7 @@ function Find-CachedResponse {
 }
 
 function New-Summary {
-    param([Parameter(Mandatory = $true)]$Response, [Parameter(Mandatory = $true)][string]$ResponsePath, [Parameter(Mandatory = $true)]$Freshness)
+    param([Parameter(Mandatory = $true)]$Response, [Parameter(Mandatory = $true)][string]$ResponsePath, [Parameter(Mandatory = $true)]$Freshness, $StatusBarrier = $null, [string]$StatusToken = '')
     return [pscustomobject]@{
         requestId = if ($null -eq $Response.request) { '' } else { $Response.request.requestId }
         success = $Response.success
@@ -193,7 +252,38 @@ function New-Summary {
         warnings = $Response.warnings
         error = $Response.error
         freshness = $Freshness
+        statusBarrier = $StatusBarrier
+        statusToken = $StatusToken
     }
+}
+
+function Get-StatusTokenPayload {
+    param([Parameter(Mandatory = $true)][string]$Token)
+    try {
+        $bytes = [Convert]::FromBase64String($Token)
+        return ([Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json)
+    }
+    catch {
+        throw 'StatusToken is malformed; request a fresh editorStatus token.'
+    }
+}
+
+function Assert-StatusTokenFresh {
+    param([Parameter(Mandatory = $true)][string]$Token, [Parameter(Mandatory = $true)]$Ready, [Parameter(Mandatory = $true)][string]$RequestedOperation, [Parameter(Mandatory = $true)][int]$FreshnessSeconds)
+    $payload = Get-StatusTokenPayload -Token $Token
+    if ($payload.schemaVersion -ne $requiredSchemaVersion -or $payload.sessionId -ne $Ready.editorSessionId -or [int]$payload.editorProcessId -ne [int]$Ready.editorProcessId) {
+        throw 'StatusToken belongs to a different exporter session or schema; request a fresh editorStatus token.'
+    }
+    try { $captured = [DateTime]::Parse([string]$payload.capturedAtUtc).ToUniversalTime() }
+    catch { throw 'StatusToken has an invalid timestamp; request a fresh editorStatus token.' }
+    $age = ((Get-Date).ToUniversalTime() - $captured).TotalSeconds
+    if ($age -lt -5 -or $age -gt $FreshnessSeconds) {
+        throw "StatusToken is older than the $FreshnessSeconds-second freshness window; request a fresh editorStatus token."
+    }
+    if ($RequestedOperation -notin @($payload.operations)) {
+        throw "The status token does not advertise operation '$RequestedOperation'; request a fresh editorStatus token after updating the exporter."
+    }
+    return [pscustomobject]@{ kind = 'token'; runtimeFresh = $true; capturedAtUtc = $payload.capturedAtUtc; ageSeconds = [Math]::Max(0, [int]$age); editorSessionId = $payload.sessionId }
 }
 
 $resolver = Join-Path $PSScriptRoot 'resolve-unity-project-root.ps1'
@@ -205,9 +295,35 @@ if ($LASTEXITCODE -ne 0) { throw "Unity project root resolution failed." }
 $root = [string]($rootOutput | Select-Object -Last 1)
 if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }
 $queryInput = if ($QueryJsonPath) { if (-not (Test-Path -LiteralPath $QueryJsonPath -PathType Leaf)) { throw "QueryJsonPath does not exist: $QueryJsonPath" }; Get-Content -Raw -LiteralPath $QueryJsonPath } else { $QueryJson }
-$limitsInput = if ($LimitsJsonPath) { if (-not (Test-Path -LiteralPath $LimitsJsonPath -PathType Leaf)) { throw "LimitsJsonPath does not exist: $LimitsJsonPath" }; Get-Content -Raw -LiteralPath $LimitsJsonPath } else { $LimitsJson }
 $query = Read-JsonObject -Json $queryInput -Name 'QueryJson'
-$limits = Read-JsonObject -Json $limitsInput -Name 'LimitsJson'
+if ($TargetJsonPath) {
+    if (-not (Test-Path -LiteralPath $TargetJsonPath -PathType Leaf)) { throw "TargetJsonPath does not exist: $TargetJsonPath" }
+    $target = Read-JsonObject -Json (Get-Content -Raw -LiteralPath $TargetJsonPath) -Name 'TargetJson'
+    Add-TargetIdentityToQuery -Query $query -Target $target | Out-Null
+}
+elseif ($TargetJson) {
+    $target = Read-JsonObject -Json $TargetJson -Name 'TargetJson'
+    Add-TargetIdentityToQuery -Query $query -Target $target | Out-Null
+}
+
+if ($typedLimitsRequested.Count -gt 0) {
+    $limits = [ordered]@{}
+    $typedLimitMap = [ordered]@{
+        MaxResults = 'maxResults'
+        MaxSerializedNodes = 'maxSerializedNodes'
+        MaxArrayElements = 'maxArrayElements'
+        MaxNestingDepth = 'maxNestingDepth'
+        MaxStringLength = 'maxStringLength'
+        MaxHierarchyDepth = 'maxHierarchyDepth'
+    }
+    foreach ($name in $typedLimitNames) {
+        if ($PSBoundParameters.ContainsKey($name)) { $limits[$typedLimitMap[$name]] = [int]$PSBoundParameters[$name] }
+    }
+}
+else {
+    $limitsInput = if ($LimitsJsonPath) { if (-not (Test-Path -LiteralPath $LimitsJsonPath -PathType Leaf)) { throw "LimitsJsonPath does not exist: $LimitsJsonPath" }; Get-Content -Raw -LiteralPath $LimitsJsonPath } else { $LimitsJson }
+    $limits = Read-JsonObject -Json $limitsInput -Name 'LimitsJson'
+}
 $directories = Get-ContextDirectories -Root $root
 $envelope = [ordered]@{
     schemaVersion = $requiredSchemaVersion
@@ -224,6 +340,8 @@ $envelope = [ordered]@{
 }
 
 $ready = $null
+$statusBarrier = $null
+$statusTokenForSummary = ''
 try {
     $ready = Assert-ExporterReady -Root $root -Directories $directories
 }
@@ -247,29 +365,40 @@ catch {
 }
 
 if ($Operation -ne 'editorStatus') {
-    $statusEnvelope = [ordered]@{
-        schemaVersion = $requiredSchemaVersion
-        requestId = New-RequestId
-        operation = 'editorStatus'
-        query = [pscustomobject]@{}
-        limits = [pscustomobject]@{}
+    if ($SkipStatusBarrier) {
+        $statusBarrier = [pscustomobject]@{ kind = 'skipped'; runtimeFresh = $false; note = 'The caller explicitly skipped status negotiation; Editor idle/play-mode state was not rechecked.' }
     }
-    $status = Invoke-LiveEnvelope -Directories $directories -Envelope $statusEnvelope -Seconds $TimeoutSeconds
-    if (-not $status.success) { throw "Unity Editor status failed: $($status.error.message)" }
-    $statusOutput = $status.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
-    if ($statusOutput) {
+    elseif ($StatusToken) {
+        $statusBarrier = Assert-StatusTokenFresh -Token $StatusToken -Ready $ready -RequestedOperation $Operation -FreshnessSeconds $StatusFreshnessSeconds
+        $statusTokenForSummary = $StatusToken
+    }
+    else {
+        $statusEnvelope = [ordered]@{
+            schemaVersion = $requiredSchemaVersion
+            requestId = New-RequestId
+            operation = 'editorStatus'
+            query = [pscustomobject]@{}
+            limits = [pscustomobject]@{}
+        }
+        $status = Invoke-LiveEnvelope -Directories $directories -Envelope $statusEnvelope -Seconds $TimeoutSeconds
+        if (-not $status.success) { throw "Unity Editor status failed: $($status.error.message)" }
+        $statusOutput = $status.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
+        if (-not $statusOutput) { throw 'The status barrier response did not provide an editor-status output.' }
         $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
         Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
         if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
             throw 'Unity Editor is not idle; wait for compilation/update/play mode to finish and retry.'
         }
+        $statusTokenForSummary = [string]$statusDetails.statusToken
+        if ([string]::IsNullOrWhiteSpace($statusTokenForSummary)) { throw 'The editorStatus output did not provide a statusToken.' }
+        $statusBarrier = [pscustomobject]@{ kind = 'fresh'; runtimeFresh = $true; capturedAtUtc = $statusDetails.capturedAtUtc; editorSessionId = $statusDetails.editorSessionId; note = 'Fresh editorStatus capability and idle-state negotiation completed.' }
     }
 }
 
 $response = Invoke-LiveEnvelope -Directories $directories -Envelope $envelope -Seconds $TimeoutSeconds
 $responsePath = Join-Path $directories.Responses ($envelope.requestId + '.response.json')
 if (-not $response.success) {
-    New-Summary -Response $response -ResponsePath $responsePath -Freshness ([pscustomobject]@{ kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }; runtimeFresh = $true; projectPath = $root; editorSessionId = $response.editorSessionId; exportedAtUtc = $response.completedAtUtc })
+    New-Summary -Response $response -ResponsePath $responsePath -Freshness ([pscustomobject]@{ kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }; runtimeFresh = $null -eq $statusBarrier -or [bool]$statusBarrier.runtimeFresh; projectPath = $root; editorSessionId = $response.editorSessionId; exportedAtUtc = $response.completedAtUtc }) -StatusBarrier $statusBarrier -StatusToken $statusTokenForSummary
     throw "Unity request failed: $($response.error.message)"
 }
 
@@ -278,13 +407,18 @@ if ($Operation -eq 'editorStatus') {
     if (-not $statusOutput) { throw 'The editorStatus response did not provide an editor-status output.' }
     $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
     Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
+    if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
+        throw 'Unity Editor is not idle; wait for compilation/update/play mode to finish and retry.'
+    }
+    $statusTokenForSummary = [string]$statusDetails.statusToken
+    $statusBarrier = [pscustomobject]@{ kind = 'fresh'; runtimeFresh = $true; capturedAtUtc = $statusDetails.capturedAtUtc; editorSessionId = $statusDetails.editorSessionId; note = 'Fresh editorStatus capability and idle-state negotiation completed.' }
 }
 
 $freshness = [pscustomobject]@{
     kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }
-    runtimeFresh = $true
+    runtimeFresh = $null -eq $statusBarrier -or [bool]$statusBarrier.runtimeFresh
     projectPath = $root
     editorSessionId = $response.editorSessionId
     exportedAtUtc = $response.completedAtUtc
 }
-New-Summary -Response $response -ResponsePath $responsePath -Freshness $freshness
+New-Summary -Response $response -ResponsePath $responsePath -Freshness $freshness -StatusBarrier $statusBarrier -StatusToken $statusTokenForSummary

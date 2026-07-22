@@ -1,9 +1,9 @@
 # Request and response contract
 
-Schema `2.2` is required. Schema `2.1` and earlier requests are rejected with actionable reinstall guidance.
+Schema `2.3` is required. Schema `2.2` and earlier requests are rejected with actionable reinstall guidance.
 
 ```json
-{"schemaVersion":"2.2","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
+{"schemaVersion":"2.3","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
 ```
 
 Request files are UTF-8, written atomically to `AgentContext/Requests/<requestId>.request.json`, and never reuse an ID. IDs contain only letters, digits, `-`, and `_`. Paths must stay under `Assets/`.
@@ -16,10 +16,13 @@ Request files are UTF-8, written atomically to `AgentContext/Requests/<requestId
 - Explicit core projections: `physics`, `events`, `references`, `rendering`, `serializedFields`, `prefabOverrides`, or `all`. Dotted aliases remain accepted.
 - Adapter projections: names advertised by fresh `editorStatus.capabilities.adapterProjections`; names are case-insensitive and namespaced, such as `xri.interactable`.
 - `references` and `serializedFields` are disjoint. Object-reference properties occur only in `references`; scalar and container data occur only in `serializedFields`.
+- `references:summary` (also accepted as `keyReferences`) returns compact reference records in `referenceSummary` instead of full `SerializedField`/`ObjectReferenceInfo` trees. `events:summary` (also accepted as `eventSummary` or `unityEvents:summary`) returns compact target/method records in `eventSummary` instead of full `unityEvents` listeners and suppresses UnityEvent internal serialized nodes. These modes are useful when Inspector internals are large.
 - Descendant search: `componentTypes`, optional `componentScope` (`rootAndDescendants`, the default, or `descendants`), and optional `componentMatchMode` (`assignable`, the default, or `exact`). Fully qualified type names are preferred. A simple name is accepted only when unique. Interfaces and base component types match implementations/derived types in assignable mode.
-- `findObjects` requires at least one of `objectName`, `pathContains`, or `componentTypes`. Filters combine with AND; names are exact case-insensitive matches, hierarchy paths use normalized case-insensitive substrings, and component types use the same exact/assignable matching as descendant search. Results are identity records in bounded `find-objects.jsonl`; the default is 100 and counts are exact.
+- `findObjects` requires at least one of `objectName`, `pathContains`, or `componentTypes`. Filters combine with AND; names are exact case-insensitive matches, hierarchy paths use normalized case-insensitive substrings, and component types use the same exact/assignable matching as descendant search. Multiple `componentTypes` use OR semantics by default; set `matchAll: true` to require every type on the same GameObject. `findObjects` rejects `include` because it always returns identity records in bounded `find-objects.jsonl`; use `objectDetails` or `batchObjectDetails` for projections. The default result limit is 100 and counts are exact.
 - `sceneIndex` rejects `objectName`, `pathContains`, and `componentTypes`; use `findObjects` for focused discovery.
 - `objectDetails` accepts `componentTypes` and `componentMatchMode` to select components. `fieldPaths` selects an exact serialized property path and all descendants, requires `serializedFields`, `references`, or `all` in `include`, and is applied before serialized-node budget consumption.
+- `batchObjectDetails` uses one `scenePath` and a non-empty `targets` array of identity records (`globalObjectId`, `indexedPath`, `objectPath`, or `objectName`). Common `include`, `fieldPaths`, `componentTypes`, and limits apply to every target; a target may override `componentTypes`. Each target gets one record, and unresolved targets are reported in that record instead of aborting the whole batch.
+- `sceneWiringSummary` accepts `componentTypes` and returns one compact record per matching GameObject. Its default projections are `identity`, `activeState`, `keyReferences`, and `eventSummary`; use `include` to select a subset. Component types use OR semantics by default, or object-level AND semantics with `matchAll: true`. It deliberately avoids full serialized UnityEvent arrays.
 - Comparison: `left`, `right`, `compareScope` (`target` or `subtree`), and optional invariant numeric `absoluteTolerance`/`relativeTolerance` (both default `1e-5`). Objects match first by identical stable ID where applicable, otherwise relative indexed path; components match by fully qualified type plus same-type ordinal; fields match by property path.
 
 Limits use positive values or defaults. `maxResults` bounds returned collections/differences; `maxHierarchyDepth` bounds hierarchy traversal. Counts report exact `omitted` when known, `hasMore`, and warnings.
@@ -32,7 +35,7 @@ Limits use positive values or defaults. `maxResults` bounds returned collections
 - `referenceSearch`, `compareObjects`, `descendantComponents`
 - `maintainArtifacts` for explicit pruning only
 
-`editorStatus.capabilities` advertises request/output schemas, operations, core projections, adapter names/versions/categories/component types, component matching modes, feature flags, and provider warnings. Clients negotiate this record rather than requiring an exact exporter implementation version.
+`editorStatus.capabilities` advertises request/output schemas, operations, core projections, adapter names/versions/categories/component types, component matching modes, feature flags, and provider warnings. Clients negotiate this record rather than requiring an exact exporter implementation version. A successful status response also returns a base64 `statusToken` bound to the current Editor session, process, timestamp, and advertised operations; the PowerShell helper validates it before reusing it.
 
 ## Artifacts, fingerprints, and provenance
 
@@ -53,7 +56,7 @@ Responses include `requestedProjections`, `completedProjections`, `partialProjec
 Nothing is pruned automatically. Submit `maintainArtifacts` with `maintenance.prune: true`; defaults are 30 retention days and 200 request groups. `dryRun` reports candidates without deleting them. Retained references protect shared result files; readiness data and active requests are never removed.
 
 ```json
-{"schemaVersion":"2.2","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
+{"schemaVersion":"2.3","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
 ```
 
 Responses live under `AgentContext/Responses/` and echo timestamps, request, fingerprint/version/identity inputs, session/process/project data, provenance, output paths/metadata, counts, warnings, and errors. Open only exact `outputPaths`; never open a large JSONL result wholesale.

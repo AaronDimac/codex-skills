@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
@@ -18,11 +19,13 @@ namespace AgentContext.Editor
         private static void ExportEditorStatus(OperationContext context)
         {
             Scene active = SceneManager.GetActiveScene();
+            string capturedAtUtc = DateTime.UtcNow.ToString("o");
+            CapabilityInfo capabilities = CreateCapabilities();
             var result = new EditorStatusResult
             {
                 schemaVersion = SchemaVersion,
                 exporterVersion = ExporterVersion,
-                capturedAtUtc = DateTime.UtcNow.ToString("o"),
+                capturedAtUtc = capturedAtUtc,
                 editorSessionId = EditorSessionId,
                 editorProcessId = System.Diagnostics.Process.GetCurrentProcess().Id,
                 projectPath = Directory.GetParent(Application.dataPath).FullName,
@@ -33,7 +36,8 @@ namespace AgentContext.Editor
                 isPaused = EditorApplication.isPaused,
                 activeScenePath = active.IsValid() ? active.path : string.Empty,
                 activeSceneIsDirty = active.IsValid() && active.isDirty,
-                capabilities = CreateCapabilities()
+                capabilities = capabilities,
+                statusToken = CreateStatusToken(capturedAtUtc, System.Diagnostics.Process.GetCurrentProcess().Id, capabilities)
             };
             string path = RegisterResult(context, "editor-status.json");
             AtomicWriteJson(path, result, false);
@@ -321,6 +325,176 @@ namespace AgentContext.Editor
             context.response.counts.hasMore = budget.HasMore;
         }
 
+        private static void ExportBatchObjectDetails(OperationContext context, Scene scene)
+        {
+            RequestQuery query = context.request.query;
+            string sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
+            List<GameObject> allObjects = TraverseScene(scene).ToList();
+            var records = new List<BatchObjectDetailRecord>();
+            int matched = 0;
+            foreach (ObjectTarget target in query.targets ?? new ObjectTarget[0])
+            {
+                RequestQuery targetQuery = CreateTargetQuery(query, target);
+                var record = new BatchObjectDetailRecord
+                {
+                    requestedGlobalObjectId = target.globalObjectId ?? string.Empty,
+                    requestedIndexedPath = target.indexedPath ?? string.Empty,
+                    requestedObjectPath = target.objectPath ?? string.Empty,
+                    requestedObjectName = target.objectName ?? string.Empty,
+                    errorCode = string.Empty,
+                    errorMessage = string.Empty
+                };
+                try
+                {
+                    GameObject gameObject = ResolveObject(allObjects, targetQuery, sceneGuid);
+                    BudgetState budget = new BudgetState(context.request.limits, context);
+                    record.details = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget, targetQuery);
+                    record.handle = GetSiblingIndexPath(gameObject.transform);
+                    matched++;
+                    context.response.counts.hasMore = context.response.counts.hasMore || budget.HasMore;
+                }
+                catch (AgentRequestException exception)
+                {
+                    record.errorCode = exception.Code;
+                    record.errorMessage = exception.Message;
+                    context.Warn("A batch target could not be resolved: " + exception.Message);
+                }
+                records.Add(record);
+            }
+
+            var result = new BatchObjectDetailsResult
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                scenePath = scene.path,
+                objects = records.ToArray(),
+                requestedProjections = context.response.requestedProjections,
+                completedProjections = GetCompletedProjectionNames(context),
+                partialProjections = GetPartialProjectionNames(context),
+                projectionWarnings = GetProjectionWarnings(context)
+            };
+            string path = RegisterResult(context, "batch-object-details.json");
+            AtomicWriteJson(path, result, false);
+            context.response.counts.scanned = query.targets.Length;
+            context.response.counts.matched = matched;
+            context.response.counts.returned = matched;
+            context.response.counts.omitted = query.targets.Length - matched;
+            context.response.counts.hasMore = context.response.counts.hasMore || context.response.counts.omitted > 0;
+        }
+
+        private static RequestQuery CreateTargetQuery(RequestQuery common, ObjectTarget target)
+        {
+            return new RequestQuery
+            {
+                scenePath = common.scenePath,
+                globalObjectId = target.globalObjectId,
+                indexedPath = target.indexedPath,
+                objectPath = target.objectPath,
+                objectName = target.objectName,
+                fieldPaths = common.fieldPaths,
+                include = common.include,
+                componentTypes = target.componentTypes != null && target.componentTypes.Length > 0 ? target.componentTypes : common.componentTypes,
+                componentMatchMode = common.componentMatchMode,
+                matchAll = common.matchAll
+            };
+        }
+
+        private static void ExportSceneWiringSummary(OperationContext context, Scene scene)
+        {
+            RequestQuery query = context.request.query;
+            Type[] requestedTypes = ResolveComponentTypes(query.componentTypes);
+            List<GameObject> scannedObjects = TraverseScene(scene).ToList();
+            int maxResults = query.include == null && context.request.limits != null && context.request.limits.maxResults <= 0
+                ? 200
+                : (context.request.limits != null && context.request.limits.maxResults > 0 ? context.request.limits.maxResults : 200);
+            bool includeReferences = IncludesWiringProjection(query, "keyReferences");
+            bool includeEvents = IncludesWiringProjection(query, "eventSummary");
+            bool includeActiveState = IncludesWiringProjection(query, "activeState");
+            bool includeIdentity = IncludesWiringProjection(query, "identity");
+            var budget = new BudgetState(context.request.limits, context);
+            var records = new List<SceneWiringObjectRecord>();
+            int matched = 0;
+            foreach (GameObject gameObject in scannedObjects)
+            {
+                Component[] components = gameObject.GetComponents<Component>();
+                if (query.matchAll && !ObjectMatchesRequestedTypes(components, requestedTypes, true, query.componentMatchMode)) continue;
+                Component[] matching = components
+                    .Where(component => ComponentMatchesRequested(component, requestedTypes, false, query.componentMatchMode))
+                    .ToArray();
+                if (matching.Length == 0) continue;
+                matched++;
+                if (records.Count >= maxResults) continue;
+
+                var record = new SceneWiringObjectRecord
+                {
+                    handle = GetSiblingIndexPath(gameObject.transform),
+                    globalObjectId = includeIdentity ? GetStableId(gameObject, AssetDatabase.AssetPathToGUID(scene.path)) : string.Empty,
+                    indexedPath = includeIdentity ? GetSiblingIndexPath(gameObject.transform) : string.Empty,
+                    hierarchyPath = includeIdentity ? GetHierarchyPath(gameObject.transform) : string.Empty,
+                    name = includeIdentity ? gameObject.name : string.Empty,
+                    activeSelf = includeActiveState && gameObject.activeSelf,
+                    activeInHierarchy = includeActiveState && gameObject.activeInHierarchy,
+                    matchedComponentTypes = matching.Where(component => component != null).Select(component => component.GetType().FullName).Distinct().ToArray(),
+                    keyReferences = new CompactReference[0],
+                    eventSummary = new UnityEventSummary[0]
+                };
+                if (includeReferences)
+                {
+                    record.keyReferences = matching.Where(component => component != null)
+                        .SelectMany(component => ExtractReferenceSummaries(component, AssetDatabase.AssetPathToGUID(scene.path), budget, query))
+                        .ToArray();
+                }
+                if (includeEvents)
+                {
+                    record.eventSummary = matching.Where(component => component != null)
+                        .SelectMany(component => ExtractUnityEventSummaries(component, AssetDatabase.AssetPathToGUID(scene.path), budget))
+                        .ToArray();
+                }
+                records.Add(record);
+            }
+
+            var result = new SceneWiringSummaryResult
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                scenePath = scene.path,
+                componentTypes = requestedTypes.Select(type => type.FullName).ToArray(),
+                matchMode = query.matchAll ? "all" : "any",
+                objects = records.ToArray(),
+                requestedProjections = context.response.requestedProjections,
+                completedProjections = GetCompletedProjectionNames(context),
+                partialProjections = GetPartialProjectionNames(context),
+                projectionWarnings = GetProjectionWarnings(context),
+                limits = budget.Snapshot()
+            };
+            string path = RegisterResult(context, "scene-wiring-summary.json");
+            AtomicWriteJson(path, result, false);
+            context.response.counts.scanned = scannedObjects.Count;
+            context.response.counts.matched = matched;
+            context.response.counts.returned = records.Count;
+            context.response.counts.omitted = matched - records.Count;
+            context.response.counts.hasMore = context.response.counts.omitted > 0 || budget.HasMore;
+            if (context.response.counts.omitted > 0) context.Warn("sceneWiringSummary results were truncated by maxResults.");
+        }
+
+        private static bool IncludesWiringProjection(RequestQuery query, string category)
+        {
+            if (query == null || query.include == null || query.include.Length == 0) return true;
+            return query.include.Any(item => string.Equals(item, "all", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item, category, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item, "keyReferences", StringComparison.OrdinalIgnoreCase) && category == "keyReferences"
+                || string.Equals(item, "eventSummary", StringComparison.OrdinalIgnoreCase) && category == "eventSummary");
+        }
+
+        private static bool ComponentMatchesRequested(Component component, Type[] requestedTypes, bool matchAll, string matchMode)
+        {
+            if (component == null) return false;
+            bool exact = string.Equals(matchMode, "exact", StringComparison.OrdinalIgnoreCase);
+            return matchAll
+                ? requestedTypes.All(type => exact ? type == component.GetType() : type.IsAssignableFrom(component.GetType()))
+                : requestedTypes.Any(type => exact ? type == component.GetType() : type.IsAssignableFrom(component.GetType()));
+        }
+
         private static void ExportFindObjects(OperationContext context, Scene scene)
         {
             RequestQuery query = context.request.query;
@@ -340,7 +514,7 @@ namespace AgentContext.Editor
                 bool nameMatch = string.IsNullOrWhiteSpace(query.objectName) || string.Equals(gameObject.name, query.objectName, StringComparison.OrdinalIgnoreCase);
                 bool pathMatch = string.IsNullOrWhiteSpace(query.pathContains) || NormalizeHierarchyPath(GetHierarchyPath(gameObject.transform)).IndexOf(NormalizeHierarchyPath(query.pathContains), StringComparison.OrdinalIgnoreCase) >= 0;
                 Component[] components = gameObject.GetComponents<Component>();
-                bool typeMatch = requestedTypes.Length == 0 || requestedTypes.Any(wanted => components.Any(component => component != null && (string.Equals(query.componentMatchMode, "exact", StringComparison.OrdinalIgnoreCase) ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType()))));
+                bool typeMatch = requestedTypes.Length == 0 || ObjectMatchesRequestedTypes(components, requestedTypes, query.matchAll, query.componentMatchMode);
                 if (!nameMatch || !pathMatch || !typeMatch) continue;
                 matched++;
                 if (matches.Count < maxResults)
@@ -370,6 +544,14 @@ namespace AgentContext.Editor
             };
         }
 
+        private static bool ObjectMatchesRequestedTypes(Component[] components, Type[] requestedTypes, bool matchAll, string matchMode)
+        {
+            bool exact = string.Equals(matchMode, "exact", StringComparison.OrdinalIgnoreCase);
+            return matchAll
+                ? requestedTypes.All(wanted => components.Any(component => component != null && (exact ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType()))))
+                : requestedTypes.Any(wanted => components.Any(component => component != null && (exact ? wanted == component.GetType() : wanted.IsAssignableFrom(component.GetType()))));
+        }
+
         private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget)
         {
             return CreateObjectDetails(gameObject, containerPath, containerGuid, budget, null);
@@ -381,13 +563,26 @@ namespace AgentContext.Editor
             {
                 supportedRequestSchemas = new[] { SchemaVersion },
                 supportedOutputSchemas = new[] { SchemaVersion },
-                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "findObjects", "assetIndex", "objectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "descendantComponents", "maintainArtifacts" },
+                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "findObjects", "assetIndex", "objectDetails", "batchObjectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "descendantComponents", "sceneWiringSummary", "maintainArtifacts" },
                 coreProjections = new[] { "hierarchy", "transform", "components", "physics", "events", "references", "rendering", "serializedFields", "prefabOverrides", "all" },
                 adapterProjections = AgentContextProjectionRegistry.Registrations.Select(item => new AdapterCapability { name = item.Name, version = item.Version, category = item.Category, supportedComponentTypes = item.SupportedTypes.Select(type => type.FullName).ToArray() }).ToArray(),
                 componentMatchingModes = new[] { "assignable", "fullyQualified", "uniqueSimpleName" },
-                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects" },
+                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects", "statusTokens", "batchObjectDetails", "compactReferenceEventProjections", "sceneWiringSummary", "matchAllComponentTypes" },
                 warnings = AgentContextProjectionRegistry.Warnings
             };
+        }
+
+        private static string CreateStatusToken(string capturedAtUtc, int resultEditorProcessId, CapabilityInfo capabilities)
+        {
+            var payload = new StatusTokenPayload
+            {
+                schemaVersion = SchemaVersion,
+                sessionId = EditorSessionId,
+                editorProcessId = resultEditorProcessId,
+                capturedAtUtc = capturedAtUtc,
+                operations = capabilities.operations
+            };
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload, false)));
         }
 
         private static ObjectDetailsResult CreateObjectDetails(GameObject gameObject, string containerPath, string containerGuid, BudgetState budget, RequestQuery query)
@@ -475,8 +670,10 @@ namespace AgentContext.Editor
                     summaryFields = new SerializedField[0],
                     serializedFields = new SerializedField[0],
                     references = new SerializedField[0],
+                    referenceSummary = new CompactReference[0],
                     adapterProjections = new AdapterProjection[0],
-                    unityEvents = new UnityEventListener[0]
+                    unityEvents = new UnityEventListener[0],
+                    eventSummary = new UnityEventSummary[0]
                 };
             }
 
@@ -488,8 +685,10 @@ namespace AgentContext.Editor
             bool includePhysics = complete || IncludesProjection(query, "physics");
             bool includeRendering = complete || IncludesProjection(query, "rendering");
             bool includeTransform = complete || IncludesProjection(query, "transform");
-            bool includeSerialized = complete || IncludesProjection(query, "serializedFields") || IncludesProjection(query, "references");
+            bool includeSerialized = complete || IncludesProjection(query, "serializedFields") || IncludesProjection(query, "references") && !IsSummaryProjection(query, "references");
             bool includeEvents = complete || IncludesProjection(query, "events");
+            bool compactReferences = IsSummaryProjection(query, "references");
+            bool compactEvents = IsSummaryProjection(query, "events");
             Projection projection = includeTransform && component is Transform || includePhysics && (component is Collider || component is Rigidbody || component is Collider2D || component is Rigidbody2D)
                 || includeRendering && component is Renderer
                 ? CreateProjection(component)
@@ -497,15 +696,28 @@ namespace AgentContext.Editor
             var notes = new List<string>();
             List<SerializedField> fields = new List<SerializedField>();
             List<UnityEventListener> events = new List<UnityEventListener>();
+            IEnumerable<CompactReference> referenceSummary = new CompactReference[0];
+            IEnumerable<UnityEventSummary> eventSummary = new UnityEventSummary[0];
             if (component is MonoBehaviour && (includeSerialized || includeEvents))
             {
                 if (includeSerialized)
                 {
                     fields = SerializeFields(component, containerGuid, budget, query);
                 }
+                else if (compactReferences)
+                {
+                    referenceSummary = ExtractReferenceSummaries(component, containerGuid, budget, query);
+                }
                 if (includeEvents)
                 {
-                    events = ExtractUnityEvents(component, containerGuid, budget);
+                    if (compactEvents)
+                    {
+                        eventSummary = ExtractUnityEventSummaries(component, containerGuid, budget);
+                    }
+                    else
+                    {
+                        events = ExtractUnityEvents(component, containerGuid, budget);
+                    }
                 }
             }
 
@@ -528,10 +740,26 @@ namespace AgentContext.Editor
                 projection = projection,
                 summaryFields = IncludesProjection(query, "serializedFields") || complete ? scalarFields.Where(IsMeaningfulSummaryField).ToArray() : new SerializedField[0],
                 serializedFields = IncludesProjection(query, "serializedFields") || complete ? scalarFields : new SerializedField[0],
-                references = IncludesProjection(query, "references") || complete ? referenceFields : new SerializedField[0],
+                references = IncludesProjection(query, "references") || complete ? compactReferences ? new SerializedField[0] : referenceFields : new SerializedField[0],
+                referenceSummary = IncludesProjection(query, "references") || complete ? compactReferences ? (referenceSummary.Any() ? referenceSummary.ToArray() : referenceFields.Select(field => CreateCompactReference(field)).Where(field => field != null).ToArray()) : new CompactReference[0] : new CompactReference[0],
                 unityEvents = events.ToArray(),
+                eventSummary = eventSummary.ToArray(),
                 adapterProjections = adapters,
                 notes = notes.ToArray()
+            };
+        }
+
+        private static CompactReference CreateCompactReference(SerializedField field)
+        {
+            if (field == null || field.reference == null) return null;
+            return new CompactReference
+            {
+                path = field.path,
+                type = field.type,
+                targetName = field.reference.name,
+                targetType = field.reference.type,
+                targetAssetPath = field.reference.assetPath,
+                targetGlobalObjectId = field.reference.globalObjectId
             };
         }
 
@@ -562,6 +790,14 @@ namespace AgentContext.Editor
                 return category == "hierarchy" || category == "transform" || category == "components";
             }
             return query.include.Any(item => string.Equals(item, "all", StringComparison.OrdinalIgnoreCase) || string.Equals(NormalizeProjectionCategory(item), category, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool IsSummaryProjection(RequestQuery query, string category)
+        {
+            if (query == null || query.include == null) return false;
+            return query.include.Any(item => string.Equals(item, category + ":summary", StringComparison.OrdinalIgnoreCase)
+                || category == "events" && (string.Equals(item, "eventSummary", StringComparison.OrdinalIgnoreCase) || string.Equals(item, "unityEvents:summary", StringComparison.OrdinalIgnoreCase))
+                || category == "references" && string.Equals(item, "keyReferences", StringComparison.OrdinalIgnoreCase));
         }
 
         private static AdapterProjection[] CreateAdapterProjections(Component component, string containerPath, RequestQuery query, OperationContext context)
@@ -602,6 +838,8 @@ namespace AgentContext.Editor
             if (string.Equals(value, "components.references", StringComparison.OrdinalIgnoreCase)) return "references";
             if (string.Equals(value, "components.rendering", StringComparison.OrdinalIgnoreCase)) return "rendering";
             if (string.Equals(value, "components.serializedFields", StringComparison.OrdinalIgnoreCase)) return "serializedFields";
+            if (string.Equals(value, "references:summary", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "keyReferences", StringComparison.OrdinalIgnoreCase)) return "references";
+            if (string.Equals(value, "events:summary", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "eventSummary", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "unityEvents:summary", StringComparison.OrdinalIgnoreCase)) return "events";
             return value;
         }
 
@@ -773,9 +1011,15 @@ namespace AgentContext.Editor
             }
 
             BudgetState budget = new BudgetState(context.request.limits, context);
-            bool includeSerialized = IncludesProjection(context.request.query, "serializedFields") || IsCompleteProjection(context.request.query);
+            bool compactReferences = IsSummaryProjection(context.request.query, "references");
+            bool includeSerialized = IncludesProjection(context.request.query, "serializedFields") || IsCompleteProjection(context.request.query) || IncludesProjection(context.request.query, "references") && !compactReferences;
             bool includeReferences = IncludesProjection(context.request.query, "references") || IsCompleteProjection(context.request.query);
-            List<SerializedField> fields = asset is ScriptableObject && (includeSerialized || includeReferences) ? SerializeFields(asset, AssetDatabase.AssetPathToGUID(assetPath), budget) : new List<SerializedField>();
+            List<SerializedField> fields = asset is ScriptableObject && (includeSerialized || includeReferences && !compactReferences) ? SerializeFields(asset, AssetDatabase.AssetPathToGUID(assetPath), budget, context.request.query) : new List<SerializedField>();
+            CompactReference[] referenceSummary = compactReferences
+                ? fields.Count > 0
+                    ? fields.Where(field => field.reference != null).Select(CreateCompactReference).Where(field => field != null).ToArray()
+                    : asset is ScriptableObject ? ExtractReferenceSummaries(asset, AssetDatabase.AssetPathToGUID(assetPath), budget, context.request.query).ToArray() : new CompactReference[0]
+                : new CompactReference[0];
             var result = new AssetDetailsResult
             {
                 schemaVersion = SchemaVersion,
@@ -787,7 +1031,8 @@ namespace AgentContext.Editor
                 labels = AssetDatabase.GetLabels(asset),
                 summaryFields = includeSerialized ? fields.Where(field => field.reference == null).Where(IsMeaningfulSummaryField).ToArray() : new SerializedField[0],
                 serializedFields = includeSerialized ? fields.Where(field => field.reference == null).ToArray() : new SerializedField[0],
-                references = includeReferences ? fields.Where(field => field.reference != null).ToArray() : new SerializedField[0],
+                references = includeReferences ? compactReferences ? new SerializedField[0] : fields.Where(field => field.reference != null).ToArray() : new SerializedField[0],
+                referenceSummary = includeReferences && compactReferences ? referenceSummary : new CompactReference[0],
                 requestedProjections = context.response.requestedProjections,
                 completedProjections = GetCompletedProjectionNames(context),
                 partialProjections = GetPartialProjectionNames(context),
@@ -990,7 +1235,14 @@ namespace AgentContext.Editor
                     continue;
                 }
 
-                foreach (Component component in gameObject.GetComponents<Component>())
+                Component[] gameObjectComponents = gameObject.GetComponents<Component>();
+                if (query.matchAll && !ObjectMatchesRequestedTypes(gameObjectComponents, requestedTypes, true, query.componentMatchMode))
+                {
+                    scanned += gameObjectComponents.Length;
+                    continue;
+                }
+
+                foreach (Component component in gameObjectComponents)
                 {
                     scanned++;
                     if (component == null)
@@ -1155,6 +1407,8 @@ namespace AgentContext.Editor
 
                     if (query != null && query.fieldPaths != null && query.fieldPaths.Length > 0 && !query.fieldPaths.Any(selected => string.Equals(property.propertyPath, selected, StringComparison.Ordinal) || property.propertyPath.StartsWith(selected + ".", StringComparison.Ordinal))) continue;
 
+                    if (query != null && IsSummaryProjection(query, "events") && IsUnityEventPropertyPath(property.propertyPath)) continue;
+
                     if (property.depth > budget.MaxDepth)
                     {
                         budget.MarkMore("Serialized nesting depth was truncated.");
@@ -1287,6 +1541,105 @@ namespace AgentContext.Editor
                 hierarchyPath = gameObject == null ? string.Empty : GetHierarchyPath(gameObject.transform),
                 indexedPath = gameObject == null ? string.Empty : GetSiblingIndexPath(gameObject.transform)
             };
+        }
+
+        private static IEnumerable<CompactReference> ExtractReferenceSummaries(Object target, string containerGuid, BudgetState budget, RequestQuery query = null)
+        {
+            var references = new List<CompactReference>();
+            try
+            {
+                var serializedObject = new SerializedObject(target);
+                SerializedProperty property = serializedObject.GetIterator();
+                bool enterChildren = true;
+                while (property.NextVisible(enterChildren))
+                {
+                    enterChildren = true;
+                    if (property.propertyPath == "m_Script" || IsUnityEventPropertyPath(property.propertyPath) || property.propertyType != SerializedPropertyType.ObjectReference || property.objectReferenceValue == null)
+                    {
+                        continue;
+                    }
+                    if (query != null && query.fieldPaths != null && query.fieldPaths.Length > 0 && !query.fieldPaths.Any(selected => string.Equals(property.propertyPath, selected, StringComparison.Ordinal) || property.propertyPath.StartsWith(selected + ".", StringComparison.Ordinal)))
+                    {
+                        continue;
+                    }
+                    if (property.depth > budget.MaxDepth || IsOmittedArrayElement(property.propertyPath, budget.MaxArrayElements))
+                    {
+                        budget.MarkMore("Compact reference projection was truncated by depth or array limits.");
+                        enterChildren = false;
+                        continue;
+                    }
+                    if (!budget.TryConsumeNode()) break;
+                    ObjectReferenceInfo reference = CreateReference(property, containerGuid);
+                    references.Add(new CompactReference
+                    {
+                        path = property.propertyPath,
+                        type = property.propertyType.ToString(),
+                        targetName = reference == null ? string.Empty : reference.name,
+                        targetType = reference == null ? string.Empty : reference.type,
+                        targetAssetPath = reference == null ? string.Empty : reference.assetPath,
+                        targetGlobalObjectId = reference == null ? string.Empty : reference.globalObjectId
+                    });
+                }
+            }
+            catch (Exception exception)
+            {
+                budget.Context.Warn("Could not inspect compact references on " + target.GetType().FullName + ": " + exception.Message);
+                budget.MarkMore("A compact reference projection could not be fully scanned.");
+            }
+            return references;
+        }
+
+        private static IEnumerable<UnityEventSummary> ExtractUnityEventSummaries(Object target, string containerGuid, BudgetState budget)
+        {
+            var listeners = new List<UnityEventSummary>();
+            var seen = new HashSet<string>();
+            try
+            {
+                var serializedObject = new SerializedObject(target);
+                SerializedProperty iterator = serializedObject.GetIterator();
+                bool enterChildren = true;
+                while (iterator.NextVisible(enterChildren))
+                {
+                    enterChildren = true;
+                    SerializedProperty calls = iterator.FindPropertyRelative("m_PersistentCalls.m_Calls");
+                    if (calls == null || !calls.isArray || !seen.Add(iterator.propertyPath)) continue;
+                    for (int index = 0; index < calls.arraySize; index++)
+                    {
+                        if (!budget.TryConsumeNode()) return listeners;
+                        SerializedProperty call = calls.GetArrayElementAtIndex(index);
+                        SerializedProperty targetProperty = call.FindPropertyRelative("m_Target");
+                        SerializedProperty method = call.FindPropertyRelative("m_MethodName");
+                        SerializedProperty mode = call.FindPropertyRelative("m_Mode");
+                        ObjectReferenceInfo reference = targetProperty == null ? null : CreateReference(targetProperty, containerGuid);
+                        listeners.Add(new UnityEventSummary
+                        {
+                            eventPath = iterator.propertyPath,
+                            componentType = target.GetType().FullName,
+                            targetName = reference == null ? string.Empty : reference.name,
+                            targetType = reference == null ? string.Empty : reference.type,
+                            targetGlobalObjectId = reference == null ? string.Empty : reference.globalObjectId,
+                            method = method == null ? string.Empty : method.stringValue,
+                            mode = mode == null ? string.Empty : ((UnityEngine.Events.PersistentListenerMode)mode.intValue).ToString(),
+                            argument = DescribeUnityEventArgument(call.FindPropertyRelative("m_Arguments"))
+                        });
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                string warning = "Compact UnityEvent projection was partial: " + exception.Message;
+                budget.Context.Warn(warning);
+                budget.Context.partialProjections.Add("eventSummary");
+                budget.Context.projectionWarnings.Add(new ProjectionWarning { projection = "eventSummary", message = warning });
+            }
+            return listeners;
+        }
+
+        private static bool IsUnityEventPropertyPath(string propertyPath)
+        {
+            return !string.IsNullOrEmpty(propertyPath)
+                && (propertyPath.IndexOf("m_PersistentCalls", StringComparison.OrdinalIgnoreCase) >= 0
+                    || propertyPath.IndexOf("m_Calls", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static List<UnityEventListener> ExtractUnityEvents(Object target, string containerGuid, BudgetState budget)
@@ -1895,7 +2248,8 @@ namespace AgentContext.Editor
             }
         }
 
-        [Serializable] private sealed class EditorStatusResult { public string schemaVersion; public string exporterVersion; public string capturedAtUtc; public string editorSessionId; public int editorProcessId; public string projectPath; public string unityVersion; public bool isCompiling; public bool isUpdating; public bool isPlaying; public bool isPaused; public string activeScenePath; public bool activeSceneIsDirty; public CapabilityInfo capabilities; }
+        [Serializable] private sealed class EditorStatusResult { public string schemaVersion; public string exporterVersion; public string capturedAtUtc; public string editorSessionId; public int editorProcessId; public string projectPath; public string unityVersion; public bool isCompiling; public bool isUpdating; public bool isPlaying; public bool isPaused; public string activeScenePath; public bool activeSceneIsDirty; public CapabilityInfo capabilities; public string statusToken; }
+        [Serializable] private sealed class StatusTokenPayload { public string schemaVersion; public string sessionId; public int editorProcessId; public string capturedAtUtc; public string[] operations; }
         [Serializable] private sealed class CapabilityInfo { public string[] supportedRequestSchemas; public string[] supportedOutputSchemas; public string[] operations; public string[] coreProjections; public AdapterCapability[] adapterProjections; public string[] componentMatchingModes; public string[] featureFlags; public string[] warnings; }
         [Serializable] private sealed class AdapterCapability { public string name; public string version; public string category; public string[] supportedComponentTypes; }
         [Serializable] private sealed class RefreshResult { public string schemaVersion; public string exporterVersion; public string requestedAtUtc; public bool compilationRequested; }
@@ -1904,20 +2258,26 @@ namespace AgentContext.Editor
         [Serializable] private sealed class AssetIndexLine { public string schemaVersion; public string exporterVersion; public string recordType; public string guid; public string assetPath; public string mainType; public string scriptClass; public string scriptKind; public string[] labels; }
         [Serializable] private sealed class PrefabObjectIndexLine { public string schemaVersion; public string exporterVersion; public string recordType; public string prefabGuid; public string prefabPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string parentGlobalObjectId; public string name; public bool activeSelf; public int childCount; public int descendantCount; public string[] componentTypes; }
         [Serializable] private sealed class ObjectDetailsResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public string tag; public int layer; public string prefabSourcePath; public int childCount; public ComponentDetails[] components; public PrefabOverrideInfo[] prefabOverrides; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; public LimitsResult limits; }
-        [Serializable] private sealed class ComponentDetails { public string componentGlobalObjectId; public string componentType; public string scriptPath; public bool hasEnabledState; public bool enabled; public Projection projection; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public SerializedField[] references; public UnityEventListener[] unityEvents; public AdapterProjection[] adapterProjections; public string[] notes; }
+        [Serializable] private sealed class ComponentDetails { public string componentGlobalObjectId; public string componentType; public string scriptPath; public bool hasEnabledState; public bool enabled; public Projection projection; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public SerializedField[] references; public CompactReference[] referenceSummary; public UnityEventListener[] unityEvents; public UnityEventSummary[] eventSummary; public AdapterProjection[] adapterProjections; public string[] notes; }
         [Serializable] private sealed class Projection { public string kind; public ProjectionValue[] values; }
         [Serializable] private sealed class ProjectionValue { public string name; public string value; }
         [Serializable] private sealed class AdapterProjection { public string name; public string version; public string category; public bool partial; public ProjectionValue[] values; public string[] warnings; }
         [Serializable] private sealed class SerializedField { public string path; public string displayName; public string type; public int depth; public string value; public ObjectReferenceInfo reference; public int originalArraySize; public int returnedArrayElements; public int omittedArrayElements; }
         [Serializable] private sealed class ObjectReferenceInfo { public string name; public string type; public string assetPath; public string guid; public string globalObjectId; public string hierarchyPath; public string indexedPath; }
         [Serializable] private sealed class UnityEventListener { public string eventPath; public ObjectReferenceInfo target; public string component; public string method; public string mode; public string argument; }
+        [Serializable] private sealed class CompactReference { public string path; public string type; public string targetName; public string targetType; public string targetAssetPath; public string targetGlobalObjectId; }
+        [Serializable] private sealed class UnityEventSummary { public string eventPath; public string componentType; public string targetName; public string targetType; public string targetGlobalObjectId; public string method; public string mode; public string argument; }
         [Serializable] private sealed class PrefabOverrideInfo { public string targetType; public string propertyPath; public string value; public ObjectReferenceInfo reference; }
-        [Serializable] private sealed class AssetDetailsResult { public string schemaVersion; public string exporterVersion; public string assetPath; public string guid; public string name; public string type; public string[] labels; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public SerializedField[] references; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; public string[] notes; public LimitsResult limits; }
+        [Serializable] private sealed class AssetDetailsResult { public string schemaVersion; public string exporterVersion; public string assetPath; public string guid; public string name; public string type; public string[] labels; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public SerializedField[] references; public CompactReference[] referenceSummary; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; public string[] notes; public LimitsResult limits; }
         [Serializable] private sealed class LimitsResult { public int maxSerializedNodes; public int serializedNodesUsed; public int maxNestingDepth; public int maxArrayElements; public int maxStringLength; public bool hasMore; }
         [Serializable] private sealed class ReferenceMatch { public string ownerGlobalObjectId; public string ownerHierarchyPath; public string ownerIndexedPath; public string componentType; public string fieldPath; public ObjectReferenceInfo referenced; }
         [Serializable] private sealed class ReferenceSearchResult { public string schemaVersion; public string exporterVersion; public string scenePath; public string targetAssetPath; public string targetGlobalObjectId; public ReferenceMatch[] matches; }
         [Serializable] private sealed class ComponentSearchResult { public string schemaVersion; public string exporterVersion; public string containerPath; public string rootGlobalObjectId; public string rootHierarchyPath; public string rootIndexedPath; public string[] componentTypes; public string scope; public string matchMode; public ComponentSearchMatch[] matches; public MissingScriptMatch[] missingScripts; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
         [Serializable] private sealed class FindObjectLine { public string schemaVersion; public string exporterVersion; public string recordType; public string scenePath; public string name; public string hierarchyPath; public string indexedPath; public string globalObjectId; public string[] matchedComponentTypes; }
+        [Serializable] private sealed class BatchObjectDetailsResult { public string schemaVersion; public string exporterVersion; public string scenePath; public BatchObjectDetailRecord[] objects; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
+        [Serializable] private sealed class BatchObjectDetailRecord { public string handle; public string requestedGlobalObjectId; public string requestedIndexedPath; public string requestedObjectPath; public string requestedObjectName; public string errorCode; public string errorMessage; public ObjectDetailsResult details; }
+        [Serializable] private sealed class SceneWiringSummaryResult { public string schemaVersion; public string exporterVersion; public string scenePath; public string[] componentTypes; public string matchMode; public SceneWiringObjectRecord[] objects; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; public LimitsResult limits; }
+        [Serializable] private sealed class SceneWiringObjectRecord { public string handle; public string globalObjectId; public string indexedPath; public string hierarchyPath; public string name; public bool activeSelf; public bool activeInHierarchy; public string[] matchedComponentTypes; public CompactReference[] keyReferences; public UnityEventSummary[] eventSummary; }
         [Serializable] private sealed class ComponentSearchMatch { public string globalObjectId; public string componentGlobalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public int layer; public string componentType; public int componentOrdinal; public bool hasEnabledState; public bool enabled; public Projection projection; }
         [Serializable] private sealed class MissingScriptMatch { public string globalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; }
         [Serializable] private sealed class ObjectComparisonResult { public string schemaVersion; public string exporterVersion; public string scope; public ComparisonTargetSummary left; public ComparisonTargetSummary right; public ComparisonDifference[] differences; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
