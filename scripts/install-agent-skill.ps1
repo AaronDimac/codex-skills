@@ -40,21 +40,23 @@ function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Wor
     if ($InstallScope -eq 'Workspace') {
         if ([string]::IsNullOrWhiteSpace($Workspace)) { throw 'RepoRoot is required when Scope is Workspace.' }
         $base = (Resolve-Path -LiteralPath $Workspace).Path
-        switch ($ProviderName) {
+        $workspaceRoot = switch ($ProviderName) {
             'Claude' { Join-Path $base '.claude\skills' }; 'Gemini' { Join-Path $base '.gemini\skills' }
             'Copilot' { Join-Path $base '.github\skills' }; 'Cursor' { Join-Path $base '.cursor\skills' }
             'OpenCode' { Join-Path $base '.opencode\skills' }; { $_ -in @('Codex','Agents') } { Join-Path $base '.agents\skills' }
             default { throw "Unsupported provider: $ProviderName" }
         }
+        return $workspaceRoot
     }
     $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
     if ([string]::IsNullOrWhiteSpace($profile)) { throw 'Could not resolve the current user profile directory.' }
-    switch ($ProviderName) {
+    $userRoot = switch ($ProviderName) {
         'Codex' { Join-Path $profile '.agents\skills' }; 'Claude' { Join-Path $profile '.claude\skills' }
         'Gemini' { Join-Path $profile '.gemini\skills' }; 'Copilot' { Join-Path $profile '.copilot\skills' }
         'Cursor' { Join-Path $profile '.cursor\skills' }; 'OpenCode' { Join-Path $profile '.config\opencode\skills' }
         'Agents' { Join-Path $profile '.agents\skills' }; default { throw "Unsupported provider: $ProviderName" }
     }
+    return $userRoot
 }
 function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
 function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
