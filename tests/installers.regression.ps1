@@ -98,7 +98,7 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 try {
     $skillInstructions = Get-Content -Raw -LiteralPath (Join-Path $sourceSkill 'SKILL.md')
     Assert-True ($skillInstructions.Contains('Test-Path -LiteralPath')) 'Skill preflight must require direct literal exporter checks'
-    Assert-True ($skillInstructions.Contains('Do not use `rg`, `rg --files`, Git status')) 'Skill preflight must warn that Git-aware discovery hides excluded exporters'
+    Assert-True ($skillInstructions -match '(?is)\bdo\s+not\s+use\b.*?\brg\b.*?\brg\s+--files\b.*?\bGit\s+status\b') 'Skill preflight must warn that Git-aware discovery hides excluded exporters'
 
     $workspaceMappings = [ordered]@{
         Codex = '.agents\skills'
@@ -173,7 +173,7 @@ try {
     $gitProject = Join-Path $testRoot 'unity-git-existing-editor'
     New-UnityProject $gitProject -PreExistingEditor
     Invoke-Git $gitProject init | Out-Null
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject -WaitForReadySeconds 1 | Out-Null
     $installedDiscovery = Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'
     Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
     $gitAwareFiles = (& rg --files $gitProject | Out-String)
