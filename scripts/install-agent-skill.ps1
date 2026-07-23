@@ -10,8 +10,8 @@ param(
     [string]$RepoRoot,
     [switch]$Force,
     [switch]$SetupProject,
-    [Parameter(ParameterSetName='ExplicitProject')][string]$UnityProjectRoot,
-    [Parameter(ParameterSetName='DiscoveredProject')][string]$StartPath,
+    [string]$UnityProjectRoot,
+    [string]$StartPath,
     [ValidateRange(0,12)][int]$SearchDepth = 6,
     [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
