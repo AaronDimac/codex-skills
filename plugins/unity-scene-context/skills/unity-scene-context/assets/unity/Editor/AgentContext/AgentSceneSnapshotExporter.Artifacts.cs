@@ -301,16 +301,16 @@ namespace AgentContext.Editor
             var retain = active.Concat(ordered.Where(item => item.status != "active" && ParseUtc(item.completedAtUtc) >= cutoff).Take(maxGroups)).Distinct().ToList();
             var remove = ordered.Except(retain).Where(item => item.status != "active").ToList();
             var retainedPaths = new HashSet<string>(retain.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })), StringComparer.OrdinalIgnoreCase);
-            var candidates = remove.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })).Where(item => !string.IsNullOrEmpty(item) && !retainedPaths.Contains(item)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var candidates = remove.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })).Where(item => !string.IsNullOrEmpty(item) && !retainedPaths.Contains(item) && IsSafeArtifactPath(item)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             foreach (string directory in new[] { GetRequestsDirectory(), GetResponsesDirectory(), GetResultsDirectory() })
             {
                 if (!Directory.Exists(directory)) continue;
-                candidates.AddRange(Directory.GetFiles(directory, "*.tmp").Where(path => File.GetLastWriteTimeUtc(path) < cutoff));
+                candidates.AddRange(Directory.GetFiles(directory, "*.tmp").Where(path => File.GetLastWriteTimeUtc(path) < cutoff && IsSafeArtifactPath(path)));
             }
-            if (Directory.Exists(GetRequestsDirectory())) candidates.AddRange(Directory.GetFiles(GetRequestsDirectory(), "*.request.json").Where(path => File.GetCreationTimeUtc(path) < cutoff));
+            if (Directory.Exists(GetRequestsDirectory())) candidates.AddRange(Directory.GetFiles(GetRequestsDirectory(), "*.request.json").Where(path => File.GetCreationTimeUtc(path) < cutoff && IsSafeArtifactPath(path)));
             if (!options.dryRun)
             {
-                foreach (string path in candidates.Distinct(StringComparer.OrdinalIgnoreCase)) if (File.Exists(path)) File.Delete(path);
+                foreach (string path in candidates.Distinct(StringComparer.OrdinalIgnoreCase)) if (IsSafeArtifactPath(path) && File.Exists(path)) File.Delete(path);
                 manifest.entries = retain.ToArray(); manifest.updatedAtUtc = DateTime.UtcNow.ToString("o"); AtomicWriteJson(GetManifestPath(), manifest, true);
             }
             var result = new ArtifactMaintenanceResult { schemaVersion = SchemaVersion, dryRun = options.dryRun, retentionDays = days, maxRequestGroups = maxGroups, retainedGroups = retain.Count, removedGroups = remove.Count, candidatePaths = candidates.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray() };
@@ -319,6 +319,26 @@ namespace AgentContext.Editor
         }
 
         private static DateTime ParseUtc(string value) { DateTime parsed; return DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out parsed) ? parsed.ToUniversalTime() : DateTime.MinValue; }
+
+        private static bool IsSafeArtifactPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return false;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string context = Path.GetFullPath(GetContextDirectory()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string[] allowed = { Path.GetFullPath(GetRequestsDirectory()), Path.GetFullPath(GetResponsesDirectory()), Path.GetFullPath(GetResultsDirectory()) };
+                if (!allowed.Any(root => full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) return false;
+                string current = context.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                foreach (string part in full.Substring(current.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                {
+                    current = Path.Combine(current, part);
+                    if (Directory.Exists(current) && (new DirectoryInfo(current).Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
 
         [Serializable] private sealed class ArtifactManifest { public string schemaVersion; public string exporterVersion; public string updatedAtUtc; public ArtifactEntry[] entries; }
         [Serializable] private sealed class ArtifactEntry { public string requestId; public string operation; public string fingerprint; public string projectIdentity; public ContentIdentity[] contentIdentities; public string editorSessionId; public string requestedAtUtc; public string startedAtUtc; public string completedAtUtc; public string responsePath; public long responseByteSize; public string[] outputPaths; public OutputInfo[] outputs; public CountInfo counts; public string[] warnings; public bool success; public string status; public string provenance; public string sharedFromRequestId; public string supersedesRequestId; public string sharedResultFingerprint; public int sharedResultRefCount; public string[] completedProjections; public string[] partialProjections; }

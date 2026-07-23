@@ -162,7 +162,7 @@ try {
     $nonGitProject = Join-Path $testRoot 'unity-non-git'
     New-UnityProject $nonGitProject
     $warnings = @()
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $nonGitProject -WarningVariable warnings | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $nonGitProject -WaitForReadySeconds 1 -WarningVariable warnings | Out-Null
     Assert-True ($warnings.Count -gt 0) 'A non-Git install must warn about missing local excludes'
     Assert-True (($warnings | Out-String) -match 'No Git worktree') 'The non-Git warning must make no ignore claim'
     $installedExporter = Join-Path $nonGitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs'
@@ -178,27 +178,27 @@ try {
     Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
     $gitAwareFiles = (& rg --files $gitProject | Out-String)
     Assert-True (-not $gitAwareFiles.Contains('AgentSceneSnapshotExporter.Discovery.cs')) 'Default rg discovery should reproduce the intentional Git-exclude false negative'
-    New-Item -ItemType Directory -Force -Path (Join-Path $gitProject 'AgentContext') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $gitProject 'Library\AgentContext') | Out-Null
     Set-Content -LiteralPath (Join-Path $gitProject 'Assets\Editor\AgentContext.meta') -Value 'dummy'
     Set-Content -LiteralPath (Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs.meta') -Value 'dummy'
     Set-Content -LiteralPath (Join-Path $gitProject 'Assets\Editor.meta') -Value 'shared editor metadata'
-    Set-Content -LiteralPath (Join-Path $gitProject 'AgentContext\result.json') -Value '{}'
+    Set-Content -LiteralPath (Join-Path $gitProject 'Library\AgentContext\result.json') -Value '{}'
     Assert-Ignored $gitProject 'Assets/Editor/AgentContext.meta' $true
     Assert-Ignored $gitProject 'Assets/Editor/AgentContext/AgentSceneSnapshotExporter.cs.meta' $true
-    Assert-Ignored $gitProject 'AgentContext/result.json' $true
+    Assert-Ignored $gitProject 'Library/AgentContext/result.json' $true
     Assert-Ignored $gitProject 'Assets/Editor.meta' $false
     $excludePathOutput = Invoke-Git $gitProject rev-parse --git-path info/exclude
     $excludePath = [string]$excludePathOutput
     if (-not [System.IO.Path]::IsPathRooted($excludePath)) { $excludePath = Join-Path $gitProject $excludePath }
     $before = @(Get-Content -LiteralPath $excludePath)
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject -WaitForReadySeconds 1 | Out-Null
     $after = @(Get-Content -LiteralPath $excludePath)
     Assert-Equal $before.Count $after.Count 'Project installer exclusions must be idempotent'
 
     $createdEditorProject = Join-Path $testRoot 'unity-git-created-editor'
     New-UnityProject $createdEditorProject
     Invoke-Git $createdEditorProject init | Out-Null
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $createdEditorProject | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $createdEditorProject -WaitForReadySeconds 1 | Out-Null
     Set-Content -LiteralPath (Join-Path $createdEditorProject 'Assets\Editor.meta') -Value 'generated editor metadata'
     Assert-Ignored $createdEditorProject 'Assets/Editor.meta' $true
 
@@ -206,14 +206,14 @@ try {
     New-UnityProject $conflictProject -PreExistingEditor
     New-Item -ItemType Directory -Force -Path (Join-Path $conflictProject 'Assets\Editor\AgentContext') | Out-Null
     Set-Content -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Value 'local exporter'
-    Assert-Throws { & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject | Out-Null } 'local changes' 'A differing exporter must be refused'
+    Assert-Throws { & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject -WaitForReadySeconds 1 | Out-Null } 'local changes' 'A differing exporter must be refused'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'))) 'Conflict preflight must prevent a partial exporter copy'
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject -Force -WarningAction SilentlyContinue | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $conflictProject -Force -WaitForReadySeconds 1 -WarningAction SilentlyContinue | Out-Null
     Assert-Equal (Get-FileHash -LiteralPath (Join-Path $agentsCopy 'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Algorithm SHA256).Hash (Get-FileHash -LiteralPath (Join-Path $conflictProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -Algorithm SHA256).Hash '-Force must intentionally replace a customized exporter'
 
     $wrapperProject = Join-Path $testRoot 'unity-wrapper'
     New-UnityProject $wrapperProject
-    & $compatibilityInstaller -UnityProjectRoot $wrapperProject -WarningAction SilentlyContinue | Out-Null
+    & $compatibilityInstaller -UnityProjectRoot $wrapperProject -WaitForReadySeconds 1 -WarningAction SilentlyContinue | Out-Null
     Assert-True (Test-Path -LiteralPath (Join-Path $wrapperProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs')) 'Compatibility wrapper must invoke the canonical installer'
 
     $mainRepository = Join-Path $testRoot 'worktree-main'
@@ -227,7 +227,7 @@ try {
     Invoke-Git $mainRepository commit -m seed | Out-Null
     Invoke-Git $mainRepository worktree add -b unity-test $worktree | Out-Null
     New-UnityProject $worktree
-    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $worktree | Out-Null
+    & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $worktree -WaitForReadySeconds 1 | Out-Null
     $worktreeExcludeOutput = Invoke-Git $worktree rev-parse --git-path info/exclude
     $worktreeExclude = [string]$worktreeExcludeOutput
     if (-not [System.IO.Path]::IsPathRooted($worktreeExclude)) { $worktreeExclude = Join-Path $worktree $worktreeExclude }

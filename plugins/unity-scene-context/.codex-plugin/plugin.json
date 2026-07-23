@@ -1,6 +1,7 @@
 {
   "name": "unity-scene-context",
-  "version": "2.4.0+codex.20260722120000",
+  "version": "3.0.0+codex.20260723014845",
+  "license": "MIT",
   "description": "Windows-only, read-only Unity scene, prefab, asset, Inspector, comparison, physics-component, and reference queries for Assets content.",
   "author": {
     "name": "Aaron Dimac",
@@ -18,17 +19,16 @@
   "interface": {
     "displayName": "Unity Scene Context",
     "shortDescription": "Compare and query Unity Assets context without reading large YAML files.",
-    "longDescription": "On Windows, search compact JSONL indexes and request focused, projected details, cross-scene/prefab comparisons, descendant component searches, UnityEvents, and references under Assets/.",
+    "longDescription": "On native Windows, query local Unity Editor scene, prefab, Inspector, event, and reference context without mutating authored Assets content.",
     "developerName": "Aaron Dimac",
     "category": "Developer Tools",
     "capabilities": [
       "Read"
     ],
     "defaultPrompt": [
-      "Compare two Unity objects and show only meaningful differences.",
-      "Find all colliders or custom components below a scene or prefab root.",
-      "Inspect projected prefab or scene details without opening YAML.",
-      "Invoke a bounded Unity query through the PowerShell request client."
+      "Use $unity-scene-context to inspect local Unity scene wiring.",
+      "Use $unity-scene-context to compare two prefabs without opening YAML.",
+      "Use $unity-scene-context to find a component and inspect its references."
     ]
   }
 }

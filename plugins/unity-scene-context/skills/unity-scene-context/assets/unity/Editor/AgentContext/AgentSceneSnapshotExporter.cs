@@ -20,8 +20,8 @@ namespace AgentContext.Editor
     [InitializeOnLoad]
     public static partial class AgentSceneSnapshotExporter
     {
-        private const string SchemaVersion = "2.3";
-        private const string ExporterVersion = "2.4.0";
+        private const string SchemaVersion = "3.0";
+        private const string ExporterVersion = "3.0.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -47,14 +47,14 @@ namespace AgentContext.Editor
             }
         }
 
-        [MenuItem("Tools/Agent Context v2/Export Editor Status")]
+        [MenuItem("Tools/Agent Context v3/Export Editor Status")]
         public static void ExportEditorStatusFromMenu()
         {
             RequestEnvelope request = CreateMenuRequest("editorStatus");
             ProcessEnvelope(request, "<menu>");
         }
 
-        [MenuItem("Tools/Agent Context v2/Export Active Scene Index")]
+        [MenuItem("Tools/Agent Context v3/Export Active Scene Index")]
         public static void ExportActiveSceneIndexFromMenu()
         {
             RequestEnvelope request = CreateMenuRequest("sceneIndex");
@@ -66,7 +66,7 @@ namespace AgentContext.Editor
             string requestPath = GetCommandLineValue("-agentRequestPath");
             if (string.IsNullOrEmpty(requestPath))
             {
-                throw new InvalidOperationException("Set -agentRequestPath to a v2 .request.json file.");
+                throw new InvalidOperationException("Set -agentRequestPath to a schema-3 .request.json file.");
             }
 
             RequestEnvelope request = ReadAndValidateRequest(requestPath);
@@ -133,6 +133,10 @@ namespace AgentContext.Editor
 
         private static RequestEnvelope ReadAndValidateRequest(string requestPath)
         {
+            if (!IsSafeArtifactPath(requestPath))
+            {
+                throw new AgentRequestException("unsafe_request_path", "Request paths must remain under Library/AgentContext/Requests.");
+            }
             string json = File.ReadAllText(requestPath);
             if (string.IsNullOrWhiteSpace(json))
             {
@@ -309,7 +313,7 @@ namespace AgentContext.Editor
                     message = exception.GetType().Name + ": " + exception.Message,
                     candidates = new CandidateInfo[0]
                 };
-                UnityEngine.Debug.LogError("Agent Context v2 request failed: " + exception);
+                UnityEngine.Debug.LogError("Agent Context schema-3 request failed: " + exception);
             }
             finally
             {
@@ -722,7 +726,7 @@ namespace AgentContext.Editor
 
         private static string GetContextDirectory()
         {
-            return Path.Combine(Directory.GetParent(Application.dataPath).FullName, "AgentContext");
+            return Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Library", "AgentContext");
         }
 
         private static string GetRequestsDirectory()
@@ -763,7 +767,7 @@ namespace AgentContext.Editor
         {
             try
             {
-                if (File.Exists(path))
+                if (IsSafeArtifactPath(path) && File.Exists(path))
                 {
                     File.Delete(path);
                 }

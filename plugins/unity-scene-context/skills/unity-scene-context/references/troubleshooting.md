@@ -1,11 +1,11 @@
 # Troubleshooting
 
-Path check: `$unityProjectRoot\Assets\Editor\AgentContext\` is exporter source; `$unityProjectRoot\AgentContext\` is runtime state. Readiness is always the latter: `$unityProjectRoot\AgentContext\exporter-ready.json`.
+Path check: `$unityProjectRoot\Assets\Editor\AgentContext\` is exporter source; `$unityProjectRoot\Library\AgentContext\` is runtime state. Readiness is always the latter: `$unityProjectRoot\Library\AgentContext\exporter-ready.json`.
 
 - Missing `exporter-ready.json`: confirm all four exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record matches the project, schema, and live Unity process.
 - Exporter reported missing but installed: resolve the nested Unity project root, then check all absolute source paths with `Test-Path -LiteralPath`. Do not infer absence from `rg`, `rg --files`, or Git status because the installer intentionally places `Assets/Editor/AgentContext/` in Git's local exclude file.
 - Exporter compile errors: inspect Unity's Console or Editor log. The practical API baseline is Unity 2019.4 LTS, but this exporter has only been demonstrated on Unity 6.
-- No response: confirm filename/envelope IDs match, schema is `2.3`, and the operation exists. The watcher pauses during compilation/update.
+- No response: confirm filename/envelope IDs match, schema is `3.0`, and the operation exists. The watcher pauses during compilation/update.
 - PowerShell blocks the helper: launch it with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" ...`; do not rely on direct `& script.ps1` execution.
 - Query JSON is malformed or loses quotes: write the query as UTF-8 with `Set-Content` and pass `-QueryJsonPath`; this is required for strings with spaces, quotes, arrays, or nested objects. See [examples.md](examples.md).
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor. For a short burst of related requests, reuse its returned `statusToken` with `-StatusToken` for up to 30 seconds. `-SkipStatusBarrier` is intentionally reported as not runtime-fresh because it does not recheck idle/play-mode state.

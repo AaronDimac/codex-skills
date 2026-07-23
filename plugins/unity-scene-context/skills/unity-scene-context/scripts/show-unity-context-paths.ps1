@@ -31,9 +31,9 @@ $paths = [ordered]@{
     skillDirectory = $skillDirectory
     unityProjectRoot = $resolvedRoot
     exporterSourceDirectory = Join-Path $resolvedRoot 'Assets\Editor\AgentContext'
-    agentContextDirectory = Join-Path $resolvedRoot 'AgentContext'
-    requestsDirectory = Join-Path $resolvedRoot 'AgentContext\Requests'
-    responsesDirectory = Join-Path $resolvedRoot 'AgentContext\Responses'
-    resultsDirectory = Join-Path $resolvedRoot 'AgentContext\Results'
+    agentContextDirectory = Join-Path $resolvedRoot 'Library\AgentContext'
+    requestsDirectory = Join-Path $resolvedRoot 'Library\AgentContext\Requests'
+    responsesDirectory = Join-Path $resolvedRoot 'Library\AgentContext\Responses'
+    resultsDirectory = Join-Path $resolvedRoot 'Library\AgentContext\Results'
 }
 $paths | ConvertTo-Json -Depth 4

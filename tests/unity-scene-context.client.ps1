@@ -21,21 +21,21 @@ function Start-FakeExporter {
         $handled = @{}
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         while ($handled.Count -lt $count -and [DateTime]::UtcNow -lt $deadline) {
-            foreach ($path in @(Get-ChildItem -LiteralPath (Join-Path $project 'AgentContext\Requests') -Filter '*.request.json' -File -ErrorAction SilentlyContinue)) {
+            foreach ($path in @(Get-ChildItem -LiteralPath (Join-Path $project 'Library\AgentContext\Requests') -Filter '*.request.json' -File -ErrorAction SilentlyContinue)) {
                 if ($handled.ContainsKey($path.FullName)) { continue }
                 try { $request = Get-Content -Raw -LiteralPath $path.FullName | ConvertFrom-Json } catch { continue }
                 $outputPaths = @()
                 if ($request.operation -eq 'editorStatus') {
-                    $output = Join-Path $project "AgentContext\Results\$($request.requestId).editor-status.json"
+                    $output = Join-Path $project "Library\AgentContext\Results\$($request.requestId).editor-status.json"
                     $captured = [DateTime]::UtcNow.ToString('o')
-                    $tokenPayload = [ordered]@{ schemaVersion = '2.3'; sessionId = 'live-session'; editorProcessId = $statusProcessId; capturedAtUtc = $captured; operations = @('editorStatus','descendantComponents') } | ConvertTo-Json -Compress
+                    $tokenPayload = [ordered]@{ schemaVersion = '3.0'; sessionId = 'live-session'; editorProcessId = $statusProcessId; capturedAtUtc = $captured; operations = @('editorStatus','descendantComponents') } | ConvertTo-Json -Compress
                     $statusToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tokenPayload))
-                    [ordered]@{ schemaVersion = '2.3'; exporterVersion = 'fixture'; capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = $false; isUpdating = $false; isPlaying = $false; statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('2.3'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
+                    [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = $false; isUpdating = $false; isPlaying = $false; statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('3.0'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
                     $outputPaths = @($output)
                 }
                 $provenance = if ($request.operation -eq 'editorStatus') { 'live' } else { $targetProvenance }
                 $now = [DateTime]::UtcNow.ToString('o')
-                [ordered]@{ schemaVersion = '2.3'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
+                [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "Library\AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
                 $handled[$path.FullName] = $true
             }
             Start-Sleep -Milliseconds 50
@@ -43,18 +43,18 @@ function Start-FakeExporter {
     }
 }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'AgentContext\Responses') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library\AgentContext\Responses') | Out-Null
 try {
     $request = [ordered]@{
-        schemaVersion = '2.3'
+        schemaVersion = '3.0'
         requestId = 'cached-01'
         operation = 'descendantComponents'
         query = [ordered]@{ scenePath = 'Assets/Fixture.unity'; rootPath = 'Root'; componentTypes = @('UnityEngine.Collider') }
         limits = [ordered]@{ maxResults = 50 }
     }
     $response = [ordered]@{
-        schemaVersion = '2.3'
-        exporterVersion = '2.3.0'
+        schemaVersion = '3.0'
+        exporterVersion = '3.0.0'
         request = $request
         requestedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
         startedAtUtc = [DateTime]::UtcNow.AddMinutes(-5).ToString('o')
@@ -72,7 +72,7 @@ try {
         counts = [ordered]@{ scanned = 1; matched = 1; returned = 1; omitted = 0; hasMore = $false }
         warnings = @()
     }
-    $responsePath = Join-Path $projectRoot 'AgentContext\Responses\cached-01.response.json'
+    $responsePath = Join-Path $projectRoot 'Library\AgentContext\Responses\cached-01.response.json'
     $response | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $responsePath -Encoding UTF8
 
     $result = & $client -Operation descendantComponents -StartPath (Join-Path $testRoot 'nested') -AllowCached
@@ -82,15 +82,15 @@ try {
     Assert-True ($result.projectPath -eq [System.IO.Path]::GetFullPath($projectRoot)) 'Nested root discovery must select the cached project'
 
     $sourceDirectory = Join-Path $projectRoot 'Assets\Editor\AgentContext'
-    New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'AgentContext\Requests'), (Join-Path $projectRoot 'AgentContext\Results') | Out-Null
+    New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'Library\AgentContext\Requests'), (Join-Path $projectRoot 'Library\AgentContext\Results') | Out-Null
     foreach ($name in @('AgentSceneSnapshotExporter.cs','AgentSceneSnapshotExporter.Discovery.cs','AgentSceneSnapshotExporter.Artifacts.cs','AgentContextProjectionProvider.cs')) { Set-Content -LiteralPath (Join-Path $sourceDirectory $name) -Value '// fixture' }
-    [ordered]@{ schemaVersion='2.3'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
+    [ordered]@{ schemaVersion='3.0'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
 
     $liveJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $liveResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
     Wait-Job $liveJob | Out-Null; Remove-Job $liveJob
     Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
     $queryPath = Join-Path $testRoot 'query-with-spaces.json'
     Set-Content -LiteralPath $queryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
@@ -98,12 +98,12 @@ try {
     $cachedLiveResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -QueryJsonPath $queryPath
     Wait-Job $cachedJob | Out-Null; Remove-Job $cachedJob
     Assert-True ($cachedLiveResult.freshness.kind -eq 'cached') 'An exact reuse in a verified live session must be cached'
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
     $statusJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $statusResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
     Wait-Job $statusJob | Out-Null; Remove-Job $statusJob
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $tokenJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $tokenResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -StatusToken $statusResult.statusToken -MaxResults 7 -MaxSerializedNodes 11 -MaxArrayElements 3
     Wait-Job $tokenJob | Out-Null; Remove-Job $tokenJob
@@ -111,13 +111,13 @@ try {
     $tokenRequest = Get-Content -Raw -LiteralPath $tokenResult.responsePath | ConvertFrom-Json
     Assert-True ($tokenRequest.request.limits.maxResults -eq 7 -and $tokenRequest.request.limits.maxSerializedNodes -eq 11 -and $tokenRequest.request.limits.maxArrayElements -eq 3) 'Typed limit flags must populate the request limits object'
 
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $skipJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $skipResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -SkipStatusBarrier
     Wait-Job $skipJob | Out-Null; Remove-Job $skipJob
     Assert-True ($skipResult.statusBarrier.kind -eq 'skipped' -and -not $skipResult.freshness.runtimeFresh) 'Skipping the status barrier must be explicitly marked non-runtime-fresh'
 
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $targetJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $targetResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -TargetJsonPath $queryPath -SkipStatusBarrier
     Wait-Job $targetJob | Out-Null; Remove-Job $targetJob
@@ -125,7 +125,7 @@ try {
     Assert-True ($targetRequest.request.query.objectName -eq 'XR - ALUMAPRO' -and $targetRequest.request.query.scenePath -eq 'Assets/Fixture.unity') 'TargetJsonPath must merge copied identity fields into the query'
 
     $failed = $false
-    (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'AgentContext\exporter-ready.json') -Encoding UTF8
+    (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
     try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $_.Exception.Message -match 'install-project.ps1 -Force' }
     Assert-True $failed 'Schema mismatch must provide actionable forced reinstall guidance'
     Write-Host "Unity Scene Context client tests passed ($script:assertions assertions)."

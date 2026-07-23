@@ -1,0 +1,37 @@
+name: Windows regression
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  powershell:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate plugin JSON and skill frontmatter
+        shell: bash
+        run: |
+          python3 -m json.tool plugins/unity-scene-context/.codex-plugin/plugin.json >/dev/null
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('plugins/unity-scene-context/skills/unity-scene-context/SKILL.md').read_text()
+          assert text.startswith('---\n') and '\nname: unity-scene-context\n' in text
+          assert 'schema `3.0`' in text
+          PY
+      - name: Installer regression suite
+        run: ./tests/installers.regression.ps1
+      - name: Client regression suite
+        run: ./tests/unity-scene-context.client.ps1
+      - name: Repository checks
+        shell: bash
+        run: |
+          git diff --check
+          python3 -m json.tool .agents/plugins/marketplace.json >/dev/null

@@ -1,194 +1,143 @@
 <##
 .SYNOPSIS
-Installs a published skill for a Codex provider.
-
-.PARAMETER RepoRoot
-The repository root that should receive a workspace-scoped install. This is
-the folder containing the repository's .git directory. In GitHub Desktop,
-right-click the repository name and choose "Copy repo path".
-
-.PARAMETER Scope
-Use Workspace to install only in RepoRoot, or User to install for all repositories.
-
-.EXAMPLE
-.\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot 'C:\src\my-repo'
+Installs the portable skill and, optionally, its Unity project exporter.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')]
-    [string]$Name,
-
-    [Parameter(Mandatory = $true)]
-    [ValidateSet('Codex', 'Claude', 'Gemini', 'Copilot', 'Cursor', 'OpenCode', 'Agents', 'All')]
-    [string]$Provider,
-
-    [ValidateSet('User', 'Workspace')]
-    [string]$Scope = 'User',
-
+    [Parameter(Mandatory = $true)][ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')][string]$Name,
+    [Parameter(Mandatory = $true)][ValidateSet('Codex','Claude','Gemini','Copilot','Cursor','OpenCode','Agents','All')][string]$Provider,
+    [ValidateSet('User','Workspace')][string]$Scope = 'User',
     [string]$RepoRoot,
-
-    [switch]$Force
+    [switch]$Force,
+    [switch]$SetupProject,
+    [Parameter(ParameterSetName='ExplicitProject')][string]$UnityProjectRoot,
+    [Parameter(ParameterSetName='DiscoveredProject')][string]$StartPath,
+    [ValidateRange(0,12)][int]$SearchDepth = 6,
+    [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
-
 $ErrorActionPreference = 'Stop'
 
-function Get-SkillSource {
-    param([Parameter(Mandatory = $true)][string]$SkillName)
-
-    $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $matches = @(Get-ChildItem -LiteralPath (Join-Path $repositoryRoot 'plugins') -Directory |
-        ForEach-Object { Join-Path $_.FullName ("skills\{0}" -f $SkillName) } |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'SKILL.md') -PathType Leaf })
-
-    if ($matches.Count -eq 0) {
-        throw "No published skill named '$SkillName' was found under plugins/*/skills/."
-    }
-    if ($matches.Count -gt 1) {
-        throw "More than one published skill is named '$SkillName'; installation is ambiguous."
-    }
-
-    $source = [System.IO.Path]::GetFullPath($matches[0])
-    $pluginRoot = Split-Path -Parent (Split-Path -Parent $source)
-    $manifestPath = Join-Path $pluginRoot '.codex-plugin\plugin.json'
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-        throw "The skill's source plugin has no .codex-plugin/plugin.json manifest: $pluginRoot"
-    }
-
-    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-    return [PSCustomObject]@{
-        Source = $source
-        PluginName = [string]$manifest.name
-        PluginVersion = [string]$manifest.version
-        Repository = [string]$manifest.repository
-    }
+function FullPath([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
+function IsUnityRoot([string]$Path) {
+    (Test-Path -LiteralPath (Join-Path $Path 'Assets') -PathType Container) -and
+    (Test-Path -LiteralPath (Join-Path $Path 'ProjectSettings') -PathType Container)
 }
-
-function Get-SkillsRoot {
-    param(
-        [Parameter(Mandatory = $true)][string]$ProviderName,
-        [Parameter(Mandatory = $true)][string]$InstallScope,
-        [string]$Workspace
-    )
-
+function Get-SkillSource([string]$SkillName) {
+    $repo = FullPath (Join-Path $PSScriptRoot '..')
+    $matches = @(Get-ChildItem -LiteralPath (Join-Path $repo 'plugins') -Directory | ForEach-Object {
+        $candidate = Join-Path $_.FullName "skills\$SkillName"
+        if (Test-Path -LiteralPath (Join-Path $candidate 'SKILL.md') -PathType Leaf) { $candidate }
+    })
+    if ($matches.Count -eq 0) { throw "No published skill named '$SkillName' was found under plugins/*/skills/." }
+    if ($matches.Count -gt 1) { throw "More than one published skill is named '$SkillName'; installation is ambiguous." }
+    $source = FullPath $matches[0]; $pluginRoot = Split-Path (Split-Path $source -Parent) -Parent
+    $manifestPath = Join-Path $pluginRoot '.codex-plugin\plugin.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "The skill's source plugin has no manifest: $pluginRoot" }
+    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+    [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
+}
+function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Workspace) {
     if ($InstallScope -eq 'Workspace') {
-        if ([string]::IsNullOrWhiteSpace($Workspace)) {
-            throw 'RepoRoot is required when Scope is Workspace.'
-        }
-
+        if ([string]::IsNullOrWhiteSpace($Workspace)) { throw 'RepoRoot is required when Scope is Workspace.' }
         $base = (Resolve-Path -LiteralPath $Workspace).Path
         switch ($ProviderName) {
-            'Claude' { return Join-Path $base '.claude\skills' }
-            'Gemini' { return Join-Path $base '.gemini\skills' }
-            'Copilot' { return Join-Path $base '.github\skills' }
-            'Cursor' { return Join-Path $base '.cursor\skills' }
-            'OpenCode' { return Join-Path $base '.opencode\skills' }
-            { $_ -in @('Codex', 'Agents') } { return Join-Path $base '.agents\skills' }
+            'Claude' { Join-Path $base '.claude\skills' }; 'Gemini' { Join-Path $base '.gemini\skills' }
+            'Copilot' { Join-Path $base '.github\skills' }; 'Cursor' { Join-Path $base '.cursor\skills' }
+            'OpenCode' { Join-Path $base '.opencode\skills' }; { $_ -in @('Codex','Agents') } { Join-Path $base '.agents\skills' }
             default { throw "Unsupported provider: $ProviderName" }
         }
     }
-
     $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
-    if ([string]::IsNullOrWhiteSpace($profile)) {
-        throw 'Could not resolve the current user profile directory.'
-    }
-
+    if ([string]::IsNullOrWhiteSpace($profile)) { throw 'Could not resolve the current user profile directory.' }
     switch ($ProviderName) {
-        'Codex' { return Join-Path $profile '.agents\skills' }
-        'Claude' { return Join-Path $profile '.claude\skills' }
-        'Gemini' { return Join-Path $profile '.gemini\skills' }
-        'Copilot' { return Join-Path $profile '.copilot\skills' }
-        'Cursor' { return Join-Path $profile '.cursor\skills' }
-        'OpenCode' { return Join-Path $profile '.config\opencode\skills' }
-        'Agents' { return Join-Path $profile '.agents\skills' }
-        default { throw "Unsupported provider: $ProviderName" }
+        'Codex' { Join-Path $profile '.agents\skills' }; 'Claude' { Join-Path $profile '.claude\skills' }
+        'Gemini' { Join-Path $profile '.gemini\skills' }; 'Copilot' { Join-Path $profile '.copilot\skills' }
+        'Cursor' { Join-Path $profile '.cursor\skills' }; 'OpenCode' { Join-Path $profile '.config\opencode\skills' }
+        'Agents' { Join-Path $profile '.agents\skills' }; default { throw "Unsupported provider: $ProviderName" }
     }
 }
-
-function Test-SkillDirectory {
-    param(
-        [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$Destination,
-        [switch]$AllowOverwrite
-    )
-
-    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
-        throw "The destination is a file, not a skill directory: $Destination"
-    }
-
-    foreach ($sourceFile in Get-ChildItem -LiteralPath $Source -File -Recurse) {
-        $relativePath = $sourceFile.FullName.Substring($Source.Length).TrimStart('\', '/')
-        $destinationFile = Join-Path $Destination $relativePath
-        if (Test-Path -LiteralPath $destinationFile -PathType Container) {
-            throw "The destination is a directory, not a skill file: $destinationFile"
-        }
-        $destinationParent = Split-Path -Parent $destinationFile
-        while ($destinationParent.Length -gt $Destination.Length) {
-            if (Test-Path -LiteralPath $destinationParent -PathType Leaf) {
-                throw "The destination contains a file where a directory is required: $destinationParent"
-            }
-            $destinationParent = Split-Path -Parent $destinationParent
-        }
-        if ((Test-Path -LiteralPath $destinationFile -PathType Leaf) -and -not $AllowOverwrite) {
-            $sourceHash = (Get-FileHash -LiteralPath $sourceFile.FullName -Algorithm SHA256).Hash
-            $destinationHash = (Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash
-            if ($sourceHash -ne $destinationHash) {
-                throw "$destinationFile has local changes. Re-run with -Force only if you intend to replace them."
-            }
-        }
-    }
-}
-
-function Install-SkillDirectory {
-    param(
-        [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$Destination,
-        [Parameter(Mandatory = $true)][object]$Metadata
-    )
-
-    if (-not $PSCmdlet.ShouldProcess($Destination, "Install skill '$Name'")) {
-        return
-    }
-
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    foreach ($sourceFile in Get-ChildItem -LiteralPath $Source -File -Recurse) {
-        $relativePath = $sourceFile.FullName.Substring($Source.Length).TrimStart('\', '/')
-        $destinationFile = Join-Path $Destination $relativePath
-        New-Item -ItemType Directory -Path (Split-Path -Parent $destinationFile) -Force | Out-Null
-        Copy-Item -LiteralPath $sourceFile.FullName -Destination $destinationFile -Force
-    }
-
+function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
+function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
+function Read-Json([string]$Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json }
+function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOverwrite) {
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) { throw "The destination is a file, not a skill directory: $Destination" }
     $metadataPath = Join-Path $Destination '.agent-skill-installation.json'
-    $metadataJson = [PSCustomObject]@{
-        schemaVersion = '1.0'
-        skillName = $Name
-        pluginName = $Metadata.PluginName
-        pluginVersion = $Metadata.PluginVersion
-        repository = $Metadata.Repository
-        sourcePath = "plugins/$($Metadata.PluginName)/skills/$Name"
-    } | ConvertTo-Json
-    [System.IO.File]::WriteAllText($metadataPath, $metadataJson + [Environment]::NewLine)
-}
-
-$package = Get-SkillSource -SkillName $Name
-$providers = if ($Provider -eq 'All') { @('Agents', 'Claude') } else { @($Provider) }
-$destinations = @{}
-foreach ($providerName in $providers) {
-    $skillsRoot = Get-SkillsRoot -ProviderName $providerName -InstallScope $Scope -Workspace $RepoRoot
-    $destination = [System.IO.Path]::GetFullPath((Join-Path $skillsRoot $Name))
-    if (-not $destinations.ContainsKey($destination)) {
-        $destinations[$destination] = New-Object System.Collections.Generic.List[string]
+    $old = if (Test-Path -LiteralPath $metadataPath -PathType Leaf) { Read-Json $metadataPath } else { $null }
+    foreach ($file in Get-SourceFiles $Source) {
+        $relative = Get-Relative $Source $file.FullName; $target = Join-Path $Destination $relative
+        if (Test-Path -LiteralPath $target -PathType Container) { throw "The destination is a directory, not a skill file: $target" }
+        if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
+            $same = (Get-FileHash $file.FullName -Algorithm SHA256).Hash -eq (Get-FileHash $target -Algorithm SHA256).Hash
+            if (-not $same) { throw "$target has local changes. Re-run with -Force only if you intend to replace them." }
+        }
     }
-    $destinations[$destination].Add($providerName)
+    if ($old -and $old.managedFiles) {
+        foreach ($entry in @($old.managedFiles)) {
+            $target = Join-Path $Destination ([string]$entry.path)
+            if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
+                $actual = (Get-FileHash $target -Algorithm SHA256).Hash
+                if ([string]$entry.sha256 -ne $actual -and -not (Get-SourceFiles $Source | Where-Object { (Get-Relative $Source $_.FullName) -eq [string]$entry.path })) {
+                    throw "$target has local changes and is obsolete. Re-run with -Force only if you intend to remove it."
+                }
+            }
+        }
+    }
+}
+function Install-Skill([string]$Source,[string]$Destination,$Package) {
+    if (-not $PSCmdlet.ShouldProcess($Destination,"Install skill '$Name'")) { return }
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    $managed = @()
+    foreach ($file in Get-SourceFiles $Source) {
+        $relative = Get-Relative $Source $file.FullName; $target = Join-Path $Destination $relative
+        New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+        $managed += [pscustomobject]@{ path=$relative.Replace('\','/'); sha256=(Get-FileHash $target -Algorithm SHA256).Hash }
+    }
+    $oldMetadataPath = Join-Path $Destination '.agent-skill-installation.json'
+    if (Test-Path -LiteralPath $oldMetadataPath -PathType Leaf) {
+        $old = Read-Json $oldMetadataPath
+        $newPaths = @($managed | ForEach-Object { [string]$_.path })
+        foreach ($entry in @($old.managedFiles)) {
+            if ([string]$entry.path -in $newPaths) { continue }
+            $obsolete = Join-Path $Destination ([string]$entry.path)
+            if ((Test-Path -LiteralPath $obsolete -PathType Leaf) -and ($Force -or (Get-FileHash $obsolete -Algorithm SHA256).Hash -eq [string]$entry.sha256)) {
+                if ($PSCmdlet.ShouldProcess($obsolete,'Remove obsolete managed skill file')) { Remove-Item -LiteralPath $obsolete -Force }
+            }
+        }
+    }
+    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed }
+    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Destination '.agent-skill-installation.json') -Encoding UTF8
+}
+function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
+    if ($Explicit) {
+        $root = FullPath ((Resolve-Path -LiteralPath $Explicit).Path)
+        if (-not (IsUnityRoot $root)) { throw "UnityProjectRoot is not a Unity project; expected Assets and ProjectSettings: $root" }
+        return $root
+    }
+    $base = if ($Start) { FullPath ((Resolve-Path -LiteralPath $Start).Path) } elseif ($Scope -eq 'Workspace' -and $Repo) { FullPath ((Resolve-Path -LiteralPath $Repo).Path) } else { FullPath (Get-Location).Path }
+    if (Test-Path -LiteralPath $base -PathType Leaf) { $base = Split-Path $base -Parent }
+    $found = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $cursor=$base; while ($true) { if (IsUnityRoot $cursor) { [void]$found.Add($cursor) }; $parent=Split-Path $cursor -Parent; if (-not $parent -or $parent -eq $cursor) { break }; $cursor=$parent }
+    $skip = @('Library','Temp','Logs','Obj','Build','Builds','Packages','.git','.vs','node_modules')
+    $queue = New-Object System.Collections.Queue; $queue.Enqueue([pscustomobject]@{ Path=$base; Level=0 })
+    while ($queue.Count) {
+        $item=$queue.Dequeue(); if ($item.Level -gt $Depth) { continue }
+        foreach ($dir in @(Get-ChildItem -LiteralPath $item.Path -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($skip -contains $dir.Name -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            if ($dir.Name -eq 'Assets') { $candidate=FullPath (Split-Path $dir.FullName -Parent); if (IsUnityRoot $candidate) { [void]$found.Add($candidate) } }
+            $queue.Enqueue([pscustomobject]@{Path=$dir.FullName;Level=$item.Level+1})
+        }
+    }
+    $result=@($found | Sort-Object); if ($result.Count -eq 0) { throw "Could not find a Unity project below or above $base within SearchDepth $Depth." }; if ($result.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly. Candidates: $($result -join ', ')" }; $result[0]
 }
 
-# Check every destination before changing any of them. In particular, an All
-# installation must not update one copy and then fail on a customized second copy.
-foreach ($entry in $destinations.GetEnumerator()) {
-    Test-SkillDirectory -Source $package.Source -Destination $entry.Key -AllowOverwrite:$Force
-}
-
-foreach ($entry in $destinations.GetEnumerator()) {
-    Install-SkillDirectory -Source $package.Source -Destination $entry.Key -Metadata $package
-    Write-Host ("Installed {0} for {1} at {2}" -f $Name, ($entry.Value -join ', '), $entry.Key)
-}
+$package=Get-SkillSource $Name
+if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, and WaitForReadySeconds require -SetupProject.' }
+if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
+$providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}
+foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $RepoRoot) $Name);if(-not $destinations.ContainsKey($d)){$destinations[$d]=@()} ;$destinations[$d]+=$p}
+foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
+$project=$null
+if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $projectInstaller -UnityProjectRoot $project -Force:$Force -WhatIf | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
+foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
+if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') -UnityProjectRoot $project -Force:$Force -WaitForReadySeconds $WaitForReadySeconds; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}

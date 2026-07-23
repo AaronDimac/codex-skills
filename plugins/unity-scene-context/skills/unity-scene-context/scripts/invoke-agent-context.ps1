@@ -76,7 +76,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$requiredSchemaVersion = '2.3'
+$requiredSchemaVersion = '3.0'
 if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
 if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
 if ($TargetJsonPath -and $PSBoundParameters.ContainsKey('TargetJson')) { throw 'TargetJson and TargetJsonPath are mutually exclusive.' }
@@ -126,7 +126,7 @@ function Add-TargetIdentityToQuery {
 
 function Get-ContextDirectories {
     param([Parameter(Mandatory = $true)][string]$Root)
-    $context = Join-Path $Root 'AgentContext'
+    $context = Join-Path $Root 'Library\AgentContext'
     foreach ($name in @('Requests', 'Responses', 'Results')) {
         New-Item -ItemType Directory -Path (Join-Path $context $name) -Force | Out-Null
     }
@@ -136,6 +136,14 @@ function Get-ContextDirectories {
         Responses = Join-Path $context 'Responses'
         Results = Join-Path $context 'Results'
     }
+}
+
+function Get-SafeResultPath {
+    param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][string]$Root)
+    if (-not [IO.Path]::IsPathRooted($Path)) { throw "Exporter returned a non-absolute output path: $Path" }
+    $full = [IO.Path]::GetFullPath($Path); $base = ([IO.Path]::GetFullPath((Join-Path $Root 'Library\AgentContext\Results'))).TrimEnd('\','/') + '\'
+    if (-not $full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)) { throw "Exporter returned an output outside Library/AgentContext/Results: $Path" }
+    $full
 }
 
 function Assert-ExporterReady {
@@ -240,13 +248,15 @@ function Find-CachedResponse {
 
 function New-Summary {
     param([Parameter(Mandatory = $true)]$Response, [Parameter(Mandatory = $true)][string]$ResponsePath, [Parameter(Mandatory = $true)]$Freshness, $StatusBarrier = $null, [string]$StatusToken = '')
+    $safeOutputs = @()
+    foreach ($output in @($Response.outputPaths)) { $safeOutputs += Get-SafeResultPath ([string]$output) ([string]$Response.projectPath) }
     return [pscustomobject]@{
         requestId = if ($null -eq $Response.request) { '' } else { $Response.request.requestId }
         success = $Response.success
         responsePath = $ResponsePath
         projectPath = $Response.projectPath
         editorSessionId = $Response.editorSessionId
-        outputPaths = $Response.outputPaths
+        outputPaths = $safeOutputs
         outputs = $Response.outputs
         counts = $Response.counts
         warnings = $Response.warnings
@@ -382,8 +392,9 @@ if ($Operation -ne 'editorStatus') {
         }
         $status = Invoke-LiveEnvelope -Directories $directories -Envelope $statusEnvelope -Seconds $TimeoutSeconds
         if (-not $status.success) { throw "Unity Editor status failed: $($status.error.message)" }
-        $statusOutput = $status.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
-        if (-not $statusOutput) { throw 'The status barrier response did not provide an editor-status output.' }
+    $statusOutput = $status.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
+    if (-not $statusOutput) { throw 'The status barrier response did not provide an editor-status output.' }
+    $statusOutput = Get-SafeResultPath $statusOutput $root
         $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
         Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
         if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
@@ -405,6 +416,7 @@ if (-not $response.success) {
 if ($Operation -eq 'editorStatus') {
     $statusOutput = $response.outputPaths | Where-Object { $_ -like '*editor-status.json' } | Select-Object -First 1
     if (-not $statusOutput) { throw 'The editorStatus response did not provide an editor-status output.' }
+    $statusOutput = Get-SafeResultPath $statusOutput $root
     $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
     Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
     if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {

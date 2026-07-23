@@ -1,135 +1,54 @@
-<##
-.SYNOPSIS
-Installs or updates the Unity Scene Context exporter in a Unity project.
-
-.PARAMETER UnityProjectRoot
-The Unity project root: the folder that directly contains both Assets and
-ProjectSettings. In Unity Hub, right-click the project and choose "Show in
-Explorer"; copy the path of the folder Explorer highlights. Do not copy the
-breadcrumb path, which commonly points to the folder containing the project.
-
-.EXAMPLE
-.\install-project.ps1 -UnityProjectRoot 'C:\src\my-repo\UnityProject' -Force
-#>
-[CmdletBinding()]
+<## Installs the Unity Scene Context 3 exporter and records managed files. #>
+[CmdletBinding(SupportsShouldProcess=$true)]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$UnityProjectRoot,
-
-    [switch]$Force
+    [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
+    [switch]$Force,
+    [ValidateRange(1,600)][int]$WaitForReadySeconds=90
 )
+$ErrorActionPreference='Stop'
+function FullPath([string]$p){[IO.Path]::GetFullPath($p).TrimEnd('\','/')}
+function Relative([string]$base,[string]$target){$target.Substring($base.Length).TrimStart('\','/').Replace('\','/')}
+$project=FullPath ((Resolve-Path -LiteralPath $UnityProjectRoot).Path)
+foreach($required in @('Assets','ProjectSettings')){if(-not(Test-Path -LiteralPath (Join-Path $project $required) -PathType Container)){throw "UnityProjectRoot is not a Unity project; missing $required at $project"}}
+$source=FullPath (Join-Path $PSScriptRoot '..\assets\unity\Editor\AgentContext');if(-not(Test-Path -LiteralPath $source -PathType Container)){throw "The bundled Unity exporter is missing: $source"}
+$files=@(Get-ChildItem -LiteralPath $source -Filter '*.cs' -File | Sort-Object Name);if(-not $files.Count){throw "The bundled Unity exporter contains no C# files: $source"}
+$editor=Join-Path $project 'Assets\Editor';$destination=Join-Path $editor 'AgentContext';$context=Join-Path $project 'Library\AgentContext';$metadataPath=Join-Path $context '.agent-project-installation.json'
+if(Test-Path -LiteralPath $editor -PathType Leaf){throw "The Unity Editor destination is a file, not a directory: $editor"};if(Test-Path -LiteralPath $destination -PathType Leaf){throw "The exporter destination is a file, not a directory: $destination"}
+foreach($file in $files){$target=Join-Path $destination $file.Name;if(Test-Path -LiteralPath $target -PathType Container){throw "The exporter destination is a directory, not a file: $target"};if((Test-Path -LiteralPath $target -PathType Leaf) -and -not $Force){if((Get-FileHash $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash $target -Algorithm SHA256).Hash){throw "$target has local changes. Re-run with -Force only if you intend to replace them."}}}
+$gitRoot=$null;$excludePath=$null;$entries=@();try{$top=(& git -C $project rev-parse --show-toplevel 2>$null);if($LASTEXITCODE -eq 0 -and $top){$gitRoot=FullPath ([string]$top.Trim());$resolved=([string](& git -C $project rev-parse --git-path info/exclude 2>$null)).Trim();if($LASTEXITCODE -ne 0 -or -not $resolved){throw 'Git detected a worktree but could not resolve its local exclude file.'};$excludePath=if([IO.Path]::IsPathRooted($resolved)){FullPath $resolved}else{FullPath (Join-Path $project $resolved)};$exporterMeta=Relative $gitRoot "$destination.meta";$entries=@("/$(Relative $gitRoot $destination)/","/$exporterMeta","/$(Relative $gitRoot $context)/");if(-not(Test-Path -LiteralPath $editor -PathType Container)){$editorMeta=Relative $gitRoot "$editor.meta";$entries+="/$editorMeta"}}}catch{if($_.Exception.Message -like 'Git detected*'){throw};$gitRoot=$null}
+$existing=if($excludePath -and (Test-Path -LiteralPath $excludePath)){@(Get-Content -LiteralPath $excludePath)}else{@()};$added=@($entries | Where-Object {$_ -notin $existing})
+if ($excludePath -and (Test-Path -LiteralPath $excludePath -PathType Container)) { throw "Git exclude location is a directory, not a file: $excludePath" }
+$excludeParent = if ($excludePath) { Split-Path -Parent $excludePath } else { $null }
+if ($excludeParent -and (Test-Path -LiteralPath $excludeParent -PathType Leaf)) { throw "Git exclude parent is a file: $excludeParent" }
+if (Test-Path -LiteralPath $context -PathType Leaf) { throw "Runtime context path is a file, not a directory: $context" }
+if($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')){New-Item -ItemType Directory -Path $destination -Force|Out-Null;foreach($file in $files){Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name) -Force};New-Item -ItemType Directory -Path $context -Force|Out-Null;$managed=@($files|ForEach-Object{[pscustomobject]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}});[ordered]@{schemaVersion='3.0';installerVersion='3.0.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$added;legacyRuntimePath=(Join-Path $project 'AgentContext')}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $metadataPath -Encoding UTF8;if($excludePath){New-Item -ItemType Directory -Path (Split-Path $excludePath -Parent) -Force|Out-Null;foreach($entry in $added){Add-Content -LiteralPath $excludePath -Value $entry}}else{Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'};Write-Host "Installed Unity Scene Context exporter to $destination";Write-Host "Runtime context is under $context. Keep Unity open and focus the Editor; readiness may remain pending."}
+elseif(-not$gitRoot){Write-Warning 'No Git worktree was detected. The exporter would install without local ignore entries.'}
 
-$ErrorActionPreference = 'Stop'
-
-function Get-PortableRelativePath {
-    param(
-        [Parameter(Mandatory = $true)][string]$BasePath,
-        [Parameter(Mandatory = $true)][string]$TargetPath
-    )
-
-    $separator = [System.IO.Path]::DirectorySeparatorChar
-    $normalizedBase = [System.IO.Path]::GetFullPath($BasePath).TrimEnd($separator) + $separator
-    $normalizedTarget = [System.IO.Path]::GetFullPath($TargetPath)
-    $baseUri = [Uri]$normalizedBase
-    $targetUri = [Uri]$normalizedTarget
-    return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', $separator)
-}
-
-$project = (Resolve-Path -LiteralPath $UnityProjectRoot).Path
-foreach ($requiredDirectory in @('Assets', 'ProjectSettings')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $project $requiredDirectory) -PathType Container)) {
-        throw "UnityProjectRoot is not a Unity project; missing $requiredDirectory at $project"
+if (-not $WhatIfPreference) {
+    $readyPath = Join-Path $context 'exporter-ready.json'
+    $deadline = (Get-Date).ToUniversalTime().AddSeconds($WaitForReadySeconds)
+    $ready = $null
+    while ((Get-Date).ToUniversalTime() -lt $deadline) {
+        if (Test-Path -LiteralPath $readyPath -PathType Leaf) {
+            try {
+                $candidate = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json
+                $running = $true
+                try { Get-Process -Id ([int]$candidate.editorProcessId) -ErrorAction Stop | Out-Null } catch { $running = $false }
+                if ([string]$candidate.schemaVersion -eq '3.0' -and (FullPath ([string]$candidate.projectPath)) -eq $project -and $running) { $ready = $candidate; break }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 250
     }
-}
-
-$source = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\assets\unity\Editor\AgentContext'))
-if (-not (Test-Path -LiteralPath $source -PathType Container)) {
-    throw "The bundled Unity exporter is missing: $source"
-}
-
-$sourceFiles = @(Get-ChildItem -LiteralPath $source -Filter '*.cs' -File)
-if ($sourceFiles.Count -eq 0) {
-    throw "The bundled Unity exporter contains no C# files: $source"
-}
-
-$editorDirectory = Join-Path $project 'Assets\Editor'
-$destination = Join-Path $editorDirectory 'AgentContext'
-if (Test-Path -LiteralPath $editorDirectory -PathType Leaf) {
-    throw "The Unity Editor destination is a file, not a directory: $editorDirectory"
-}
-if (Test-Path -LiteralPath $destination -PathType Leaf) {
-    throw "The exporter destination is a file, not a directory: $destination"
-}
-
-# Check every conflict before creating a directory or copying a file. This keeps a
-# failed non-Force installation from leaving a partially updated exporter behind.
-foreach ($sourceFile in $sourceFiles) {
-    $destinationFile = Join-Path $destination $sourceFile.Name
-    if (Test-Path -LiteralPath $destinationFile -PathType Container) {
-        throw "The exporter destination is a directory, not a file: $destinationFile"
-    }
-    if ((Test-Path -LiteralPath $destinationFile -PathType Leaf) -and -not $Force) {
-        $sourceHash = (Get-FileHash -LiteralPath $sourceFile.FullName -Algorithm SHA256).Hash
-        $destinationHash = (Get-FileHash -LiteralPath $destinationFile -Algorithm SHA256).Hash
-        if ($sourceHash -ne $destinationHash) {
-            throw "$destinationFile has local changes. Re-run with -Force only if you intend to replace them."
+    if ($null -eq $ready) {
+        Write-Warning "Unity exporter installed, activation pending: no fresh schema-3 readiness record and running Unity process appeared within $WaitForReadySeconds seconds. Keep Unity open, focus it, and retry the status preflight."
+    } else {
+        $client = Join-Path $PSScriptRoot 'invoke-agent-context.ps1'
+        try {
+            $status = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $client -Operation editorStatus -UnityProjectRoot $project -TimeoutSeconds ([Math]::Max(1, [Math]::Min(30, $WaitForReadySeconds))) 2>&1
+            if ($LASTEXITCODE -ne 0) { throw ($status -join [Environment]::NewLine) }
+            Write-Host "Unity exporter is ready and editorStatus succeeded for project $project (schema $($ready.schemaVersion))."
+        } catch {
+            Write-Warning "Unity exporter is installed and readiness is fresh, but editorStatus is still pending: $($_.Exception.Message)"
         }
     }
 }
-
-$createdEditorDirectory = -not (Test-Path -LiteralPath $editorDirectory -PathType Container)
-New-Item -ItemType Directory -Path $destination -Force | Out-Null
-foreach ($sourceFile in $sourceFiles) {
-    Copy-Item -LiteralPath $sourceFile.FullName -Destination (Join-Path $destination $sourceFile.Name) -Force
-}
-
-$gitRoot = $null
-try {
-    $resolvedGitRoot = (& git -C $project rev-parse --show-toplevel 2>$null)
-    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($resolvedGitRoot)) {
-        $gitRoot = $resolvedGitRoot
-    }
-}
-catch {
-    $gitRoot = $null
-}
-
-if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
-    $gitRoot = [System.IO.Path]::GetFullPath($gitRoot.Trim())
-    $resolvedExcludePath = (& git -C $project rev-parse --git-path info/exclude 2>$null)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($resolvedExcludePath)) {
-        throw 'Git detected a worktree but could not resolve its local exclude file.'
-    }
-    $resolvedExcludePath = $resolvedExcludePath.Trim()
-    $excludePath = if ([System.IO.Path]::IsPathRooted($resolvedExcludePath)) {
-        [System.IO.Path]::GetFullPath($resolvedExcludePath)
-    }
-    else {
-        [System.IO.Path]::GetFullPath((Join-Path $project $resolvedExcludePath))
-    }
-    $relativeExporter = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath $destination).Replace('\', '/')
-    $relativeExporterMeta = "$relativeExporter.meta"
-    $relativeContext = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath (Join-Path $project 'AgentContext')).Replace('\', '/')
-    $entries = @("/$relativeExporter/", "/$relativeExporterMeta", "/$relativeContext/")
-    if ($createdEditorDirectory) {
-        $relativeEditorMeta = (Get-PortableRelativePath -BasePath $gitRoot -TargetPath "$editorDirectory.meta").Replace('\', '/')
-        $entries += "/$relativeEditorMeta"
-    }
-    New-Item -ItemType Directory -Path (Split-Path -Parent $excludePath) -Force | Out-Null
-    $existing = if (Test-Path -LiteralPath $excludePath) { Get-Content -LiteralPath $excludePath } else { @() }
-    foreach ($entry in $entries) {
-        if ($existing -notcontains $entry) {
-            Add-Content -LiteralPath $excludePath -Value $entry
-        }
-    }
-}
-else {
-    Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'
-}
-
-Write-Host "Installed Unity Scene Context exporter to $destination"
-if (-not [string]::IsNullOrWhiteSpace($gitRoot)) {
-    Write-Host 'The exporter and generated AgentContext output are locally excluded so each developer can customize their workflow without affecting teammates.'
-    Write-Host 'To share an exporter improvement, remove its local exclude entry, commit the intended source files, and open a pull request.'
-}
-Write-Host 'Open Unity, click or focus the Editor once, and wait for exporter-ready.json before submitting requests.'

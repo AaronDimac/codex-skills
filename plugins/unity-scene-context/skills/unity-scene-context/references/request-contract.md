@@ -1,12 +1,12 @@
 # Request and response contract
 
-Schema `2.3` is required. Schema `2.2` and earlier requests are rejected with actionable reinstall guidance.
+Schema `3.0` is required. Schema `2.x` requests are rejected with actionable reinstall guidance: reinstall the exporter with `install-project.ps1 -Force`.
 
 ```json
-{"schemaVersion":"2.3","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
+{"schemaVersion":"3.0","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
 ```
 
-Request files are UTF-8, written atomically to `AgentContext/Requests/<requestId>.request.json`, and never reuse an ID. IDs contain only letters, digits, `-`, and `_`. Paths must stay under `Assets/`.
+Request files are UTF-8, written atomically to `Library/AgentContext/Requests/<requestId>.request.json`, and never reuse an ID. IDs contain only letters, digits, `-`, and `_`. Paths must stay under `Assets/`.
 
 ## Queries and projections
 
@@ -39,7 +39,7 @@ Limits use positive values or defaults. `maxResults` bounds returned collections
 
 ## Artifacts, fingerprints, and provenance
 
-`AgentContext/artifact-manifest.json` atomically catalogs request/operation/fingerprint, normalized project and content identities, Editor session, timestamps, response/result paths, sizes, status, provenance, supersession/shared-result data, and reference counts. Exporter writes and pruning share an exclusive lock.
+`Library/AgentContext/artifact-manifest.json` atomically catalogs request/operation/fingerprint, normalized project and content identities, Editor session, timestamps, response/result paths, sizes, status, provenance, supersession/shared-result data, and reference counts. Exporter writes and pruning share an exclusive lock.
 
 Fingerprints use `SHA256`, algorithm version `2`, over a property-order-independent canonical request (excluding `requestId`, applying defaults, sorting set-like projections/types/filters/roots, and including limits), normalized project identity, Unity/exporter/schema versions, Editor session, and operation content identities. Saved assets/scenes use Unity dependency hashes; dirty loaded scenes use a canonical live-object hash. Inputs are echoed for diagnosis.
 
@@ -56,10 +56,10 @@ Responses include `requestedProjections`, `completedProjections`, `partialProjec
 Nothing is pruned automatically. Submit `maintainArtifacts` with `maintenance.prune: true`; defaults are 30 retention days and 200 request groups. `dryRun` reports candidates without deleting them. Retained references protect shared result files; readiness data and active requests are never removed.
 
 ```json
-{"schemaVersion":"2.3","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
+{"schemaVersion":"3.0","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
 ```
 
-Responses live under `AgentContext/Responses/` and echo timestamps, request, fingerprint/version/identity inputs, session/process/project data, provenance, output paths/metadata, counts, warnings, and errors. Open only exact `outputPaths`; never open a large JSONL result wholesale.
+Responses live under `Library/AgentContext/Responses/` and echo timestamps, request, fingerprint/version/identity inputs, session/process/project data, provenance, output paths/metadata, counts, warnings, and errors. Open only exact `outputPaths`; never open a large JSONL result wholesale.
 
 If the schema is incompatible, pull the repository and run:
 

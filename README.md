@@ -26,16 +26,23 @@ Start a new Codex thread after installing or updating a plugin.
 
 This is the native Codex distribution. The marketplace plugin is an adapter around the same portable skill that other providers install directly.
 
-## Install the portable skill
+## Install the skill and configure a nested Unity project
 
-Clone this repository, then run the portable installer from PowerShell:
+The single provider-neutral command installs the skill and exporter. `RepoRoot` and `UnityProjectRoot` are deliberately separate absolute paths:
 
 ```powershell
 .\scripts\install-agent-skill.ps1 `
   -Name unity-scene-context `
-  -Provider Claude `
-  -Scope User
+  -Provider All `
+  -Scope Workspace `
+  -RepoRoot 'C:\src\wrapper-repository' `
+  -SetupProject `
+  -StartPath 'C:\src\wrapper-repository'
 ```
+
+`-UnityProjectRoot` is mutually exclusive with `-StartPath`. Explicit roots win; otherwise the installer searches from `StartPath`, then workspace `RepoRoot`, then the current directory, through depth 6. It requires exactly one directory containing both `Assets` and `ProjectSettings`, skips generated directories and reparse points, and performs all preflight checks before writing. Use `-WhatIf` to preview the complete combined operation.
+
+For a skill-only install, omit `-SetupProject` (and all project-specific arguments). `gh skill install` remains a provider-native skill-only alternative. Supported providers are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCode`, `Agents`, and deduplicated `All`.
 
 Provider-native user install, using Gemini CLI as an example:
 
@@ -59,7 +66,7 @@ Supported targets are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCod
   -RepoRoot '<path-to-the-repository>'
 ```
 
-The installer recursively copies the complete skill directory, including `SKILL.md`, references, scripts, and assets, and records the source plugin version in `.agent-skill-installation.json`. It compares hashes and refuses to overwrite locally customized skill files unless `-Force` is supplied.
+The installer recursively copies the complete skill directory and records managed relative paths and SHA-256 hashes. Updates refuse customized managed files unless `-Force`; unknown files and local additions are preserved. Legacy v1 metadata is upgraded conservatively.
 
 Individual provider targets use their branded directories. `All` is a deduplicated hybrid install: it creates one interoperable `Agents` copy for Codex, Gemini, Copilot, Cursor, and OpenCode, plus one Claude copy.
 
@@ -75,20 +82,21 @@ Provider destinations:
 | OpenCode | `~/.config/opencode/skills/` | `.opencode/skills/` |
 | Agents interoperability | `~/.agents/skills/` | `.agents/skills/` |
 
+Compatibility: native Windows PowerShell 5.1 or 7 is supported for the combined installer and local Unity Editor workflow. Codex, Claude Code, Gemini CLI, Copilot, Cursor, and OpenCode can consume the portable skill; `Agents` is the interoperable directory target. WSL, cloud-only agents, and remote agents without access to the local Windows Editor support skill-only installation at most, not Unity setup or queries.
+
 Provider manifests remain packaging adapters. Portable instructions and bundled resources live together in `plugins/<plugin-name>/skills/<skill-name>/` so every provider receives the same workflow.
 
-## Install Unity Scene Context into a project
+## Verify, update, uninstall, and readiness
 
-The Codex plugin supplies the agent instructions. Unity also needs the read-only Editor exporter:
+The Codex plugin supplies the agent instructions. When setup is requested, Unity receives the read-only Editor exporter under `Assets/Editor/AgentContext/`. Runtime requests, responses, readiness, locks, results, and the artifact manifest live under `Library/AgentContext/`. The old project-root `AgentContext/` is left untouched and is no longer read.
 
 ```powershell
-& '<installed-skill>\scripts\install-project.ps1' `
-  -UnityProjectRoot '<path-to-the-Unity-project>'
+& '<installed-skill>\scripts\install-project.ps1' -UnityProjectRoot '<path-to-the-Unity-project>'
 ```
 
 `UnityProjectRoot` is the folder that directly contains both `Assets` and `ProjectSettings`. In Unity Hub, right-click the project and choose **Show in Explorer**, then copy the path of the folder Explorer highlights. Do not copy the breadcrumb path at the top; it commonly identifies only the folder containing the Unity project.
 
-The installer copies the exporter to `Assets/Editor/AgentContext/` and uses Git's resolved local exclude file, including for worktrees and submodules. It excludes the exporter directory, its Unity `.meta` file, and generated `AgentContext/` output without changing the shared `.gitignore`. It excludes `Assets/Editor.meta` only when it created the previously absent `Assets/Editor` directory. In a non-Git project it installs successfully and warns that no local excludes were added.
+The installer uses Git's resolved local exclude file, including for worktrees and submodules. Provider selection never changes these exclusions. It excludes the exporter, its Unity metadata, and `Library/AgentContext/` without changing the shared `.gitignore`. In a non-Git project it installs successfully and warns that no local excludes were added.
 
 For a source checkout, the plugin-root path below remains a compatibility wrapper:
 
@@ -96,11 +104,13 @@ For a source checkout, the plugin-root path below remains a compatibility wrappe
 & '.\plugins\unity-scene-context\scripts\install-project.ps1' -UnityProjectRoot '<path-to-the-Unity-project>'
 ```
 
-These paths are excluded locally so each developer can customize the exporter or generated context without accidentally changing everyone else's workflow. If a customization would benefit the whole team, remove the exporter path from `.git/info/exclude`, commit the intended files, and open a pull request. Keep generated `AgentContext/` request, response, and result files local.
+These paths are excluded locally so each developer can customize the exporter or generated context without accidentally changing everyone else's workflow. If a customization would benefit the whole team, remove the exporter path from `.git/info/exclude`, commit the intended files, and open a pull request. Keep generated `Library/AgentContext/` request, response, and result files local.
 
 Use `-Force` when intentionally replacing a locally customized exporter with the repository version.
 
-After the first install, keep Unity Editor open and click or focus its window at least once while the agent is working. This lets Unity refresh and compile the new Editor scripts. The exporter writes `AgentContext/exporter-ready.json` after it loads; subsequent requests can normally run in the background. If the ready file is absent or stale, focus Unity again and wait for compilation before retrying.
+After setup, keep Unity Editor open and click or focus its window at least once. The exporter writes a fresh schema-3 `Library/AgentContext/exporter-ready.json` after it loads. A closed Editor or the 90-second readiness timeout is a successful installation with an explicit “installed, activation pending” warning; focus Unity and retry later.
+
+Update with the same install command, adding `-Force` only for intentional replacement. Uninstall skill copies with `scripts/uninstall-agent-skill.ps1 -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot '<repo>'`. It removes only recorded unchanged files by default, never runtime data, and only removes installer-added Git exclusions. Add `-RemoveProjectSetup` to remove unchanged exporter files and `-RemoveGeneratedContext` to explicitly remove `Library/AgentContext`; unknown and customized files are preserved unless `-Force` is supplied.
 
 ## Customize locally
 

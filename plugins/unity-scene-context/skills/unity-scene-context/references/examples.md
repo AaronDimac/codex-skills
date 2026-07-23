@@ -3,55 +3,55 @@
 Fresh capability/status barrier:
 
 ```json
-{"schemaVersion":"2.3","requestId":"status-01","operation":"editorStatus","query":{},"limits":{}}
+{"schemaVersion":"3.0","requestId":"status-01","operation":"editorStatus","query":{},"limits":{}}
 ```
 
 Compact object details (defaults to hierarchy, transform, and components):
 
 ```json
-{"schemaVersion":"2.3","requestId":"object-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"limits":{"maxSerializedNodes":1200}}
+{"schemaVersion":"3.0","requestId":"object-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"limits":{"maxSerializedNodes":1200}}
 ```
 
 Explicit Inspector/reference projections:
 
 ```json
-{"schemaVersion":"2.3","requestId":"inspector-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","indexedPath":"0/2","include":["hierarchy","components","serializedFields","references:summary","events:summary"],"fieldPaths":["m_SomeComponent.settings"]},"limits":{"maxSerializedNodes":2000,"maxArrayElements":24}}
+{"schemaVersion":"3.0","requestId":"inspector-01","operation":"objectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","indexedPath":"0/2","include":["hierarchy","components","serializedFields","references:summary","events:summary"],"fieldPaths":["m_SomeComponent.settings"]},"limits":{"maxSerializedNodes":2000,"maxArrayElements":24}}
+```
 
 Batch several targets with one Unity request:
 
 ```json
-{"schemaVersion":"2.3","requestId":"batch-01","operation":"batchObjectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","include":["hierarchy","components","references:summary","events:summary"],"targets":[{"indexedPath":"0/1"},{"indexedPath":"0/2"},{"globalObjectId":"GlobalObjectId_V1-..."}]},"limits":{"maxSerializedNodes":1200,"maxArrayElements":12}}
+{"schemaVersion":"3.0","requestId":"batch-01","operation":"batchObjectDetails","query":{"scenePath":"Assets/Game/Scenes/Main.unity","include":["hierarchy","components","references:summary","events:summary"],"targets":[{"indexedPath":"0/1"},{"indexedPath":"0/2"},{"globalObjectId":"GlobalObjectId_V1-..."}]},"limits":{"maxSerializedNodes":1200,"maxArrayElements":12}}
 ```
 
 Compact scene wiring summary:
 
 ```json
-{"schemaVersion":"2.3","requestId":"wiring-01","operation":"sceneWiringSummary","query":{"scenePath":"Assets/Game/Scenes/Main.unity","componentTypes":["Game.FinalWeldManager","Game.WeldingShieldGate","Game.WeldPath","Game.WeldMarkSpot","Game.FinalWeldAudioTrigger","Game.WeldTipMotionTracker"],"include":["identity","activeState","keyReferences","eventSummary"]},"limits":{"maxResults":200}}
-```
+{"schemaVersion":"3.0","requestId":"wiring-01","operation":"sceneWiringSummary","query":{"scenePath":"Assets/Game/Scenes/Main.unity","componentTypes":["Game.FinalWeldManager","Game.WeldingShieldGate","Game.WeldPath","Game.WeldMarkSpot","Game.FinalWeldAudioTrigger","Game.WeldTipMotionTracker"],"include":["identity","activeState","keyReferences","eventSummary"]},"limits":{"maxResults":200}}
 ```
 
 Deterministic scene-to-prefab comparison with tolerance and truncation:
 
 ```json
-{"schemaVersion":"2.3","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","absoluteTolerance":0.00001,"relativeTolerance":0.00001,"include":["hierarchy","transform","components","physics","references"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxResults":500}}
+{"schemaVersion":"3.0","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","absoluteTolerance":0.00001,"relativeTolerance":0.00001,"include":["hierarchy","transform","components","physics","references"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxResults":500}}
 ```
 
 Assignable descendant/interface search (inactive objects and disabled components are included; missing scripts are reported separately):
 
 ```json
-{"schemaVersion":"2.3","requestId":"components-01","operation":"descendantComponents","query":{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider","Game.IInteractable"],"componentScope":"rootAndDescendants","componentMatchMode":"assignable"},"limits":{"maxResults":500,"maxHierarchyDepth":16}}
+{"schemaVersion":"3.0","requestId":"components-01","operation":"descendantComponents","query":{"scenePath":"Assets/Game/Scenes/Main.unity","rootIndexedPath":"0/1","componentTypes":["UnityEngine.Collider","Game.IInteractable"],"componentScope":"rootAndDescendants","componentMatchMode":"assignable"},"limits":{"maxResults":500,"maxHierarchyDepth":16}}
 ```
 
 Custom adapter projection (only when advertised by `editorStatus`):
 
 ```json
-{"schemaVersion":"2.3","requestId":"xri-01","operation":"objectDetails","query":{"assetPath":"Assets/Game/Prefabs/Grab.prefab","indexedPath":"0","include":["hierarchy","components","xri.interactable"]},"limits":{}}
+{"schemaVersion":"3.0","requestId":"xri-01","operation":"objectDetails","query":{"assetPath":"Assets/Game/Prefabs/Grab.prefab","indexedPath":"0","include":["hierarchy","components","xri.interactable"]},"limits":{}}
 ```
 
 Explicit dry-run prune with locked defaults:
 
 ```json
-{"schemaVersion":"2.3","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
+{"schemaVersion":"3.0","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}
 ```
 
 PowerShell helper:
@@ -62,7 +62,7 @@ $unityProjectRoot = '<unity-project-root>'
 $queryPath = (New-TemporaryFile).FullName
 try {
     @'
-{"scenePath":"Assets/Game/Scenes/Main.unity","objectName":"XR - ALUMAPRO","include":["hierarchy","components","events","references"]}
+{"scenePath":"Assets/Game/Scenes/Main.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}
 '@ | Set-Content -LiteralPath $queryPath -Encoding UTF8
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
@@ -71,6 +71,9 @@ try {
     $statusToken = '<statusToken-from-editorStatus-result>'
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
         -Operation findObjects -UnityProjectRoot $unityProjectRoot -QueryJsonPath $queryPath -StatusToken $statusToken -MaxResults 100
+    # Select one identity record, save it as find-record.json, then request details:
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+        -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>' -StatusToken $statusToken
 }
 finally {
     Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue
@@ -80,7 +83,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
     -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
 
-Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot\AgentContext\Requests\`; do not add `schemaVersion` or `requestId` to the query file.
+Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot\Library\AgentContext\Requests\`; do not add `schemaVersion` or `requestId` to the query file.
 
 For a copied identity record, pass it directly instead of retyping a long `globalObjectId`:
 
@@ -98,5 +101,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
 Search JSONL results with a bound, never wholesale:
 
 ```powershell
-rg -n -m 20 'NarrationCue|AudioSource' 'AgentContext/Results/<request>.scene-components.jsonl'
+rg -n -m 20 'NarrationCue|AudioSource' 'Library/AgentContext/Results/<request>.scene-components.jsonl'
 ```

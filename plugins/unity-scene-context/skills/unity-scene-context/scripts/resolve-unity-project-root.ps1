@@ -1,56 +1,16 @@
-<##
-.SYNOPSIS
-Resolves one Unity project root from an explicit path or a bounded search.
-#>
 [CmdletBinding()]
 param(
     [string]$UnityProjectRoot,
-    [string]$StartPath = (Get-Location).Path
+    [string]$StartPath = (Get-Location).Path,
+    [ValidateRange(0,12)][int]$SearchDepth = 6
 )
-
-$ErrorActionPreference = 'Stop'
-
-function ConvertTo-NormalizedPath {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-}
-
-function Test-UnityProjectRoot {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    (Test-Path -LiteralPath (Join-Path $Path 'Assets') -PathType Container) -and
-        (Test-Path -LiteralPath (Join-Path $Path 'ProjectSettings') -PathType Container)
-}
-
-if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) {
-    $resolvedPath = (Resolve-Path -LiteralPath $UnityProjectRoot).Path
-    $resolved = ConvertTo-NormalizedPath $resolvedPath
-    if (-not (Test-UnityProjectRoot $resolved)) {
-        throw "UnityProjectRoot is not a Unity project; expected Assets and ProjectSettings: $resolved"
-    }
-    Write-Output $resolved
-    exit 0
-}
-
-$startPathResolved = (Resolve-Path -LiteralPath $StartPath).Path
-$start = ConvertTo-NormalizedPath $startPathResolved
-if (Test-Path -LiteralPath $start -PathType Leaf) { $start = Split-Path -Parent $start }
-$candidates = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-$current = $start
-while ($true) {
-    if (Test-UnityProjectRoot $current) { [void]$candidates.Add($current) }
-    $parent = Split-Path -Parent $current
-    if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $current) { break }
-    $current = $parent
-}
-
-# Search descendants to depth four from the starting directory. Only directories
-# named Assets are considered, and every candidate is revalidated as a project.
-foreach ($assets in @(Get-ChildItem -LiteralPath $start -Directory -Filter Assets -Recurse -Depth 4 -Force -ErrorAction SilentlyContinue)) {
-    $candidate = ConvertTo-NormalizedPath (Split-Path -Parent $assets.FullName)
-    if (Test-UnityProjectRoot $candidate) { [void]$candidates.Add($candidate) }
-}
-
-$unique = @($candidates | Sort-Object)
-if ($unique.Count -eq 0) { throw "Could not find a Unity project below or above $start" }
-if ($unique.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly. Candidates: $($unique -join ', ')" }
-Write-Output $unique[0]
+$ErrorActionPreference='Stop'
+function FullPath([string]$p){[IO.Path]::GetFullPath($p).TrimEnd('\','/')}
+function IsProject([string]$p){(Test-Path -LiteralPath (Join-Path $p 'Assets') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $p 'ProjectSettings') -PathType Container)}
+if($UnityProjectRoot){$root=FullPath ((Resolve-Path -LiteralPath $UnityProjectRoot).Path);if(-not(IsProject $root)){throw "UnityProjectRoot is not a Unity project; expected Assets and ProjectSettings: $root"};Write-Output $root;exit 0}
+$base=FullPath ((Resolve-Path -LiteralPath $StartPath).Path);if(Test-Path -LiteralPath $base -PathType Leaf){$base=Split-Path $base -Parent}
+$found=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase);$cursor=$base
+while($true){if(IsProject $cursor){[void]$found.Add($cursor)};$parent=Split-Path $cursor -Parent;if(-not $parent -or $parent -eq $cursor){break};$cursor=$parent}
+$skip=@('Library','Temp','Logs','Obj','Build','Builds','Packages','.git','.vs','node_modules');$queue=New-Object System.Collections.Queue;$queue.Enqueue([pscustomobject]@{Path=$base;Level=0})
+while($queue.Count){$item=$queue.Dequeue();if($item.Level -gt $SearchDepth){continue};foreach($dir in @(Get-ChildItem -LiteralPath $item.Path -Directory -Force -ErrorAction SilentlyContinue)){if($skip -contains $dir.Name -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue};if($dir.Name -eq 'Assets'){$candidate=FullPath (Split-Path $dir.FullName -Parent);if(IsProject $candidate){[void]$found.Add($candidate)}};$queue.Enqueue([pscustomobject]@{Path=$dir.FullName;Level=$item.Level+1})}}
+$result=@($found|Sort-Object);if($result.Count -eq 0){throw "Could not find a Unity project below or above $base within SearchDepth $SearchDepth."};if($result.Count -gt 1){throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly. Candidates: $($result -join ', ')"};Write-Output $result[0]
