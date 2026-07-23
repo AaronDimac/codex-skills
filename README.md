@@ -30,6 +30,8 @@ This is the native Codex distribution. The marketplace plugin is an adapter arou
 
 The single provider-neutral command installs the skill and exporter. `RepoRoot` and `UnityProjectRoot` are deliberately separate absolute paths:
 
+For the normal workspace install, include `-SetupProject` and `-StartPath` so the exporter is placed in the nested Unity project while the skill remains scoped to the repository:
+
 ```powershell
 .\scripts\install-agent-skill.ps1 `
   -Name unity-scene-context `
@@ -63,7 +65,9 @@ Supported targets are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCod
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -RepoRoot '<path-to-the-repository>'
+  -RepoRoot '<path-to-the-repository>' `
+  -SetupProject `
+  -StartPath '<path-to-the-repository>'
 ```
 
 The installer recursively copies the complete skill directory and records managed relative paths and SHA-256 hashes. Updates refuse customized managed files unless `-Force`; unknown files and local additions are preserved. Legacy v1 metadata is upgraded conservatively.
