@@ -100,7 +100,7 @@ The Codex plugin supplies the agent instructions. When setup is requested, Unity
 
 `UnityProjectRoot` is the folder that directly contains both `Assets` and `ProjectSettings`. In Unity Hub, right-click the project and choose **Show in Explorer**, then copy the path of the folder Explorer highlights. Do not copy the breadcrumb path at the top; it commonly identifies only the folder containing the Unity project.
 
-The installer uses Git's resolved local exclude file, including for worktrees and submodules. Provider selection never changes these exclusions. It excludes the exporter, its Unity metadata, and `Library/AgentContext/` without changing the shared `.gitignore`. In a non-Git project it installs successfully and warns that no local excludes were added.
+The installer uses Git's resolved local exclude file, including for worktrees and submodules. Workspace skill installs also exclude the installed skill path (such as `/.agents/skills/unity-scene-context/`) locally, while leaving other `.agents` content discoverable and untouched. It excludes the exporter, its Unity metadata, and `Library/AgentContext/` without changing the shared `.gitignore`. In a non-Git project it installs successfully and warns that no local excludes were added.
 
 For a source checkout, the plugin-root path below remains a compatibility wrapper:
 

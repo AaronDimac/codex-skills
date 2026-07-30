@@ -59,6 +59,19 @@ function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Wor
     return $userRoot
 }
 function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
+function Get-WorkspaceExclude([string]$Workspace) {
+    if ($Scope -ne 'Workspace') { return $null }
+    $top = (& git -C $Workspace rev-parse --show-toplevel 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $top) {
+        Write-Warning 'No Git worktree was detected. Workspace skill files will be installed without local ignore entries.'
+        return $null
+    }
+    $gitRoot = FullPath ([string]$top.Trim())
+    $resolved = ([string](& git -C $Workspace rev-parse --git-path info/exclude 2>$null)).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw 'Git detected a worktree but could not resolve its local exclude file.' }
+    $excludePath = if ([IO.Path]::IsPathRooted($resolved)) { FullPath $resolved } else { FullPath (Join-Path $Workspace $resolved) }
+    [pscustomobject]@{ GitRoot=$gitRoot; ExcludePath=$excludePath }
+}
 function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
 function Read-Json([string]$Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json }
 function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOverwrite) {
@@ -85,7 +98,7 @@ function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOv
         }
     }
 }
-function Install-Skill([string]$Source,[string]$Destination,$Package) {
+function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceExclude) {
     if (-not $PSCmdlet.ShouldProcess($Destination,"Install skill '$Name'")) { return }
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     $managed = @()
@@ -107,7 +120,23 @@ function Install-Skill([string]$Source,[string]$Destination,$Package) {
             }
         }
     }
-    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed }
+    $addedExcludeEntries = @()
+    $excludePath = $null
+    if ($WorkspaceExclude) {
+        $relativeDestination = Get-Relative $WorkspaceExclude.GitRoot $Destination
+        $excludeEntry = "/$($relativeDestination.Replace('\','/').Trim('/'))/"
+        $excludePath = $WorkspaceExclude.ExcludePath
+        $existingExcludes = if (Test-Path -LiteralPath $excludePath -PathType Leaf) { @(Get-Content -LiteralPath $excludePath) } else { @() }
+        if ($excludeEntry -notin $existingExcludes) {
+            if ($PSCmdlet.ShouldProcess($excludePath,"Add local exclusion $excludeEntry")) {
+                $excludeParent = Split-Path -Parent $excludePath
+                if ($excludeParent -and -not (Test-Path -LiteralPath $excludeParent -PathType Container)) { New-Item -ItemType Directory -Path $excludeParent -Force | Out-Null }
+                Add-Content -LiteralPath $excludePath -Value $excludeEntry
+                $addedExcludeEntries += $excludeEntry
+            }
+        }
+    }
+    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries }
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Destination '.agent-skill-installation.json') -Encoding UTF8
 }
 function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
@@ -139,7 +168,8 @@ if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath a
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}
 foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $RepoRoot) $Name);if(-not $destinations.ContainsKey($d)){$destinations[$d]=@()} ;$destinations[$d]+=$p}
 foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
+$workspaceExclude = Get-WorkspaceExclude $RepoRoot
 $project=$null
 if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
-foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
+foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
 if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}
