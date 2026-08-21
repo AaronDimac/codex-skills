@@ -204,6 +204,11 @@ namespace AgentContext.Editor
                 throw new AgentRequestException("missing_batch_targets", "batchObjectDetails requires a non-empty targets array.");
             }
 
+            if (string.Equals(operation, "batchObjectDetails", StringComparison.OrdinalIgnoreCase) && query.targets != null && query.targets.Length > 256)
+            {
+                throw new AgentRequestException("batch_limit_exceeded", "batchObjectDetails accepts at most 256 targets per request; split the batch and reuse the same status token.");
+            }
+
             if (string.Equals(operation, "sceneWiringSummary", StringComparison.OrdinalIgnoreCase) && (query.componentTypes == null || query.componentTypes.Length == 0))
             {
                 throw new AgentRequestException("missing_component_types", "sceneWiringSummary requires componentTypes.");
@@ -434,10 +439,29 @@ namespace AgentContext.Editor
             }
         }
 
-        private static GameObject ResolveSceneObject(Scene scene, RequestQuery query)
+        private static GameObject ResolveSceneObject(Scene scene, RequestQuery query, OperationContext context)
         {
             List<GameObject> objects = TraverseScene(scene).ToList();
-            return ResolveObject(objects, query, AssetDatabase.AssetPathToGUID(scene.path));
+            string sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
+            GameObject match = ResolveObject(objects, query, sceneGuid);
+            WarnIdentityDisagreement(context, objects, query, match, sceneGuid);
+            return match;
+        }
+
+        private static void WarnIdentityDisagreement(OperationContext context, IList<GameObject> objects, RequestQuery query, GameObject selected, string containerGuid)
+        {
+            if (context == null || query == null || string.IsNullOrWhiteSpace(query.globalObjectId) || string.IsNullOrWhiteSpace(query.indexedPath)) return;
+            string wanted = query.indexedPath.Trim('/');
+            GameObject indexedMatch = objects.FirstOrDefault(item => string.Equals(GetSiblingIndexPath(item.transform), wanted, StringComparison.Ordinal));
+            if (indexedMatch == null)
+            {
+                context.Warn("identity_disagreement: indexedPath did not resolve while globalObjectId resolved; globalObjectId was preferred. Rediscover the target with findObjects if the indexed path is needed.");
+                return;
+            }
+            if (!ReferenceEquals(indexedMatch, selected))
+            {
+                context.Warn("identity_disagreement: globalObjectId and indexedPath identify different objects; globalObjectId was preferred. Rediscover the target with findObjects.");
+            }
         }
 
         private static GameObject ResolveObject(IList<GameObject> objects, RequestQuery query, string containerGuid)
@@ -459,7 +483,7 @@ namespace AgentContext.Editor
                 GameObject match = objects.FirstOrDefault(item => string.Equals(GetSiblingIndexPath(item.transform), wanted, StringComparison.Ordinal));
                 if (match == null)
                 {
-                    throw new AgentRequestException("object_not_found", "No object matches indexedPath.");
+                    throw new AgentRequestException("indexed_path_invalid", "No object matches indexedPath. Rediscover the target with findObjects and use its current globalObjectId or indexedPath.");
                 }
 
                 return match;
@@ -819,6 +843,7 @@ namespace AgentContext.Editor
                 projectPath = Directory.GetParent(Application.dataPath).FullName,
                 unityVersion = Application.unityVersion,
                 activeScenePath = active.IsValid() ? active.path : string.Empty,
+                activeSceneIsDirty = active.IsValid() && active.isDirty,
                 provenance = string.Empty,
                 fingerprintAlgorithm = "SHA256",
                 fingerprintVersion = "2",
@@ -946,6 +971,7 @@ namespace AgentContext.Editor
             public string projectPath;
             public string unityVersion;
             public string activeScenePath;
+            public bool activeSceneIsDirty;
             public string provenance;
             public string fingerprintAlgorithm;
             public string fingerprintVersion;

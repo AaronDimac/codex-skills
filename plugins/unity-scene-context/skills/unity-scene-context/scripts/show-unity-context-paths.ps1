@@ -3,15 +3,19 @@
 Prints the resolved skill and Unity project paths used by Scene Context.
 
 .PARAMETER UnityProjectRoot
-An explicit Unity project root containing Assets and ProjectSettings.
+An explicit Unity project root containing Assets, Packages, and ProjectSettings.
 
 .PARAMETER StartPath
 The path from which to discover a nested Unity project when no explicit root is supplied.
+
+.PARAMETER AllowLegacyProjectRoot
+Explicitly allows a legacy root without a Packages directory.
 #>
 [CmdletBinding()]
 param(
     [string]$UnityProjectRoot,
-    [string]$StartPath = (Get-Location).Path
+    [string]$StartPath = (Get-Location).Path,
+    [switch]$AllowLegacyProjectRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +24,7 @@ if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root 
 
 $resolverArguments = @('-StartPath', $StartPath)
 if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
+if ($AllowLegacyProjectRoot) { $resolverArguments += '-AllowLegacyProjectRoot' }
 $rootOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
 if ($LASTEXITCODE -ne 0) { throw 'Unity project root resolution failed.' }
 $root = [string]($rootOutput | Select-Object -Last 1)

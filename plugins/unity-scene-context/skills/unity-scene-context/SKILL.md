@@ -9,7 +9,7 @@ This skill is a read-only query bridge to a local Unity Editor. It never saves o
 
 ## Deterministic preflight
 
-Use the bundled helper for normal work:
+Use the bundled helper for one focused operation:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" -Operation editorStatus -UnityProjectRoot "<project-root>"
@@ -17,21 +17,55 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scrip
 
 It resolves the project, checks the four exporter files with literal `Test-Path`, requires a fresh schema `3.0` readiness record and a running Editor, negotiates `editorStatus`, writes a unique atomic request, and returns bounded output metadata. Runtime locations are `$project\Library\AgentContext\Requests`, `Responses`, and `Results`. The old project-root `AgentContext` directory is not read or migrated; leave it untouched.
 
+The project root must contain `Assets`, `Packages`, and `ProjectSettings`. For an explicitly supported legacy project only, pass `-AllowLegacyProjectRoot`; never use that switch to hide an ambiguous root.
+
 If setup is missing, give the user the absolute installer command from `scripts\install-project.ps1` and run it only when installation was requested. Check each source with `Test-Path -LiteralPath`; do not use `rg`, `rg --files`, or Git status for this check because the exporter is intentionally locally excluded.
 
 Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity returned by discovery. Reuse a returned `statusToken` only within its freshness window. `-AllowCached` explicitly labels results `staleCached`; cached context is never proof of current Editor state.
 
-## Query workflow
+## Query workflows
+
+### Single query
+
+Use one direct helper call when only one operation is needed. It performs its own status barrier unless `-StatusToken` is supplied from a deliberately managed caller. Keep `-SkipStatusBarrier` explicit and treat its result as not runtime-fresh.
+
+### Related query session
+
+For discovery followed by inspection or verification, use the session wrapper. It resolves the root once, performs one fresh status barrier, carries the token internally, and returns all sub-results together:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context-session.ps1" `
+    -UnityProjectRoot "<unity-project-root>" -QueriesJsonPath "<session-queries.json>" -FinalStatusCheck
+```
+
+The session sequence should normally be:
+
+```text
+editorStatus → findObjects → batchObjectDetails or sceneWiringSummary → optional final editorStatus
+```
+
+The wrapper accepts a bounded JSON array of entries with `operation`, `query` or `queryFile`, `target` or `targetFile`, `limits` or `limitsFile`, and optional `timeoutSeconds`. It performs at most one bounded status refresh/retry when a token expires. Do not retry malformed queries, unsupported operations, or missing exporter installations.
 
 Search compact indexes under `Library/AgentContext/Results` first, then submit the smallest focused operation. Read the response and only the exact absolute `outputPaths` it names. Never open large JSONL files wholesale or inspect Unity YAML unless explicitly requested.
 
-For wiring, use two steps: `findObjects` is identity-only; pass its `globalObjectId` or `indexedPath` to `objectDetails` with `events`, `references`, or projections. For a bounded multi-object wiring report, use `sceneWiringSummary`.
+For wiring, use two steps: `findObjects` is identity-only; pass its `globalObjectId` or `indexedPath` to `objectDetails` with `events`, `references`, or projections. For several known targets, use `batchObjectDetails`; for a bounded component-driven wiring report, use `sceneWiringSummary`.
 
 Read [references/request-contract.md](references/request-contract.md) before manual envelope creation. Read [references/examples.md](references/examples.md) for operations and [references/troubleshooting.md](references/troubleshooting.md) only when preflight or readiness fails. Manual envelopes are for debugging or unsupported complex cases; schema `2.x` requests must be replaced with schema `3.0` requests after reinstalling the exporter.
 
 Supported operations include `editorStatus`, `refreshAssets`, `sceneIndex`, `findObjects`, `assetIndex`, `objectDetails`, `batchObjectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, `descendantComponents`, `sceneWiringSummary`, and explicitly requested `maintainArtifacts` pruning.
 
 Keep all query paths under `Assets/`; never broaden an invalid root. Treat display names as non-unique, prefer stable object identities, bound result and serialization limits, and report omissions or projection warnings.
+
+Avoid these anti-patterns:
+
+- Calling `editorStatus` before every related query.
+- Calling `objectDetails` repeatedly when `batchObjectDetails` applies.
+- Using display names as follow-up identities.
+- Treating cached indexes as current Editor state.
+- Using `-AllowCached` when runtime freshness matters.
+- Using `-SkipStatusBarrier` for validation that depends on Editor idle state.
+
+Every session and one-shot summary includes `clientSummaryVersion: "1"`, provenance, status-token age, exact response-provided `outputPaths`, result sizes, and timing fields for root resolution, readiness, status barrier, queue delay, Unity/exporter execution, response wait/parse, cache lookup, and result handling. `staleCached` is inspection-only and never proves current Editor state.
 
 ## Safety boundary
 

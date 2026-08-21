@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $client = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-agent-context.ps1'
+$sessionClient = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-agent-context-session.ps1'
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('unity-scene-context-client-' + [Guid]::NewGuid().ToString('N'))
 $projectRoot = Join-Path $testRoot 'nested\SampleProject'
 $script:assertions = 0
@@ -43,7 +44,7 @@ function Start-FakeExporter {
     }
 }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library\AgentContext\Responses') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'Packages'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library\AgentContext\Responses') | Out-Null
 try {
     $request = [ordered]@{
         schemaVersion = '3.0'
@@ -110,6 +111,24 @@ try {
     Assert-True ($tokenResult.statusBarrier.kind -eq 'token') 'A valid status token must skip the repeated status barrier'
     $tokenRequest = Get-Content -Raw -LiteralPath $tokenResult.responsePath | ConvertFrom-Json
     Assert-True ($tokenRequest.request.limits.maxResults -eq 7 -and $tokenRequest.request.limits.maxSerializedNodes -eq 11 -and $tokenRequest.request.limits.maxArrayElements -eq 3) 'Typed limit flags must populate the request limits object'
+
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $sessionQueryPath = Join-Path $testRoot 'session-query.json'
+    $sessionQueriesPath = Join-Path $testRoot 'session-queries.json'
+    Set-Content -LiteralPath $sessionQueryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
+    @(
+        [ordered]@{ operation = 'descendantComponents'; queryFile = $sessionQueryPath; limits = [ordered]@{ maxResults = 7 } },
+        [ordered]@{ operation = 'descendantComponents'; query = [ordered]@{ scenePath = 'Assets/Fixture.unity'; objectName = 'Second Target' }; timeoutSeconds = 5 }
+    ) | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $sessionQueriesPath -Encoding UTF8
+    $sessionJob = Start-FakeExporter -Root $projectRoot -RequestCount 3
+    $sessionResult = & $sessionClient -UnityProjectRoot $projectRoot -QueriesJsonPath $sessionQueriesPath -MaxOperations 4
+    Wait-Job $sessionJob | Out-Null; Remove-Job $sessionJob
+    Assert-True ($sessionResult.success -and $sessionResult.queries.Count -eq 2) 'A session must return all query sub-results in one structured summary'
+    Assert-True ($sessionResult.statusBarrier.kind -eq 'fresh' -and $sessionResult.queries[0].statusBarrier.kind -eq 'token') 'A session must negotiate one fresh barrier and reuse its token'
+    Assert-True ($sessionResult.clientSummaryVersion -eq '1' -and $sessionResult.queries[0].clientSummaryVersion -eq '1') 'Session summaries must expose a stable client summary version'
+    Assert-True ($sessionResult.timings.statusBarrierMs -ge 0 -and $sessionResult.timings.responseWaitMs -ge 0 -and $sessionResult.queries[0].statusTokenAgeSeconds -ge 0) 'Session summaries must expose status age and client timing diagnostics'
+    $sessionRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+    Assert-True ($sessionRequests.Count -eq 3) 'A two-query session must submit exactly one status request and two query requests'
 
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $skipJob = Start-FakeExporter -Root $projectRoot -RequestCount 1

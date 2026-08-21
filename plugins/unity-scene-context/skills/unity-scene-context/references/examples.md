@@ -83,6 +83,37 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
     -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
 
+Related query session (one status barrier, no manual token copying):
+
+```powershell
+$sessionQueries = Join-Path $env:TEMP 'scene-context-session.json'
+@'
+[
+  {
+    "operation": "findObjects",
+    "queryFile": "C:\\work\\find-gameplay.json",
+    "limits": { "maxResults": 100 }
+  },
+  {
+    "operation": "batchObjectDetails",
+    "queryFile": "C:\\work\\known-targets.json",
+    "limits": { "maxSerializedNodes": 1200, "maxArrayElements": 12 },
+    "timeoutSeconds": 45
+  },
+  {
+    "operation": "sceneWiringSummary",
+    "queryFile": "C:\\work\\wiring.json",
+    "limits": { "maxResults": 200 }
+  }
+]
+'@ | Set-Content -LiteralPath $sessionQueries -Encoding UTF8
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context-session.ps1" `
+    -UnityProjectRoot $unityProjectRoot -QueriesJsonPath $sessionQueries -FinalStatusCheck
+```
+
+Each `queryFile`, `targetFile`, and `limitsFile` contains only its operation-specific JSON object. The session wrapper returns one object with `status`, `queries`, aggregate `timings`, `provenance`, and `errors`. Its default maximum is 12 operations; use `-MaxOperations` to choose a smaller bound.
+
 Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot\Library\AgentContext\Requests\`; do not add `schemaVersion` or `requestId` to the query file.
 
 For a copied identity record, pass it directly instead of retyping a long `globalObjectId`:

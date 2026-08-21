@@ -3,13 +3,14 @@
 param(
     [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
     [switch]$Force,
+    [switch]$AllowLegacyProjectRoot,
     [ValidateRange(1,600)][int]$WaitForReadySeconds=90
 )
 $ErrorActionPreference='Stop'
 function FullPath([string]$p){[IO.Path]::GetFullPath($p).TrimEnd('\','/')}
 function Relative([string]$base,[string]$target){$target.Substring($base.Length).TrimStart('\','/').Replace('\','/')}
 $project=FullPath ((Resolve-Path -LiteralPath $UnityProjectRoot).Path)
-foreach($required in @('Assets','ProjectSettings')){if(-not(Test-Path -LiteralPath (Join-Path $project $required) -PathType Container)){throw "UnityProjectRoot is not a Unity project; missing $required at $project"}}
+$requiredRoots=@('Assets','ProjectSettings');if(-not $AllowLegacyProjectRoot){$requiredRoots+='Packages'};foreach($required in $requiredRoots){if(-not(Test-Path -LiteralPath (Join-Path $project $required) -PathType Container)){if($AllowLegacyProjectRoot){throw "UnityProjectRoot is not a Unity project; missing $required at $project"};throw "UnityProjectRoot is not a Unity project; missing $required at $project. Pass -AllowLegacyProjectRoot only for an explicitly supported legacy project."}}
 $source=FullPath (Join-Path $PSScriptRoot '..\assets\unity\Editor\AgentContext');if(-not(Test-Path -LiteralPath $source -PathType Container)){throw "The bundled Unity exporter is missing: $source"}
 $files=@(Get-ChildItem -LiteralPath $source -Filter '*.cs' -File | Sort-Object Name);if(-not $files.Count){throw "The bundled Unity exporter contains no C# files: $source"}
 $editor=Join-Path $project 'Assets\Editor';$destination=Join-Path $editor 'AgentContext';$context=Join-Path $project 'Library\AgentContext';$metadataPath=Join-Path $context '.agent-project-installation.json'

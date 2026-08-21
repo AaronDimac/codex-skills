@@ -314,7 +314,7 @@ namespace AgentContext.Editor
         private static void ExportObjectDetails(OperationContext context, Scene scene)
         {
             string sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
-            GameObject gameObject = ResolveSceneObject(scene, context.request.query);
+            GameObject gameObject = ResolveSceneObject(scene, context.request.query, context);
             BudgetState budget = new BudgetState(context.request.limits, context);
             ObjectDetailsResult result = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget, context.request.query);
             string path = RegisterResult(context, "object-details.json");
@@ -347,6 +347,7 @@ namespace AgentContext.Editor
                 try
                 {
                     GameObject gameObject = ResolveObject(allObjects, targetQuery, sceneGuid);
+                    WarnIdentityDisagreement(context, allObjects, targetQuery, gameObject, sceneGuid);
                     BudgetState budget = new BudgetState(context.request.limits, context);
                     record.details = CreateObjectDetails(gameObject, scene.path, sceneGuid, budget, targetQuery);
                     record.handle = GetSiblingIndexPath(gameObject.transform);
@@ -1123,7 +1124,9 @@ namespace AgentContext.Editor
             try
             {
                 string guid = AssetDatabase.AssetPathToGUID(assetPath);
-                GameObject target = ResolveObject(TraverseHierarchy(root).ToList(), context.request.query, guid);
+                List<GameObject> objects = TraverseHierarchy(root).ToList();
+                GameObject target = ResolveObject(objects, context.request.query, guid);
+                WarnIdentityDisagreement(context, objects, context.request.query, target, guid);
                 BudgetState budget = new BudgetState(context.request.limits, context);
                 ObjectDetailsResult result = CreateObjectDetails(target, assetPath, guid, budget, context.request.query);
                 string path = RegisterResult(context, "prefab-details.json");
@@ -1213,7 +1216,7 @@ namespace AgentContext.Editor
 
         private static void ExportDescendantComponentsInContainer(OperationContext context, RequestQuery query, Type[] requestedTypes, IList<GameObject> objects, string containerPath, string containerGuid)
         {
-            GameObject root = ResolveSearchRoot(objects, query, containerGuid);
+            GameObject root = ResolveSearchRoot(context, objects, query, containerGuid);
             bool descendantsOnly = string.Equals(query.componentScope, "descendants", StringComparison.OrdinalIgnoreCase);
             int maxResults = GetMaxResults(context.request.limits);
             int maxDepth = context.request.limits.maxHierarchyDepth > 0 ? context.request.limits.maxHierarchyDepth : 32;
@@ -1316,21 +1319,26 @@ namespace AgentContext.Editor
             }
         }
 
-        private static GameObject ResolveSearchRoot(IList<GameObject> objects, RequestQuery query, string containerGuid)
+        private static GameObject ResolveSearchRoot(OperationContext context, IList<GameObject> objects, RequestQuery query, string containerGuid)
         {
             if (!string.IsNullOrWhiteSpace(query.rootGlobalObjectId) || !string.IsNullOrWhiteSpace(query.rootIndexedPath) || !string.IsNullOrWhiteSpace(query.rootPath))
             {
-                return ResolveObject(objects, new RequestQuery
+                RequestQuery rootQuery = new RequestQuery
                 {
                     globalObjectId = query.rootGlobalObjectId,
                     indexedPath = query.rootIndexedPath,
                     objectPath = query.rootPath
-                }, containerGuid);
+                };
+                GameObject root = ResolveObject(objects, rootQuery, containerGuid);
+                WarnIdentityDisagreement(context, objects, rootQuery, root, containerGuid);
+                return root;
             }
 
             if (!string.IsNullOrWhiteSpace(query.globalObjectId) || !string.IsNullOrWhiteSpace(query.indexedPath) || !string.IsNullOrWhiteSpace(query.objectPath) || !string.IsNullOrWhiteSpace(query.objectName))
             {
-                return ResolveObject(objects, query, containerGuid);
+                GameObject root = ResolveObject(objects, query, containerGuid);
+                WarnIdentityDisagreement(context, objects, query, root, containerGuid);
+                return root;
             }
 
             throw new AgentRequestException("missing_root_identity", "Set rootGlobalObjectId, rootIndexedPath, rootPath, or an object identity.");
@@ -1808,6 +1816,7 @@ namespace AgentContext.Editor
                 objectPath = target.objectPath,
                 objectName = target.objectName
             }, containerGuid);
+            WarnIdentityDisagreement(context, objects, new RequestQuery { globalObjectId = target.globalObjectId, indexedPath = target.indexedPath }, selected, containerGuid);
             bool subtree = string.Equals(query.compareScope, "subtree", StringComparison.OrdinalIgnoreCase);
             int maxDepth = context.request.limits.maxHierarchyDepth > 0 ? context.request.limits.maxHierarchyDepth : 16;
             var records = new List<ComparisonObjectRecord>();

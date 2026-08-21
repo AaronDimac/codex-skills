@@ -9,6 +9,7 @@ param(
     [ValidateSet('User','Workspace')][string]$Scope = 'User',
     [string]$RepoRoot,
     [switch]$Force,
+    [switch]$AllowLegacyProjectRoot,
     [switch]$SetupProject,
     [string]$UnityProjectRoot,
     [string]$StartPath,
@@ -19,8 +20,10 @@ $ErrorActionPreference = 'Stop'
 
 function FullPath([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
 function IsUnityRoot([string]$Path) {
-    (Test-Path -LiteralPath (Join-Path $Path 'Assets') -PathType Container) -and
-    (Test-Path -LiteralPath (Join-Path $Path 'ProjectSettings') -PathType Container)
+    $required = @('Assets','ProjectSettings')
+    if (-not $AllowLegacyProjectRoot) { $required += 'Packages' }
+    foreach ($name in $required) { if (-not (Test-Path -LiteralPath (Join-Path $Path $name) -PathType Container)) { return $false } }
+    return $true
 }
 function Get-SkillSource([string]$SkillName) {
     $repo = FullPath (Join-Path $PSScriptRoot '..')
@@ -61,14 +64,20 @@ function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Wor
 function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
 function Get-WorkspaceExclude([string]$Workspace) {
     if ($Scope -ne 'Workspace') { return $null }
-    $top = (& git -C $Workspace rev-parse --show-toplevel 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $top) {
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $top = (& git -C $Workspace rev-parse --show-toplevel 2>$null); $topExitCode = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($topExitCode -ne 0 -or -not $top) {
         Write-Warning 'No Git worktree was detected. Workspace skill files will be installed without local ignore entries.'
         return $null
     }
     $gitRoot = FullPath ([string]$top.Trim())
-    $resolved = ([string](& git -C $Workspace rev-parse --git-path info/exclude 2>$null)).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw 'Git detected a worktree but could not resolve its local exclude file.' }
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $resolved = ([string](& git -C $Workspace rev-parse --git-path info/exclude 2>$null)).Trim(); $resolvedExitCode = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($resolvedExitCode -ne 0 -or -not $resolved) { throw 'Git detected a worktree but could not resolve its local exclude file.' }
     $excludePath = if ([IO.Path]::IsPathRooted($resolved)) { FullPath $resolved } else { FullPath (Join-Path $Workspace $resolved) }
     [pscustomobject]@{ GitRoot=$gitRoot; ExcludePath=$excludePath }
 }
@@ -142,7 +151,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
 function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
     if ($Explicit) {
         $root = FullPath ((Resolve-Path -LiteralPath $Explicit).Path)
-        if (-not (IsUnityRoot $root)) { throw "UnityProjectRoot is not a Unity project; expected Assets and ProjectSettings: $root" }
+        if (-not (IsUnityRoot $root)) { throw "UnityProjectRoot is not a Unity project; expected Assets, Packages, and ProjectSettings (or use -AllowLegacyProjectRoot): $root" }
         return $root
     }
     $base = if ($Start) { FullPath ((Resolve-Path -LiteralPath $Start).Path) } elseif ($Scope -eq 'Workspace' -and $Repo) { FullPath ((Resolve-Path -LiteralPath $Repo).Path) } else { FullPath (Get-Location).Path }
@@ -163,13 +172,13 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
 }
 
 $package=Get-SkillSource $Name
-if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, and WaitForReadySeconds require -SetupProject.' }
+if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}
 foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $RepoRoot) $Name);if(-not $destinations.ContainsKey($d)){$destinations[$d]=@()} ;$destinations[$d]+=$p}
 foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
 $workspaceExclude = Get-WorkspaceExclude $RepoRoot
 $project=$null
-if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
+if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
 foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
-if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}
+if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}

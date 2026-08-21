@@ -56,7 +56,7 @@ function Invoke-Git {
 
 function New-UnityProject {
     param([string]$Path, [switch]$PreExistingEditor)
-    New-Item -ItemType Directory -Force -Path (Join-Path $Path 'Assets'), (Join-Path $Path 'ProjectSettings') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $Path 'Assets'), (Join-Path $Path 'Packages'), (Join-Path $Path 'ProjectSettings') | Out-Null
     if ($PreExistingEditor) {
         New-Item -ItemType Directory -Force -Path (Join-Path $Path 'Assets\Editor') | Out-Null
     }
