@@ -564,11 +564,11 @@ namespace AgentContext.Editor
             {
                 supportedRequestSchemas = new[] { SchemaVersion },
                 supportedOutputSchemas = new[] { SchemaVersion },
-                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "findObjects", "assetIndex", "objectDetails", "batchObjectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "descendantComponents", "sceneWiringSummary", "maintainArtifacts" },
+                operations = new[] { "editorStatus", "refreshAssets", "sceneIndex", "findObjects", "assetIndex", "objectDetails", "batchObjectDetails", "assetDetails", "prefabQuery", "prefabDetails", "referenceSearch", "compareObjects", "compareScenes", "descendantComponents", "sceneWiringSummary", "maintainArtifacts" },
                 coreProjections = new[] { "hierarchy", "transform", "components", "physics", "events", "references", "rendering", "serializedFields", "prefabOverrides", "all" },
                 adapterProjections = AgentContextProjectionRegistry.Registrations.Select(item => new AdapterCapability { name = item.Name, version = item.Version, category = item.Category, supportedComponentTypes = item.SupportedTypes.Select(type => type.FullName).ToArray() }).ToArray(),
                 componentMatchingModes = new[] { "assignable", "fullyQualified", "uniqueSimpleName" },
-                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects", "statusTokens", "batchObjectDetails", "compactReferenceEventProjections", "sceneWiringSummary", "matchAllComponentTypes" },
+                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "wholeSceneComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects", "statusTokens", "batchObjectDetails", "compactReferenceEventProjections", "sceneWiringSummary", "matchAllComponentTypes" },
                 warnings = AgentContextProjectionRegistry.Warnings
             };
         }
@@ -1729,6 +1729,105 @@ namespace AgentContext.Editor
                 + ", bool=" + (boolArgument == null ? "" : boolArgument.boolValue.ToString());
         }
 
+        private static void ExportSceneComparison(OperationContext context)
+        {
+            RequestQuery query = context.request.query;
+            SceneCapture left = null;
+            SceneCapture right = null;
+            WithRequestedScene(query.leftScenePath, leftScene =>
+            {
+                if (leftScene.isDirty) throw new AgentRequestException("scene_has_unsaved_changes", "leftScenePath is loaded with unsaved Editor changes. Save or discard them before comparing saved scene assets.");
+                WithRequestedScene(query.rightScenePath, rightScene =>
+                {
+                    if (rightScene.isDirty) throw new AgentRequestException("scene_has_unsaved_changes", "rightScenePath is loaded with unsaved Editor changes. Save or discard them before comparing saved scene assets.");
+                    left = CaptureCompleteScene(context, leftScene, query);
+                    right = CaptureCompleteScene(context, rightScene, query);
+                });
+            });
+
+            var ambiguous = new List<AmbiguousScenePath>();
+            activeComparisonQuery = query;
+            List<ComparisonDifference> allDifferences = CompareSceneCaptures(left, right, query, ambiguous)
+                .OrderBy(item => DifferenceKindOrder(item.kind)).ThenBy(item => item.category, StringComparer.Ordinal).ThenBy(item => item.path, StringComparer.Ordinal).ToList();
+            activeComparisonQuery = null;
+            int maxResults = GetMaxResults(context.request.limits);
+            List<ComparisonDifference> returned = allDifferences.Take(maxResults).ToList();
+            var result = new SceneComparisonResult
+            {
+                schemaVersion = SchemaVersion,
+                exporterVersion = ExporterVersion,
+                numericTolerance = query.absoluteTolerance > 0 ? query.absoluteTolerance : 1e-5,
+                leftScenePath = left.scenePath,
+                rightScenePath = right.scenePath,
+                differences = returned.ToArray(),
+                ambiguousPaths = ambiguous.Take(maxResults).ToArray(),
+                omittedAmbiguousPaths = Math.Max(0, ambiguous.Count - maxResults),
+                requestedProjections = context.response.requestedProjections,
+                completedProjections = GetCompletedProjectionNames(context),
+                partialProjections = GetPartialProjectionNames(context),
+                projectionWarnings = GetProjectionWarnings(context)
+            };
+            string path = RegisterResult(context, "scene-comparison.json");
+            AtomicWriteJson(path, result, false);
+            context.response.counts.scanned = left.records.Count + right.records.Count;
+            context.response.counts.matched = allDifferences.Count;
+            context.response.counts.returned = returned.Count;
+            context.response.counts.omitted = Math.Max(0, allDifferences.Count - returned.Count);
+            context.response.counts.hasMore = context.response.counts.hasMore || context.response.counts.omitted > 0;
+            if (context.response.counts.omitted > 0) context.Warn("Scene comparison differences were truncated by maxResults.");
+            if (ambiguous.Count > 0) context.Warn("Some hierarchy paths were ambiguous and were not compared as object pairs.");
+        }
+
+        private static SceneCapture CaptureCompleteScene(OperationContext context, Scene scene, RequestQuery query)
+        {
+            int maxDepth = context.request.limits.maxHierarchyDepth > 0 ? context.request.limits.maxHierarchyDepth : 32;
+            string guid = AssetDatabase.AssetPathToGUID(scene.path);
+            var records = new List<SceneComparisonObjectRecord>();
+            foreach (GameObject item in TraverseScene(scene))
+            {
+                int depth = 0;
+                for (Transform cursor = item.transform.parent; cursor != null; cursor = cursor.parent) depth++;
+                if (depth > maxDepth)
+                {
+                    context.response.counts.hasMore = true;
+                    continue;
+                }
+                records.Add(new SceneComparisonObjectRecord
+                {
+                    hierarchyPath = NormalizeHierarchyPath(GetHierarchyPath(item.transform)),
+                    details = CreateObjectDetails(item, scene.path, guid, new BudgetState(context.request.limits, context), query)
+                });
+            }
+            if (context.response.counts.hasMore) context.Warn("Scene comparison traversal was truncated by maxHierarchyDepth.");
+            return new SceneCapture { scenePath = scene.path, records = records };
+        }
+
+        private static List<ComparisonDifference> CompareSceneCaptures(SceneCapture left, SceneCapture right, RequestQuery query, List<AmbiguousScenePath> ambiguous)
+        {
+            var differences = new List<ComparisonDifference>();
+            var leftGroups = left.records.GroupBy(item => item.hierarchyPath, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+            var rightGroups = right.records.GroupBy(item => item.hierarchyPath, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+            foreach (string hierarchyPath in leftGroups.Keys.Union(rightGroups.Keys).OrderBy(value => value, StringComparer.Ordinal))
+            {
+                List<SceneComparisonObjectRecord> leftMatches = leftGroups.ContainsKey(hierarchyPath) ? leftGroups[hierarchyPath] : new List<SceneComparisonObjectRecord>();
+                List<SceneComparisonObjectRecord> rightMatches = rightGroups.ContainsKey(hierarchyPath) ? rightGroups[hierarchyPath] : new List<SceneComparisonObjectRecord>();
+                if (leftMatches.Count > 1 || rightMatches.Count > 1)
+                {
+                    ambiguous.Add(new AmbiguousScenePath { hierarchyPath = hierarchyPath, leftMatches = leftMatches.Count, rightMatches = rightMatches.Count });
+                    AddDifference(differences, "hierarchy", hierarchyPath, "ambiguous", leftMatches.Count.ToString(CultureInfo.InvariantCulture), rightMatches.Count.ToString(CultureInfo.InvariantCulture));
+                }
+                else if (leftMatches.Count == 0 || rightMatches.Count == 0)
+                {
+                    AddDifference(differences, "hierarchy", hierarchyPath, leftMatches.Count == 0 ? "added" : "removed", leftMatches.Count == 0 ? string.Empty : leftMatches[0].details.name, rightMatches.Count == 0 ? string.Empty : rightMatches[0].details.name);
+                }
+                else
+                {
+                    CompareObjectDetails(differences, hierarchyPath, leftMatches[0].details, rightMatches[0].details, query, true);
+                }
+            }
+            return differences;
+        }
+
         private static void ExportObjectComparison(OperationContext context)
         {
             RequestQuery query = context.request.query;
@@ -2058,10 +2157,56 @@ namespace AgentContext.Editor
                 double delta = Math.Abs(leftNumber - rightNumber);
                 equal = delta <= absolute || delta <= relative * Math.Max(Math.Abs(leftNumber), Math.Abs(rightNumber));
             }
+            if (!equal && EquivalentRotationValues(path, leftText, rightText, query)) equal = true;
             if (!equal)
             {
                 AddDifference(differences, category, path, "changed", leftText, rightText);
             }
+        }
+
+        private static bool EquivalentRotationValues(string path, string left, string right, RequestQuery query)
+        {
+            string lower = (path ?? string.Empty).ToLowerInvariant();
+            if (!lower.Contains("rotation") && !lower.Contains("quaternion") && !lower.Contains("euler")) return false;
+            double[] a = ParseVector(left);
+            double[] b = ParseVector(right);
+            if (a.Length == 0 || a.Length != b.Length) return false;
+            double tolerance = query != null && query.absoluteTolerance > 0 ? query.absoluteTolerance : 1e-5;
+            if (a.Length == 4)
+            {
+                bool direct = true;
+                bool negated = true;
+                for (int index = 0; index < 4; index++)
+                {
+                    direct &= Math.Abs(a[index] - b[index]) <= tolerance;
+                    negated &= Math.Abs(a[index] + b[index]) <= tolerance;
+                }
+                return direct || negated;
+            }
+            if (a.Length == 3)
+            {
+                for (int index = 0; index < 3; index++)
+                {
+                    double delta = Math.Abs(((a[index] - b[index] + 180d) % 360d + 360d) % 360d - 180d);
+                    if (delta > tolerance) return false;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private static double[] ParseVector(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return new double[0];
+            string trimmed = value.Trim().Trim('(', ')', '[', ']');
+            var values = new List<double>();
+            foreach (string part in trimmed.Split(','))
+            {
+                double parsed;
+                if (!double.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)) return new double[0];
+                values.Add(parsed);
+            }
+            return values.ToArray();
         }
 
         private static void AddDifference(List<ComparisonDifference> differences, string category, string path, string kind, string left, string right)
@@ -2290,11 +2435,15 @@ namespace AgentContext.Editor
         [Serializable] private sealed class ComponentSearchMatch { public string globalObjectId; public string componentGlobalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; public string name; public bool activeSelf; public bool activeInHierarchy; public int layer; public string componentType; public int componentOrdinal; public bool hasEnabledState; public bool enabled; public Projection projection; }
         [Serializable] private sealed class MissingScriptMatch { public string globalObjectId; public string hierarchyPath; public string indexedPath; public string relativeIndexedPath; }
         [Serializable] private sealed class ObjectComparisonResult { public string schemaVersion; public string exporterVersion; public string scope; public ComparisonTargetSummary left; public ComparisonTargetSummary right; public ComparisonDifference[] differences; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
+        [Serializable] private sealed class SceneComparisonResult { public string schemaVersion; public string exporterVersion; public double numericTolerance; public string leftScenePath; public string rightScenePath; public ComparisonDifference[] differences; public AmbiguousScenePath[] ambiguousPaths; public int omittedAmbiguousPaths; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; }
+        [Serializable] private sealed class AmbiguousScenePath { public string hierarchyPath; public int leftMatches; public int rightMatches; }
         [Serializable] private sealed class ComparisonTargetSummary { public string containerPath; public string globalObjectId; public string hierarchyPath; public string indexedPath; public string name; }
         [Serializable] private sealed class ComparisonDifference { public string category; public string path; public string kind; public ComparisonValue leftValue; public ComparisonValue rightValue; }
         [Serializable] private sealed class ComparisonValue { public string type; public string value; }
         private sealed class TargetCapture { public ComparisonTargetSummary summary; public List<ComparisonObjectRecord> records; }
         private sealed class ComparisonObjectRecord { public string relativeIndexedPath; public string globalObjectId; public ObjectDetailsResult details; }
+        private sealed class SceneCapture { public string scenePath; public List<SceneComparisonObjectRecord> records; }
+        private sealed class SceneComparisonObjectRecord { public string hierarchyPath; public ObjectDetailsResult details; }
     }
 }
 #endif

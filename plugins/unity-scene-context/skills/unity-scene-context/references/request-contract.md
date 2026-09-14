@@ -23,7 +23,8 @@ Request files are UTF-8, written atomically to `Library/AgentContext/Requests/<r
 - `objectDetails` accepts `componentTypes` and `componentMatchMode` to select components. `fieldPaths` selects an exact serialized property path and all descendants, requires `serializedFields`, `references`, or `all` in `include`, and is applied before serialized-node budget consumption.
 - `batchObjectDetails` uses one `scenePath` and a non-empty `targets` array of identity records (`globalObjectId`, `indexedPath`, `objectPath`, or `objectName`). Common `include`, `fieldPaths`, `componentTypes`, and limits apply to every target; a target may override `componentTypes`. Each target gets one record, and unresolved targets are reported in that record instead of aborting the whole batch. A request is bounded to 256 targets.
 - `sceneWiringSummary` accepts `componentTypes` and returns one compact record per matching GameObject. Its default projections are `identity`, `activeState`, `keyReferences`, and `eventSummary`; use `include` to select a subset. Component types use OR semantics by default, or object-level AND semantics with `matchAll: true`. It deliberately avoids full serialized UnityEvent arrays.
-- Comparison: `left`, `right`, `compareScope` (`target` or `subtree`), and optional invariant numeric `absoluteTolerance`/`relativeTolerance` (both default `1e-5`). Objects match first by identical stable ID where applicable, otherwise relative indexed path; components match by fully qualified type plus same-type ordinal; fields match by property path.
+- Object comparison: `left`, `right`, `compareScope` (`target` or `subtree`), and optional invariant numeric `absoluteTolerance`/`relativeTolerance` (both default `1e-5`). Objects match first by identical stable ID where applicable, otherwise relative indexed path; components match by fully qualified type plus same-type ordinal; fields match by property path.
+- Whole-scene comparison: `compareScenes` requires `leftScenePath` and `rightScenePath`. It compares every root and descendant by normalized hierarchy path, reports duplicate paths in `ambiguousPaths`, ignores sibling reordering, and includes all core projections by default. `absoluteTolerance` defaults to `1e-5`; equivalent quaternion signs and wrapped Euler angles are normalized. Loaded dirty scenes are rejected so the result remains a saved-asset comparison.
 
 Limits use positive values or defaults. `maxResults` bounds returned collections/differences; `maxHierarchyDepth` bounds hierarchy traversal. Counts report exact `omitted` when known, `hasMore`, and warnings.
 
@@ -32,7 +33,7 @@ Limits use positive values or defaults. `maxResults` bounds returned collections
 - `editorStatus`, `refreshAssets`
 - `sceneIndex`, `assetIndex`
 - `findObjects`, `objectDetails`, `batchObjectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`
-- `referenceSearch`, `compareObjects`, `descendantComponents`
+- `referenceSearch`, `compareObjects`, `compareScenes`, `descendantComponents`
 - `sceneWiringSummary`
 - `maintainArtifacts` for explicit pruning only
 

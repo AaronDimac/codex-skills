@@ -14,6 +14,7 @@ param(
     [string]$UnityProjectRoot,
 
     [switch]$Force,
+    [switch]$InstallUnityCli,
     [switch]$AllowLegacyProjectRoot,
     [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
@@ -26,6 +27,7 @@ if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
 
 $forward = @('-UnityProjectRoot', $UnityProjectRoot, '-WaitForReadySeconds', $WaitForReadySeconds)
 if ($Force) { $forward += '-Force' }
+if ($InstallUnityCli) { Write-Warning '-InstallUnityCli is handled by scripts\install-agent-skill.ps1; the project exporter installer never modifies the user-global CLI.' }
 if ($AllowLegacyProjectRoot) { $forward += '-AllowLegacyProjectRoot' }
 if ($WhatIfPreference) { $forward += '-WhatIf' }
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer @forward

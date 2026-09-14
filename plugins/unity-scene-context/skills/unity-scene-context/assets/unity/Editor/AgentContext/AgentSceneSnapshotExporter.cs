@@ -21,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "3.0";
-        private const string ExporterVersion = "3.0.0";
+        private const string ExporterVersion = "3.1.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -214,6 +214,18 @@ namespace AgentContext.Editor
                 throw new AgentRequestException("missing_component_types", "sceneWiringSummary requires componentTypes.");
             }
 
+            if (string.Equals(operation, "compareScenes", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(query.leftScenePath) || string.IsNullOrWhiteSpace(query.rightScenePath))
+                {
+                    throw new AgentRequestException("missing_scene_paths", "compareScenes requires leftScenePath and rightScenePath.");
+                }
+                if (query.include == null || query.include.Length == 0)
+                {
+                    query.include = new[] { "all" };
+                }
+            }
+
             if (!string.IsNullOrWhiteSpace(query.componentScope)
                 && !string.Equals(query.componentScope, "rootAndDescendants", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(query.componentScope, "descendants", StringComparison.OrdinalIgnoreCase))
@@ -378,6 +390,9 @@ namespace AgentContext.Editor
                     break;
                 case "compareObjects":
                     ExportObjectComparison(context);
+                    break;
+                case "compareScenes":
+                    ExportSceneComparison(context);
                     break;
                 case "descendantComponents":
                     ExportDescendantComponents(context);
@@ -916,6 +931,8 @@ namespace AgentContext.Editor
             public string componentScope;
             public string componentMatchMode;
             public string compareScope;
+            public string leftScenePath;
+            public string rightScenePath;
             public CompareTarget left;
             public CompareTarget right;
             public double absoluteTolerance;

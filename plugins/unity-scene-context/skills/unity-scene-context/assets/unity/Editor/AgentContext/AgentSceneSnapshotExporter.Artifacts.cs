@@ -59,6 +59,7 @@ namespace AgentContext.Editor
             if (query != null)
             {
                 AddIdentityPath(paths, query.scenePath); AddIdentityPath(paths, query.assetPath); AddIdentityPath(paths, query.targetAssetPath);
+                AddIdentityPath(paths, query.leftScenePath); AddIdentityPath(paths, query.rightScenePath);
                 if (query.assetRoots != null) foreach (string path in query.assetRoots) AddIdentityPath(paths, path);
                 if (query.left != null) { AddIdentityPath(paths, query.left.scenePath); AddIdentityPath(paths, query.left.assetPath); }
                 if (query.right != null) { AddIdentityPath(paths, query.right.scenePath); AddIdentityPath(paths, query.right.assetPath); }
@@ -158,6 +159,7 @@ namespace AgentContext.Editor
                 + "\ntargetId=" + (q.targetGlobalObjectId ?? string.Empty) + "\ninclude=" + string.Join("|", include) + "\nincludeSpec=" + string.Join("|", (q.include ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray()) + "\ncomponentTypes=" + string.Join("|", types)
                 + "\nmatchAll=" + q.matchAll + "\ntargets=" + string.Join("|", targetSpecs)
                 + "\ncomponentScope=" + (string.IsNullOrWhiteSpace(q.componentScope) ? "rootAndDescendants" : q.componentScope.ToLowerInvariant()) + "\ncomponentMatchMode=" + (string.IsNullOrWhiteSpace(q.componentMatchMode) ? "assignable" : q.componentMatchMode.ToLowerInvariant()) + "\ncompareScope=" + (string.IsNullOrWhiteSpace(q.compareScope) ? "target" : q.compareScope.ToLowerInvariant())
+                + "\nleftScene=" + NormalizeAssetPath(q.leftScenePath) + "\nrightScene=" + NormalizeAssetPath(q.rightScenePath)
                 + "\nleft=" + CanonicalTarget(q.left) + "\nright=" + CanonicalTarget(q.right) + "\nabsTol=" + (q.absoluteTolerance > 0 ? q.absoluteTolerance : 1e-5).ToString("R", CultureInfo.InvariantCulture)
                 + "\nrelTol=" + (q.relativeTolerance > 0 ? q.relativeTolerance : 1e-5).ToString("R", CultureInfo.InvariantCulture)
                 + "\nmaxResults=" + (l.maxResults > 0 ? l.maxResults : DefaultMaxResults) + "\nmaxSerializedNodes=" + (l.maxSerializedNodes > 0 ? l.maxSerializedNodes : DefaultMaxSerializedNodes)

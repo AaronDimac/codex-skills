@@ -1,0 +1,59 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference='Stop'
+$repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$installer=Join-Path $repositoryRoot 'scripts\install-agent-skill.ps1'
+$testRoot=Join-Path ([IO.Path]::GetTempPath()) ('unity-cli-installer-tests-'+[Guid]::NewGuid().ToString('N'))
+$script:assertions=0
+function Assert-True([bool]$Condition,[string]$Message){$script:assertions++;if(-not$Condition){throw "Assertion failed: $Message"}}
+New-Item -ItemType Directory -Path $testRoot|Out-Null
+try{
+    $fakeSource=@'
+using System;
+using System.IO;
+public static class FakeUnityVersion {
+  public static int Main(string[] args) {
+    File.AppendAllText(Environment.GetEnvironmentVariable("FAKE_UNITY_LOG"),String.Join(" ",args)+Environment.NewLine);
+    Console.Write(Environment.GetEnvironmentVariable("FAKE_UNITY_VERSION"));return 0;
+  }
+}
+'@
+    $fakeCli=Join-Path $testRoot 'unity.exe';Add-Type -TypeDefinition $fakeSource -OutputAssembly $fakeCli -OutputType ConsoleApplication
+    $log=Join-Path $testRoot 'cli.log';$env:FAKE_UNITY_LOG=$log;$env:FAKE_UNITY_VERSION='1.0.0-beta.9'
+    $workspace=Join-Path $testRoot 'all';New-Item -ItemType Directory -Path $workspace|Out-Null
+    & $installer -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $workspace -UnityCliPath $fakeCli | Out-Null
+    $calls=@(Get-Content -LiteralPath $log)
+    Assert-True ($calls.Count -eq 1 -and $calls[0] -eq '--version') 'Provider All must check the CLI dependency once, not once per installed copy'
+    foreach($metadataPath in Get-ChildItem -LiteralPath $workspace -Filter '.agent-skill-installation.json' -File -Recurse -Force){
+        $metadata=Get-Content -Raw -LiteralPath $metadataPath.FullName|ConvertFrom-Json
+        Assert-True ($metadata.unityCliRequiredVersion -eq '1.0.0-beta.9' -and $metadata.unityCliDetectedVersion -eq '1.0.0-beta.9') 'Installation metadata must record required and detected CLI versions'
+    }
+
+    $env:FAKE_UNITY_VERSION='1.0.0-beta.8';Clear-Content -LiteralPath $log
+    $older=Join-Path $testRoot 'older';New-Item -ItemType Directory -Path $older|Out-Null
+    $warnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $older -UnityCliPath $fakeCli -WarningVariable warnings | Out-Null
+    Assert-True (($warnings|Out-String) -match 'requires Unity CLI 1.0.0-beta.9' -and ($warnings|Out-String) -match 'installed Unity CLI is 1.0.0-beta.8') 'Older versions must produce exact actionable mismatch output'
+    $metadata=Get-Content -Raw -LiteralPath (Join-Path $older '.agents\skills\unity-scene-context\.agent-skill-installation.json')|ConvertFrom-Json
+    Assert-True ($metadata.unityCliDetectedVersion -eq '1.0.0-beta.8') 'Core skill installation must still succeed with an incompatible CLI'
+
+    $env:FAKE_UNITY_VERSION='1.0.0';$preview=Join-Path $testRoot 'preview';New-Item -ItemType Directory -Path $preview|Out-Null
+    $newerWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $preview -UnityCliPath $fakeCli -InstallUnityCli -WhatIf -WarningVariable newerWarnings | Out-Null
+    Assert-True (($newerWarnings|Out-String) -match 'requires Unity CLI 1.0.0-beta.9') 'Newer versions must be incompatible when installation is requested'
+    Assert-True (-not(Test-Path -LiteralPath (Join-Path $preview '.agents\skills\unity-scene-context\.agent-skill-installation.json'))) '-WhatIf must not install the CLI or skill files'
+
+    $oldPath=$env:PATH
+    try{
+        $unityDirectory=[IO.Path]::GetDirectoryName((Get-Command unity.exe -CommandType Application).Source)
+        $env:PATH=(@($oldPath-split ';'|Where-Object{-not [string]::Equals($_.TrimEnd('\'),$unityDirectory.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)})-join ';')
+        $missing=Join-Path $testRoot 'missing';New-Item -ItemType Directory -Path $missing|Out-Null
+        $missingWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $missing -WarningVariable missingWarnings | Out-Null
+        Assert-True (($missingWarnings|Out-String) -match 'installed Unity CLI is <not installed>') 'A missing CLI must be reported without blocking core skill installation'
+    }
+    finally{$env:PATH=$oldPath}
+    Write-Host "Unity CLI installer tests passed ($script:assertions assertions)."
+}
+finally{
+    Remove-Item Env:FAKE_UNITY_LOG,Env:FAKE_UNITY_VERSION -ErrorAction SilentlyContinue
+    $resolved=[IO.Path]::GetFullPath($testRoot);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    if($resolved.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)-and(Test-Path -LiteralPath $resolved)){Remove-Item -LiteralPath $resolved -Recurse -Force}
+}

@@ -83,6 +83,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
     -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
 
+Two complete saved scenes, matched by hierarchy path:
+
+```json
+{"schemaVersion":"3.0","requestId":"scenes-01","operation":"compareScenes","query":{"leftScenePath":"Assets/Game/Scenes/Main.unity","rightScenePath":"Assets/Game/Scenes/MainVariant.unity","absoluteTolerance":0.00001},"limits":{"maxHierarchyDepth":32,"maxResults":500}}
+```
+
+Bounded saved working-tree diff (separate from Editor provenance and unsaved changes):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -MaxGroups 50 -MaxPropertiesPerGroup 20
+```
+
 Related query session (one status barrier, no manual token copying):
 
 ```powershell

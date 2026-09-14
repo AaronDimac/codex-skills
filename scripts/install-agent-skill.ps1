@@ -9,6 +9,8 @@ param(
     [ValidateSet('User','Workspace')][string]$Scope = 'User',
     [string]$RepoRoot,
     [switch]$Force,
+    [switch]$InstallUnityCli,
+    [string]$UnityCliPath,
     [switch]$AllowLegacyProjectRoot,
     [switch]$SetupProject,
     [string]$UnityProjectRoot,
@@ -83,6 +85,62 @@ function Get-WorkspaceExclude([string]$Workspace) {
 }
 function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
 function Read-Json([string]$Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json }
+function Resolve-UnityCli([string]$ExplicitPath) {
+    if ($ExplicitPath) {
+        if (-not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) { throw "UnityCliPath does not identify a file: $ExplicitPath" }
+        return FullPath ((Resolve-Path -LiteralPath $ExplicitPath).Path)
+    }
+    $matches = @(Get-Command unity.exe -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
+    if ($matches.Count -gt 1) { throw "More than one unity.exe is on PATH. Pass -UnityCliPath explicitly. Candidates: $($matches -join ', ')" }
+    if ($matches.Count -eq 1) { return FullPath $matches[0] }
+    return $null
+}
+function Get-UnityCliState($Package) {
+    $contractPath = Join-Path $Package.Source 'references\unity-cli-dependency.json'
+    if (-not (Test-Path -LiteralPath $contractPath -PathType Leaf)) { return $null }
+    $contract = Read-Json $contractPath
+    $path = $null
+    $detected = $null
+    $detectionError = $null
+    try { $path = Resolve-UnityCli $UnityCliPath }
+    catch { $detectionError = $_.Exception.Message }
+    if ($path) {
+        try {
+            $output = (& $path --version 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $output) { throw "version command exited with code $LASTEXITCODE" }
+            $detected = $output
+        }
+        catch { $detectionError = "Could not run Unity CLI at $path. Check access permissions, elevation policy, PATH, and executable conflicts. $($_.Exception.Message)" }
+    }
+    $compatible = $detected -eq [string]$contract.requiredVersion
+    [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible }
+}
+function Install-RequiredUnityCli($State,$Package) {
+    $required = [string]$State.Contract.requiredVersion
+    $detected = if ($State.DetectedVersion) { [string]$State.DetectedVersion } elseif ($State.DetectionError) { "<unavailable: $($State.DetectionError)>" } else { '<not installed>' }
+    Write-Warning "Unity Scene Context $($Package.PluginVersion) requires Unity CLI $required.`nThe installed Unity CLI is $detected.`nUse -InstallUnityCli to install or replace the required version."
+    if (-not $InstallUnityCli) { return $State }
+    $installerUrl = [string]$State.Contract.officialInstallerUrl
+    if (-not $PSCmdlet.ShouldProcess("user-global Unity CLI ($required)", "Download the official SHA-256-verifying installer and install or replace unity.exe")) { return $State }
+    Write-Host "Unity Scene Context will now modify the user-global Unity CLI installation. Required version: $required; channel: $($State.Contract.requiredChannel)."
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ("unity-cli-installer-{0}.ps1" -f [Guid]::NewGuid().ToString('N'))
+    try {
+        try { Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $temporary }
+        catch { throw "Could not download the official Unity CLI installer. Check network/proxy access: $($_.Exception.Message)" }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
+        if ($LASTEXITCODE -ne 0) { throw "Unity CLI installer exited with code $LASTEXITCODE. Check permission/access-denied output; elevation is not assumed." }
+    }
+    finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+    $newPath = if ($UnityCliPath) { $UnityCliPath } else { Join-Path $env:LOCALAPPDATA 'Unity\bin\unity.exe' }
+    $updated = Get-UnityCliState $Package
+    if (-not $updated.Path -and (Test-Path -LiteralPath $newPath -PathType Leaf)) {
+        $script:UnityCliPath = $newPath
+        $updated = Get-UnityCliState $Package
+    }
+    if (-not $updated.Compatible) { throw "Unity CLI installation completed but exact version $required could not be verified. Open a new terminal if PATH changes are not visible, or pass -UnityCliPath explicitly." }
+    Write-Host "Verified Unity CLI $required at $($updated.Path). Open a new terminal if the updated PATH is not visible in existing shells."
+    return $updated
+}
 function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOverwrite) {
     if (Test-Path -LiteralPath $Destination -PathType Leaf) { throw "The destination is a file, not a skill directory: $Destination" }
     $metadataPath = Join-Path $Destination '.agent-skill-installation.json'
@@ -145,7 +203,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
             }
         }
     }
-    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries }
+    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries; unityCliRequiredVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliDetectedVersion=if($script:unityCliState){[string]$script:unityCliState.DetectedVersion}else{$null}; unityCliPath=if($script:unityCliState){[string]$script:unityCliState.Path}else{$null}; unityCliDetectionError=if($script:unityCliState){[string]$script:unityCliState.DetectionError}else{$null} }
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Destination '.agent-skill-installation.json') -Encoding UTF8
 }
 function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
@@ -172,6 +230,8 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
 }
 
 $package=Get-SkillSource $Name
+$script:unityCliState=Get-UnityCliState $package
+if($script:unityCliState -and -not $script:unityCliState.Compatible){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}

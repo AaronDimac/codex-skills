@@ -1,6 +1,6 @@
 interface:
   display_name: "Unity Scene Context"
-  short_description: "Query local Unity scene and prefab context"
-  default_prompt: "Use $unity-scene-context to inspect local Unity scene wiring without mutating authored assets."
+  short_description: "Query and compare Unity scene context"
+  default_prompt: "Use $unity-scene-context to inspect wiring, summarize a saved scene or prefab diff, or compare two complete scenes without mutating authored assets."
 policy:
   allow_implicit_invocation: true

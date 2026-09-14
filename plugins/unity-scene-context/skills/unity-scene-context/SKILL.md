@@ -5,7 +5,7 @@ description: Use on native Windows when local Unity Editor context from authored
 
 # Unity Scene Context
 
-This skill is a read-only query bridge to a local Unity Editor. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
+This skill is a read-only query bridge to a local Unity Editor plus a bounded analyzer for saved working-tree scene and prefab changes. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
 
 ## Deterministic preflight
 
@@ -24,6 +24,20 @@ If setup is missing, give the user the absolute installer command from `scripts\
 Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity returned by discovery. Reuse a returned `statusToken` only within its freshness window. `-AllowCached` explicitly labels results `staleCached`; cached context is never proof of current Editor state.
 
 ## Query workflows
+
+### Saved working-tree changes
+
+For “what changed in this scene/prefab,” require one sensible explicit `.unity` or `.prefab` path and run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-unity-vcs-diff.ps1" -UnityProjectRoot "<project-root>" -AssetPath "Assets/Game/Scenes/Main.unity"
+```
+
+Absolute asset paths and project-relative paths are accepted. Ask for the project and asset paths when either is missing or ambiguous; never scan the entire project automatically. V1 semantic VCS analysis supports only `.unity` and `.prefab`. For `.asset`, `.meta`, ProjectSettings YAML, or other files, report that semantic analysis is unavailable; do not fall back automatically to raw `git diff`.
+
+The helper requires exactly Unity CLI `1.0.0-beta.9` and emits only compact normalized JSON. Never pass the full Unity CLI JSON response to the model. Installation and replacement are opt-in through `scripts\install-agent-skill.ps1 -InstallUnityCli`; without that switch, installation reports a missing or mismatched CLI but leaves Editor-backed scene-context queries usable.
+
+VCS provenance is saved working-tree state against `HEAD`; it is separate from Editor result provenance (`live`, `cached`, or `staleCached`). A VCS diff does not include unsaved Editor changes. State this distinction whenever the open scene may be dirty.
 
 ### Single query
 
@@ -52,7 +66,7 @@ For wiring, use two steps: `findObjects` is identity-only; pass its `globalObjec
 
 Read [references/request-contract.md](references/request-contract.md) before manual envelope creation. Read [references/examples.md](references/examples.md) for operations and [references/troubleshooting.md](references/troubleshooting.md) only when preflight or readiness fails. Manual envelopes are for debugging or unsupported complex cases; schema `2.x` requests must be replaced with schema `3.0` requests after reinstalling the exporter.
 
-Supported operations include `editorStatus`, `refreshAssets`, `sceneIndex`, `findObjects`, `assetIndex`, `objectDetails`, `batchObjectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, `descendantComponents`, `sceneWiringSummary`, and explicitly requested `maintainArtifacts` pruning.
+Supported operations include `editorStatus`, `refreshAssets`, `sceneIndex`, `findObjects`, `assetIndex`, `objectDetails`, `batchObjectDetails`, `assetDetails`, `prefabQuery`, `prefabDetails`, `referenceSearch`, `compareObjects`, `compareScenes`, `descendantComponents`, `sceneWiringSummary`, and explicitly requested `maintainArtifacts` pruning. Use `compareScenes` with explicit `leftScenePath` and `rightScenePath` for two complete saved scene assets.
 
 Keep all query paths under `Assets/`; never broaden an invalid root. Treat display names as non-unique, prefer stable object identities, bound result and serialization limits, and report omissions or projection warnings.
 

@@ -8,7 +8,9 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ### Unity Scene Context
 
-Provides token-efficient, read-only Unity scene, object, prefab, asset, Inspector, UnityEvent, and reference retrieval for files under `Assets/`. It searches compact JSONL indexes, batches object details, and provides compact scene-wiring summaries instead of reading large Unity YAML files.
+Provides token-efficient, read-only Unity scene, object, prefab, asset, Inspector, UnityEvent, and reference retrieval for files under `Assets/`. It also compares two complete saved scenes and summarizes one explicit `.unity` or `.prefab` working-tree diff without exposing raw Unity CLI output.
+
+Semantic working-tree analysis requires exactly Unity CLI `1.0.0-beta.9`. The portable installer only installs or replaces that user-global dependency when `-InstallUnityCli` is explicitly supplied; missing or mismatched CLI versions do not disable the existing Editor query workflow. V1 does not semantically analyze `.asset`, `.meta`, ProjectSettings YAML, or other file types and does not silently fall back to raw Git diffs.
 
 Unity Scene Context uses a Windows-only workflow because Unity Editor and its automation are best supported there. Its API baseline is Unity 2019.4 LTS, where `GlobalObjectId` and the required prefab APIs are available. This repository has only demonstrated the exporter on Unity 6; other versions should be treated as best-effort until verified. UnityEvent extraction is the most version-sensitive feature because it reads Unity's internal serialized property names. It degrades to warnings when those properties differ.
 

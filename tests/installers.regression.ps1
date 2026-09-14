@@ -73,7 +73,9 @@ function Assert-SkillCopy {
     foreach ($required in @(
         'SKILL.md',
         'references\request-contract.md',
+        'references\unity-cli-dependency.json',
         'scripts\install-project.ps1',
+        'scripts\invoke-unity-vcs-diff.ps1',
         'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.cs',
         'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs',
         'assets\unity\Editor\AgentContext\AgentSceneSnapshotExporter.Artifacts.cs',
