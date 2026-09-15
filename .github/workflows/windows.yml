@@ -23,7 +23,7 @@ jobs:
           python3 -m json.tool plugins/unity-scene-context/.codex-plugin/plugin.json >/dev/null
           python3 - <<'PY'
           from pathlib import Path
-          text = Path('plugins/unity-scene-context/skills/unity-scene-context/SKILL.md').read_text()
+          text = Path('plugins/unity-scene-context/skills/unity-scene-context/SKILL.md').read_text(encoding='utf-8')
           assert text.startswith('---\n') and '\nname: unity-scene-context\n' in text
           assert 'schema `3.0`' in text
           PY
