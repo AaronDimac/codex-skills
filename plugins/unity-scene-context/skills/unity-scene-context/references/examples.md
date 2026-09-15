@@ -96,6 +96,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -MaxGroups 50 -MaxPropertiesPerGroup 20
 ```
 
+Deterministic staged-index diff with a conservative impact summary:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -Source Index -IncludeImpactSummary
+```
+
+Index mode snapshots the index and comparison objects under the system temporary directory, passes the resulting unreferenced commit to Unity CLI, and removes the snapshot afterward. It does not create repository refs or modify the repository index, worktree, history, or permanent object database. Prefab-instance records marked `opaquePrefabOverride` contain only the aggregate exposed by Unity CLI beta.9; do not infer property-level override details from them.
+
 Related query session (one status barrier, no manual token copying):
 
 ```powershell

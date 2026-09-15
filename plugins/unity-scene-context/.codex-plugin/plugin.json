@@ -1,8 +1,8 @@
 {
   "name": "unity-scene-context",
-  "version": "3.1.0+codex.20260914183529",
+  "version": "3.1.1+codex.20260915150637",
   "license": "MIT",
-  "description": "Windows-only, read-only Unity scene and prefab context, semantic working-tree diffs, whole-scene comparison, Inspector, event, and reference queries.",
+  "description": "Windows-only, read-only Unity scene and prefab context, semantic working-tree and staged-index diffs, whole-scene comparison, Inspector, event, and reference queries.",
   "author": {
     "name": "Aaron Dimac",
     "url": "https://github.com/AaronDimac"
@@ -19,7 +19,7 @@
   "interface": {
     "displayName": "Unity Scene Context",
     "shortDescription": "Query and compare Unity assets with bounded semantic output.",
-    "longDescription": "On native Windows, query local Unity Editor context, compare two complete scenes, and summarize saved scene or prefab working-tree changes without mutating authored Assets content.",
+    "longDescription": "On native Windows, query local Unity Editor context, compare two complete scenes, and summarize saved scene or prefab working-tree or staged-index changes without mutating authored Assets content.",
     "developerName": "Aaron Dimac",
     "category": "Developer Tools",
     "capabilities": [
@@ -29,6 +29,7 @@
       "Use $unity-scene-context to inspect local Unity scene wiring.",
       "Use $unity-scene-context to compare two prefabs without opening YAML.",
       "Use $unity-scene-context to summarize saved working-tree changes in one scene or prefab.",
+      "Use $unity-scene-context to verify staged changes in one scene or prefab.",
       "Use $unity-scene-context to compare two complete scene assets.",
       "Use $unity-scene-context to find a component and inspect its references."
     ]
