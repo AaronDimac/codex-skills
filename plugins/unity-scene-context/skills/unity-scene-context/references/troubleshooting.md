@@ -19,10 +19,11 @@ Path check: a Unity project root contains `Assets`, `Packages`, and `ProjectSett
 - `unsupported_schema`: pull the repository and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<plugin>\skills\unity-scene-context\scripts\install-project.ps1" -UnityProjectRoot "<unity-project>" -Force`, then let Unity compile. Schema 2.2 and earlier are intentionally rejected.
 - `artifact_lock_timeout`: wait for the active export/prune to finish; do not delete the lock file while Unity is processing.
 - Prune removed nothing: `maintainArtifacts` requires `maintenance.prune: true`; dry runs intentionally delete nothing.
-- Exact `omitted > 0`: raise `maxResults` only if needed.
-- `hasMore: true`: raise the relevant global budget and retry the focused request.
+- Exact `omitted > 0`: if the omitted records are required, narrow the target/projections first and retry at most once; raise `maxResults` only when narrowing cannot answer the request.
+- `hasMore: true`: retry at most once only when a focused request exhausted a recoverable budget. Do not repeat unchanged requests or retry permanent ambiguity/projection warnings.
 - If Unity is closed, use batch mode. If the project is already open, use the watcher.
 - Partial UnityEvent projection: report the warning. UnityEvent extraction depends on internal serialized property names that can differ by Unity version; other context remains usable.
+- Ambiguous UnityEvent target path: use the returned `targetIndexedPath` for navigation and report that cross-scene semantic correspondence is uncertain; do not guess or loop.
 - `invalid_projection`, `invalid_component_scope`, or `invalid_compare_scope`: correct the request enum values listed in `request-contract.md`.
 - `invalid_find_projection`: `findObjects` is identity-only; remove `include` and issue a focused `objectDetails`, `batchObjectDetails`, or `sceneWiringSummary` request.
 - `staleCached`: Unity was not proven live/idle. Treat the result as inspection-only and rerun without `-AllowCached` when runtime freshness matters. Live-session exact reuse is separately labeled `cached`. Offline cache lookup uses `artifact-manifest.json` first and scans response files only as a fallback; cached output remains visibly labeled.

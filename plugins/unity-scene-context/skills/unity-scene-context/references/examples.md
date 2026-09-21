@@ -30,11 +30,21 @@ Compact scene wiring summary:
 {"schemaVersion":"3.0","requestId":"wiring-01","operation":"sceneWiringSummary","query":{"scenePath":"Assets/Game/Scenes/Main.unity","componentTypes":["Game.FinalWeldManager","Game.WeldingShieldGate","Game.WeldPath","Game.WeldMarkSpot","Game.FinalWeldAudioTrigger","Game.WeldTipMotionTracker"],"include":["identity","activeState","keyReferences","eventSummary"]},"limits":{"maxResults":200}}
 ```
 
+Each `eventSummary` item is one compact source-to-target wiring edge. The enclosing object supplies the source hierarchy identity; the item supplies source component/event/listener index and target hierarchy/indexed path, component type/ordinal, method, mode, and meaningful static argument.
+
 Deterministic scene-to-prefab comparison with tolerance and truncation:
 
 ```json
 {"schemaVersion":"3.0","requestId":"compare-01","operation":"compareObjects","query":{"compareScope":"subtree","absoluteTolerance":0.00001,"relativeTolerance":0.00001,"include":["hierarchy","transform","components","physics","references"],"left":{"scenePath":"Assets/Game/Scenes/Main.unity","globalObjectId":"GlobalObjectId_V1-..."},"right":{"assetPath":"Assets/Game/Prefabs/Lamp.prefab","indexedPath":"0/2"}},"limits":{"maxHierarchyDepth":8,"maxResults":500}}
 ```
+
+Focused UnityEvent comparison between corresponding objects in two saved scenes:
+
+```json
+{"schemaVersion":"3.0","requestId":"compare-events-01","operation":"compareObjects","query":{"compareScope":"target","include":["components","events:summary"],"left":{"scenePath":"Assets/Game/Scenes/Test.unity","indexedPath":"0/2"},"right":{"scenePath":"Assets/Game/Scenes/Main.unity","indexedPath":"0/2"}},"limits":{"maxResults":100,"maxSerializedNodes":500}}
+```
+
+Comparison results contain one concise difference per listener. Equivalent scene-local targets match by hierarchy path plus component type/ordinal rather than scene-specific global IDs.
 
 Assignable descendant/interface search (inactive objects and disabled components are included; missing scripts are reported separately):
 

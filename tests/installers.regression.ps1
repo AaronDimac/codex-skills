@@ -178,6 +178,10 @@ try {
     & (Join-Path $agentsCopy 'scripts\install-project.ps1') -UnityProjectRoot $gitProject -WaitForReadySeconds 1 | Out-Null
     $installedDiscovery = Join-Path $gitProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.Discovery.cs'
     Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
+    $installedDiscoverySource = Get-Content -Raw -LiteralPath $installedDiscovery
+    Assert-True ($installedDiscoverySource -match 'UnityEventSummary \{ public int listenerIndex;.*?targetHierarchyPath;.*?targetIndexedPath;.*?targetComponentOrdinal;') 'Compact UnityEvent summaries must preserve actionable target identity'
+    Assert-True ($installedDiscoverySource.Contains('.events[') -and $installedDiscoverySource.Contains('.listeners[')) 'UnityEvent comparisons must emit listener-level difference paths'
+    Assert-True (-not $installedDiscoverySource.Contains('path + ".listeners"')) 'UnityEvent comparisons must not collapse all listeners into one aggregate difference'
     $gitAwareFiles = (Invoke-Git $gitProject ls-files --cached --others --exclude-standard | Out-String)
     Assert-True (-not $gitAwareFiles.Contains('AgentSceneSnapshotExporter.Discovery.cs')) 'Git-aware discovery should reproduce the intentional Git-exclude false negative'
     New-Item -ItemType Directory -Force -Path (Join-Path $gitProject 'Library\AgentContext') | Out-Null

@@ -711,7 +711,9 @@ namespace AgentContext.Editor
                 }
                 if (includeEvents)
                 {
-                    if (compactEvents)
+                    bool comparisonRequest = string.Equals(budget.Context.request.operation, "compareObjects", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(budget.Context.request.operation, "compareScenes", StringComparison.OrdinalIgnoreCase);
+                    if (compactEvents && !comparisonRequest)
                     {
                         eventSummary = ExtractUnityEventSummaries(component, containerGuid, budget);
                     }
@@ -1618,17 +1620,31 @@ namespace AgentContext.Editor
                         SerializedProperty targetProperty = call.FindPropertyRelative("m_Target");
                         SerializedProperty method = call.FindPropertyRelative("m_MethodName");
                         SerializedProperty mode = call.FindPropertyRelative("m_Mode");
+                        SerializedProperty targetAssemblyType = call.FindPropertyRelative("m_TargetAssemblyTypeName");
                         ObjectReferenceInfo reference = targetProperty == null ? null : CreateReference(targetProperty, containerGuid);
+                        int listenerMode = mode == null ? 0 : mode.intValue;
+                        Object targetObject = targetProperty == null ? null : targetProperty.objectReferenceValue;
+                        bool ambiguousTargetPath = IsAmbiguousHierarchyPath(targetObject);
+                        if (ambiguousTargetPath)
+                        {
+                            budget.Context.Warn("UnityEvent target hierarchy path is ambiguous; targetIndexedPath is required to disambiguate the endpoint.");
+                        }
                         listeners.Add(new UnityEventSummary
                         {
+                            listenerIndex = index,
                             eventPath = iterator.propertyPath,
                             componentType = target.GetType().FullName,
                             targetName = reference == null ? string.Empty : reference.name,
-                            targetType = reference == null ? string.Empty : reference.type,
+                            targetType = ResolveUnityEventTargetType(reference, targetAssemblyType),
+                            targetHierarchyPath = reference == null ? string.Empty : reference.hierarchyPath,
+                            targetIndexedPath = reference == null ? string.Empty : reference.indexedPath,
+                            targetComponentOrdinal = GetComponentOrdinal(targetObject),
+                            targetAssetPath = reference == null ? string.Empty : reference.assetPath,
                             targetGlobalObjectId = reference == null ? string.Empty : reference.globalObjectId,
+                            targetPathAmbiguous = ambiguousTargetPath,
                             method = method == null ? string.Empty : method.stringValue,
-                            mode = mode == null ? string.Empty : ((UnityEngine.Events.PersistentListenerMode)mode.intValue).ToString(),
-                            argument = DescribeUnityEventArgument(call.FindPropertyRelative("m_Arguments"))
+                            mode = mode == null ? string.Empty : ((UnityEngine.Events.PersistentListenerMode)listenerMode).ToString(),
+                            argument = DescribeUnityEventArgument(call.FindPropertyRelative("m_Arguments"), listenerMode)
                         });
                     }
                 }
@@ -1679,14 +1695,26 @@ namespace AgentContext.Editor
                         SerializedProperty targetProperty = call.FindPropertyRelative("m_Target");
                         SerializedProperty method = call.FindPropertyRelative("m_MethodName");
                         SerializedProperty mode = call.FindPropertyRelative("m_Mode");
+                        SerializedProperty targetAssemblyType = call.FindPropertyRelative("m_TargetAssemblyTypeName");
+                        int listenerMode = mode == null ? 0 : mode.intValue;
+                        Object targetObject = targetProperty == null ? null : targetProperty.objectReferenceValue;
+                        ObjectReferenceInfo reference = targetProperty == null ? null : CreateReference(targetProperty, containerGuid);
+                        bool ambiguousTargetPath = IsAmbiguousHierarchyPath(targetObject);
+                        if (ambiguousTargetPath)
+                        {
+                            budget.Context.Warn("UnityEvent target hierarchy path is ambiguous; targetIndexedPath is required to disambiguate the endpoint.");
+                        }
                         listeners.Add(new UnityEventListener
                         {
+                            listenerIndex = index,
                             eventPath = iterator.propertyPath,
-                            target = targetProperty == null ? null : CreateReference(targetProperty, containerGuid),
-                            component = targetProperty == null || targetProperty.objectReferenceValue == null ? string.Empty : targetProperty.objectReferenceValue.GetType().FullName,
+                            target = reference,
+                            component = ResolveUnityEventTargetType(reference, targetAssemblyType),
+                            targetComponentOrdinal = GetComponentOrdinal(targetObject),
+                            targetPathAmbiguous = ambiguousTargetPath,
                             method = method == null ? string.Empty : method.stringValue,
-                            mode = mode == null ? string.Empty : ((UnityEngine.Events.PersistentListenerMode)mode.intValue).ToString(),
-                            argument = DescribeUnityEventArgument(call.FindPropertyRelative("m_Arguments"))
+                            mode = mode == null ? string.Empty : ((UnityEngine.Events.PersistentListenerMode)listenerMode).ToString(),
+                            argument = DescribeUnityEventArgument(call.FindPropertyRelative("m_Arguments"), listenerMode)
                         });
                     }
                 }
@@ -1702,31 +1730,73 @@ namespace AgentContext.Editor
             return listeners;
         }
 
-        private static string DescribeUnityEventArgument(SerializedProperty arguments)
+        private static string ResolveUnityEventTargetType(ObjectReferenceInfo reference, SerializedProperty targetAssemblyType)
+        {
+            if (reference != null && !string.IsNullOrEmpty(reference.type)) return reference.type;
+            string serializedType = targetAssemblyType == null ? string.Empty : targetAssemblyType.stringValue;
+            int separator = serializedType.IndexOf(',');
+            return separator < 0 ? serializedType : serializedType.Substring(0, separator).Trim();
+        }
+
+        private static int GetComponentOrdinal(Object value)
+        {
+            Component component = value as Component;
+            if (component == null || component.gameObject == null) return 0;
+            Component[] matches = component.gameObject.GetComponents(component.GetType());
+            for (int index = 0; index < matches.Length; index++)
+            {
+                if (matches[index] == component) return index;
+            }
+            return 0;
+        }
+
+        private static bool IsAmbiguousHierarchyPath(Object value)
+        {
+            GameObject gameObject = value as GameObject;
+            if (gameObject == null && value is Component component) gameObject = component.gameObject;
+            if (gameObject == null) return false;
+            for (Transform cursor = gameObject.transform; cursor != null; cursor = cursor.parent)
+            {
+                IEnumerable<Transform> siblings = cursor.parent == null
+                    ? cursor.gameObject.scene.GetRootGameObjects().Select(root => root.transform)
+                    : Enumerable.Range(0, cursor.parent.childCount).Select(index => cursor.parent.GetChild(index));
+                if (siblings.Count(sibling => sibling.name == cursor.name) > 1) return true;
+            }
+            return false;
+        }
+
+        private static string DescribeUnityEventArgument(SerializedProperty arguments, int listenerMode)
         {
             if (arguments == null)
             {
                 return string.Empty;
             }
 
-            SerializedProperty objectArgument = arguments.FindPropertyRelative("m_ObjectArgument");
-            if (objectArgument != null && objectArgument.objectReferenceValue != null)
+            UnityEngine.Events.PersistentListenerMode mode = (UnityEngine.Events.PersistentListenerMode)listenerMode;
+            if (mode == UnityEngine.Events.PersistentListenerMode.EventDefined || mode == UnityEngine.Events.PersistentListenerMode.Void)
             {
-                return DescribeObject(objectArgument.objectReferenceValue);
+                return string.Empty;
+            }
+
+            SerializedProperty objectArgument = arguments.FindPropertyRelative("m_ObjectArgument");
+            if (mode == UnityEngine.Events.PersistentListenerMode.Object)
+            {
+                return objectArgument == null || objectArgument.objectReferenceValue == null ? string.Empty : DescribeObject(objectArgument.objectReferenceValue);
             }
 
             SerializedProperty stringArgument = arguments.FindPropertyRelative("m_StringArgument");
-            if (stringArgument != null && !string.IsNullOrEmpty(stringArgument.stringValue))
+            if (mode == UnityEngine.Events.PersistentListenerMode.String)
             {
-                return stringArgument.stringValue;
+                return stringArgument == null ? string.Empty : stringArgument.stringValue;
             }
 
             SerializedProperty floatArgument = arguments.FindPropertyRelative("m_FloatArgument");
             SerializedProperty intArgument = arguments.FindPropertyRelative("m_IntArgument");
             SerializedProperty boolArgument = arguments.FindPropertyRelative("m_BoolArgument");
-            return "float=" + (floatArgument == null ? "" : floatArgument.floatValue.ToString("R", CultureInfo.InvariantCulture))
-                + ", int=" + (intArgument == null ? "" : intArgument.intValue.ToString(CultureInfo.InvariantCulture))
-                + ", bool=" + (boolArgument == null ? "" : boolArgument.boolValue.ToString());
+            if (mode == UnityEngine.Events.PersistentListenerMode.Float) return floatArgument == null ? string.Empty : floatArgument.floatValue.ToString("R", CultureInfo.InvariantCulture);
+            if (mode == UnityEngine.Events.PersistentListenerMode.Int) return intArgument == null ? string.Empty : intArgument.intValue.ToString(CultureInfo.InvariantCulture);
+            if (mode == UnityEngine.Events.PersistentListenerMode.Bool) return boolArgument == null ? string.Empty : boolArgument.boolValue.ToString();
+            return string.Empty;
         }
 
         private static void ExportSceneComparison(OperationContext context)
@@ -2132,9 +2202,62 @@ namespace AgentContext.Editor
 
         private static void CompareEvents(List<ComparisonDifference> differences, string path, UnityEventListener[] left, UnityEventListener[] right)
         {
-            string leftValue = string.Join(";", (left ?? new UnityEventListener[0]).Select(listener => listener.eventPath + "|" + listener.method + "|" + listener.mode + "|" + (listener.target == null ? string.Empty : listener.target.globalObjectId)).ToArray());
-            string rightValue = string.Join(";", (right ?? new UnityEventListener[0]).Select(listener => listener.eventPath + "|" + listener.method + "|" + listener.mode + "|" + (listener.target == null ? string.Empty : listener.target.globalObjectId)).ToArray());
-            CompareValue(differences, "events", path + ".listeners", leftValue, rightValue);
+            UnityEventListener[] leftListeners = left ?? new UnityEventListener[0];
+            UnityEventListener[] rightListeners = right ?? new UnityEventListener[0];
+            IEnumerable<string> eventPaths = leftListeners.Select(listener => listener.eventPath)
+                .Union(rightListeners.Select(listener => listener.eventPath), StringComparer.Ordinal)
+                .OrderBy(value => value, StringComparer.Ordinal);
+            foreach (string eventPath in eventPaths)
+            {
+                Dictionary<int, UnityEventListener> leftByIndex = leftListeners.Where(listener => listener.eventPath == eventPath).ToDictionary(listener => listener.listenerIndex);
+                Dictionary<int, UnityEventListener> rightByIndex = rightListeners.Where(listener => listener.eventPath == eventPath).ToDictionary(listener => listener.listenerIndex);
+                foreach (int listenerIndex in leftByIndex.Keys.Union(rightByIndex.Keys).OrderBy(value => value))
+                {
+                    UnityEventListener leftListener = leftByIndex.ContainsKey(listenerIndex) ? leftByIndex[listenerIndex] : null;
+                    UnityEventListener rightListener = rightByIndex.ContainsKey(listenerIndex) ? rightByIndex[listenerIndex] : null;
+                    string leftValue = DescribeUnityEventEndpoint(leftListener);
+                    string rightValue = DescribeUnityEventEndpoint(rightListener);
+                    if (leftListener != null && rightListener != null && UnityEventEndpointsEqual(leftListener, rightListener)) continue;
+                    string kind = leftListener == null ? "added" : rightListener == null ? "removed" : "modified";
+                    AddDifference(differences, "events", path + ".events[" + eventPath + "].listeners[" + listenerIndex.ToString(CultureInfo.InvariantCulture) + "]", kind, leftValue, rightValue);
+                }
+            }
+        }
+
+        private static bool UnityEventEndpointsEqual(UnityEventListener left, UnityEventListener right)
+        {
+            return string.Equals(UnityEventTargetIdentity(left), UnityEventTargetIdentity(right), StringComparison.Ordinal)
+                && string.Equals(left.method, right.method, StringComparison.Ordinal)
+                && string.Equals(left.mode, right.mode, StringComparison.Ordinal)
+                && string.Equals(left.argument, right.argument, StringComparison.Ordinal);
+        }
+
+        private static string UnityEventTargetIdentity(UnityEventListener listener)
+        {
+            if (listener == null) return string.Empty;
+            ObjectReferenceInfo target = listener.target;
+            if (target == null) return "missing|" + (listener.component ?? string.Empty);
+            if (!string.IsNullOrEmpty(target.assetPath) && string.IsNullOrEmpty(target.hierarchyPath))
+            {
+                return "asset|" + target.assetPath + "|" + (listener.component ?? target.type ?? string.Empty);
+            }
+            string objectIdentity = listener.targetPathAmbiguous ? target.indexedPath : NormalizeHierarchyPath(target.hierarchyPath);
+            return "object|" + objectIdentity + "|" + (listener.component ?? target.type ?? string.Empty) + "|" + listener.targetComponentOrdinal.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static string DescribeUnityEventEndpoint(UnityEventListener listener)
+        {
+            if (listener == null) return string.Empty;
+            ObjectReferenceInfo target = listener.target;
+            string targetPath;
+            if (target == null) targetPath = "<missing>";
+            else if (!string.IsNullOrEmpty(target.hierarchyPath)) targetPath = listener.targetPathAmbiguous ? target.indexedPath + " (ambiguous path)" : target.hierarchyPath;
+            else targetPath = string.IsNullOrEmpty(target.assetPath) ? target.name : target.assetPath;
+            string targetType = string.IsNullOrEmpty(listener.component) ? (target == null ? string.Empty : target.type) : listener.component;
+            string endpoint = targetPath + " :: " + targetType + "#" + listener.targetComponentOrdinal.ToString(CultureInfo.InvariantCulture) + "." + (listener.method ?? string.Empty);
+            if (!string.IsNullOrEmpty(listener.mode) && listener.mode != UnityEngine.Events.PersistentListenerMode.Void.ToString() && listener.mode != UnityEngine.Events.PersistentListenerMode.EventDefined.ToString()) endpoint += " [" + listener.mode + "]";
+            if (!string.IsNullOrEmpty(listener.argument)) endpoint += " arg=" + listener.argument;
+            return endpoint;
         }
 
         private static bool ShouldCompare(RequestQuery query, string category)
@@ -2418,9 +2541,9 @@ namespace AgentContext.Editor
         [Serializable] private sealed class AdapterProjection { public string name; public string version; public string category; public bool partial; public ProjectionValue[] values; public string[] warnings; }
         [Serializable] private sealed class SerializedField { public string path; public string displayName; public string type; public int depth; public string value; public ObjectReferenceInfo reference; public int originalArraySize; public int returnedArrayElements; public int omittedArrayElements; }
         [Serializable] private sealed class ObjectReferenceInfo { public string name; public string type; public string assetPath; public string guid; public string globalObjectId; public string hierarchyPath; public string indexedPath; }
-        [Serializable] private sealed class UnityEventListener { public string eventPath; public ObjectReferenceInfo target; public string component; public string method; public string mode; public string argument; }
+        [Serializable] private sealed class UnityEventListener { public int listenerIndex; public string eventPath; public ObjectReferenceInfo target; public string component; public int targetComponentOrdinal; public bool targetPathAmbiguous; public string method; public string mode; public string argument; }
         [Serializable] private sealed class CompactReference { public string path; public string type; public string targetName; public string targetType; public string targetAssetPath; public string targetGlobalObjectId; }
-        [Serializable] private sealed class UnityEventSummary { public string eventPath; public string componentType; public string targetName; public string targetType; public string targetGlobalObjectId; public string method; public string mode; public string argument; }
+        [Serializable] private sealed class UnityEventSummary { public int listenerIndex; public string eventPath; public string componentType; public string targetName; public string targetType; public string targetHierarchyPath; public string targetIndexedPath; public int targetComponentOrdinal; public string targetAssetPath; public string targetGlobalObjectId; public bool targetPathAmbiguous; public string method; public string mode; public string argument; }
         [Serializable] private sealed class PrefabOverrideInfo { public string targetType; public string propertyPath; public string value; public ObjectReferenceInfo reference; }
         [Serializable] private sealed class AssetDetailsResult { public string schemaVersion; public string exporterVersion; public string assetPath; public string guid; public string name; public string type; public string[] labels; public SerializedField[] summaryFields; public SerializedField[] serializedFields; public SerializedField[] references; public CompactReference[] referenceSummary; public string[] requestedProjections; public string[] completedProjections; public string[] partialProjections; public ProjectionWarning[] projectionWarnings; public string[] notes; public LimitsResult limits; }
         [Serializable] private sealed class LimitsResult { public int maxSerializedNodes; public int serializedNodesUsed; public int maxNestingDepth; public int maxArrayElements; public int maxStringLength; public bool hasMore; }
