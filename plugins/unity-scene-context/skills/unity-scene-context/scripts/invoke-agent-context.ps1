@@ -79,6 +79,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $requiredSchemaVersion = '3.0'
+Import-Module (Join-Path $PSScriptRoot 'agent-context-client.psm1') -Force -DisableNameChecking
 if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
 if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
 if ($TargetJsonPath -and $PSBoundParameters.ContainsKey('TargetJson')) { throw 'TargetJson and TargetJsonPath are mutually exclusive.' }
@@ -150,27 +151,7 @@ function Get-SafeResultPath {
 
 function Assert-ExporterReady {
     param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)]$Directories)
-    $sourceDirectory = Join-Path $Root 'Assets\Editor\AgentContext'
-    foreach ($source in @('AgentSceneSnapshotExporter.cs', 'AgentSceneSnapshotExporter.Discovery.cs', 'AgentSceneSnapshotExporter.Artifacts.cs', 'AgentContextProjectionProvider.cs')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $sourceDirectory $source) -PathType Leaf)) {
-            throw "exporter_not_ready: Unity exporter source is missing: $(Join-Path $sourceDirectory $source)"
-        }
-    }
-
-    $readyPath = Join-Path $Directories.Root 'exporter-ready.json'
-    if (-not (Test-Path -LiteralPath $readyPath -PathType Leaf)) {
-        throw "exporter_not_ready: Exporter readiness is missing. Keep Unity open and focus the Editor until exporter-ready.json appears."
-    }
-    $ready = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json
-    if ((ConvertTo-NormalizedPath $ready.projectPath) -ne (ConvertTo-NormalizedPath $Root)) {
-        throw "Exporter readiness belongs to a different project: $($ready.projectPath)"
-    }
-    if ($ready.schemaVersion -ne $requiredSchemaVersion) {
-        throw "Exporter schema mismatch; this client requires $requiredSchemaVersion but found $($ready.schemaVersion). Pull the repository and run install-project.ps1 -Force, then let Unity compile."
-    }
-    try { Get-Process -Id ([int]$ready.editorProcessId) -ErrorAction Stop | Out-Null }
-    catch { throw "editor_unavailable: The Editor process from exporter-ready.json is not running; cached data may be used only with -AllowCached." }
-    return $ready
+    Assert-AgentContextExporterReady -Root $Root -Directories $Directories
 }
 
 function New-RequestId {
@@ -194,7 +175,8 @@ function Wait-Response {
         }
         Start-Sleep -Milliseconds 250
     }
-    throw "Timed out waiting for Unity response: $Path"
+    $diagnostics = Get-AgentContextBridgeDiagnostics -ContextRoot (Split-Path (Split-Path $Path -Parent) -Parent)
+    Throw-AgentContextClientError -Category 'response_timeout' -Message ("Timed out waiting for Unity response: {0}. Bridge diagnostics: {1}" -f $Path, ($diagnostics | ConvertTo-Json -Depth 6 -Compress)) -Details $diagnostics
 }
 
 function Invoke-LiveEnvelope {

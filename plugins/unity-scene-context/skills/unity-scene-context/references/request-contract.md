@@ -10,6 +10,12 @@ Request files are UTF-8, written atomically to `Library/AgentContext/Requests/<r
 
 ## Queries and projections
 
+Exporter 3.3.0 refreshes `exporter-ready.json` every five seconds of Editor update processing. Its additive health fields are `heartbeatAtUtc`, `isCompiling`, `isUpdating`, `isPlaying`, and `isProcessingRequest`; `readyAtUtc` remains the session initialization time. Readiness writes retry after failures. A heartbeat older than 20 seconds is diagnostically stale, not proof the Editor is closed. Heartbeat state is observational and never replaces a fresh status barrier. Older exporters without heartbeat fields report unknown health.
+
+The Repair Bridge menu command reattaches polling, resets polling/health scheduling, and attempts a readiness write. It never clears in-flight requests or saves authored content. It requires a responsive Unity menu; it cannot repair a blocked Editor main thread.
+
+Client diagnostics distinguish readable/missing/malformed readiness, project/schema agreement, recorded-process visibility and lookup errors, visible Unity process IDs (not project identity), and heartbeat age/state. `editor_process_check_failed` preserves lookup errors rather than asserting the Editor is closed. Timeout exceptions retain category `response_timeout` and include bridge diagnostics. The diagnostic helper's optional `-Probe` uses the normal status barrier and reports response success independently of heartbeat health.
+
 - Object identities: prefer `globalObjectId`; otherwise use `indexedPath`. `objectPath` and `objectName` must resolve uniquely.
 - Asset discovery: `assetRoots`, `assetFilters`, `pathContains`, and `typeContains`.
 - Compact default projections: `hierarchy`, `transform`, and `components`.

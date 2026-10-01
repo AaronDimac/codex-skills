@@ -1,3 +1,35 @@
+function Get-AgentContextBridgeDiagnostics {
+    param([Parameter(Mandatory = $true)][string]$ContextRoot)
+    $info = [ordered]@{ contextRoot = $ContextRoot; capturedAtUtc = [DateTime]::UtcNow.ToString('o'); readinessState = 'missing'; readinessMatchesProject = $false; readinessSchemaSupported = $false; recordedEditorProcessId = $null; recordedProcessVisible = $false; recordedProcessName = $null; processCheckError = $null; heartbeatState = 'unknown'; heartbeatAtUtc = $null; heartbeatAgeSeconds = $null; editorState = $null; visibleUnityProcessIds = @(); errors = @() }
+    try {
+        $path = Join-Path $ContextRoot 'exporter-ready.json'
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $info.readinessState = 'malformed'
+            $ready = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+            $info.readinessState = 'readable'
+            $project = Split-Path (Split-Path $ContextRoot -Parent) -Parent
+            $info.readinessMatchesProject = (ConvertTo-AgentContextNormalizedPath $ready.projectPath) -eq (ConvertTo-AgentContextNormalizedPath $project)
+            $info.readinessSchemaSupported = $ready.schemaVersion -eq $script:RequiredSchemaVersion
+            $info.recordedEditorProcessId = $ready.editorProcessId
+            try {
+                $process = Get-Process -Id ([int]$ready.editorProcessId) -ErrorAction Stop
+                $info.recordedProcessVisible = $true
+                $info.recordedProcessName = $process.ProcessName
+            } catch { $info.processCheckError = $_.Exception.Message }
+            if ($ready.heartbeatAtUtc) {
+                $info.heartbeatAtUtc = $ready.heartbeatAtUtc
+                $age = ([DateTime]::UtcNow - [DateTime]::Parse($ready.heartbeatAtUtc).ToUniversalTime()).TotalSeconds
+                $info.heartbeatAgeSeconds = [Math]::Round($age, 1)
+                $info.heartbeatState = if ($age -lt -5) { 'clock_mismatch' } elseif ($age -gt 20) { 'stale' } else { 'recent' }
+            }
+            $info.editorState = [ordered]@{ isCompiling = $ready.isCompiling; isUpdating = $ready.isUpdating; isPlaying = $ready.isPlaying; isProcessingRequest = $ready.isProcessingRequest }
+        }
+    } catch { $info.errors += $_.Exception.Message }
+    try { $info.visibleUnityProcessIds = @(Get-Process -Name Unity -ErrorAction Stop | ForEach-Object { $_.Id }) }
+    catch { $info.errors += $_.Exception.Message }
+    [pscustomobject]$info
+}
+
 $script:RequiredSchemaVersion = '3.0'
 $script:ClientSummaryVersion = '1'
 
@@ -99,7 +131,10 @@ function Assert-AgentContextExporterReady {
         Throw-AgentContextClientError -Category 'unsupported_schema' -Message ("Exporter schema mismatch; this client requires {0} but found {1}. Pull the repository and run install-project.ps1 -Force, then let Unity compile." -f $script:RequiredSchemaVersion, $ready.schemaVersion)
     }
     try { Get-Process -Id ([int]$ready.editorProcessId) -ErrorAction Stop | Out-Null }
-    catch { Throw-AgentContextClientError -Category 'editor_unavailable' -Message 'The Editor process from exporter-ready.json is not running; cached data may be used only with -AllowCached.' }
+    catch {
+        $diagnostics = Get-AgentContextBridgeDiagnostics -ContextRoot $Directories.Root
+        Throw-AgentContextClientError -Category 'editor_process_check_failed' -Message ("Cannot verify recorded Editor PID {0}: {1}. This does not establish that Unity is closed. Bridge diagnostics: {2}" -f $ready.editorProcessId, $_.Exception.Message, ($diagnostics | ConvertTo-Json -Depth 6 -Compress)) -Details $diagnostics
+    }
     $ready
 }
 
@@ -143,7 +178,8 @@ function Wait-AgentContextResponse {
         }
         Start-Sleep -Milliseconds 250
     }
-    Throw-AgentContextClientError -Category 'response_timeout' -Message ("Timed out waiting for Unity response: {0}" -f $Path)
+    $diagnostics = Get-AgentContextBridgeDiagnostics -ContextRoot (Split-Path (Split-Path $Path -Parent) -Parent)
+    Throw-AgentContextClientError -Category 'response_timeout' -Message ("Timed out waiting for Unity response: {0}. Bridge diagnostics: {1}" -f $Path, ($diagnostics | ConvertTo-Json -Depth 6 -Compress)) -Details $diagnostics
 }
 
 function Invoke-AgentContextLiveEnvelope {
@@ -365,6 +401,7 @@ function New-AgentContextSummary {
 }
 
 Export-ModuleMember -Function @(
+    'Get-AgentContextBridgeDiagnostics',
     'ConvertTo-AgentContextNormalizedPath',
     'New-AgentContextClientException',
     'Throw-AgentContextClientError',

@@ -21,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "3.0";
-        private const string ExporterVersion = "3.2.0";
+        private const string ExporterVersion = "3.3.0";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -33,18 +33,46 @@ namespace AgentContext.Editor
         private static double nextRequestPollTime;
         private static bool isProcessingRequest;
 
+        private static double nextHealthWriteTime;
+        private static double nextWarningTime;
+        private static readonly string ReadyAtUtc = DateTime.UtcNow.ToString("o");
+
         static AgentSceneSnapshotExporter()
+        {
+            AttachWatcher();
+            RefreshBridgeHealth();
+        }
+
+        private static void AttachWatcher()
         {
             EditorApplication.update -= WatchForAgentContextRequests;
             EditorApplication.update += WatchForAgentContextRequests;
-            try
-            {
-                WriteExporterReadyStatus();
-            }
-            catch (Exception exception)
-            {
-                UnityEngine.Debug.LogWarning("Could not write Agent Context exporter readiness: " + exception.Message);
-            }
+        }
+
+        [MenuItem("Tools/Agent Context v3/Repair Bridge")]
+        public static void RepairBridgeFromMenu()
+        {
+            // Never clear an in-flight request or save authored content.
+            AttachWatcher();
+            nextRequestPollTime = 0;
+            nextHealthWriteTime = 0;
+            RefreshBridgeHealth();
+            UnityEngine.Debug.Log("Agent Context bridge polling reattached; inspect exporter-ready.json for readiness.");
+        }
+
+        private static void WarnBridgeFailure(Exception exception)
+        {
+            if (EditorApplication.timeSinceStartup < nextWarningTime) return;
+            nextWarningTime = EditorApplication.timeSinceStartup + 30d;
+            UnityEngine.Debug.LogWarning("Agent Context bridge failure (will retry): " + exception);
+        }
+
+        private static void RefreshBridgeHealth(bool force = false)
+        {
+            if (!force && EditorApplication.timeSinceStartup < nextHealthWriteTime) return;
+            nextHealthWriteTime = EditorApplication.timeSinceStartup + 5d;
+            try { WriteExporterReadyStatus(); }
+            catch (Exception exception) { WarnBridgeFailure(exception); }
         }
 
         [MenuItem("Tools/Agent Context v3/Export Editor Status")]
@@ -87,6 +115,13 @@ namespace AgentContext.Editor
 
         private static void WatchForAgentContextRequests()
         {
+            RefreshBridgeHealth();
+            try { PollAgentContextRequests(); }
+            catch (Exception exception) { WarnBridgeFailure(exception); }
+        }
+
+        private static void PollAgentContextRequests()
+        {
             if (isProcessingRequest || EditorApplication.timeSinceStartup < nextRequestPollTime)
             {
                 return;
@@ -117,6 +152,7 @@ namespace AgentContext.Editor
             isProcessingRequest = true;
             try
             {
+                RefreshBridgeHealth(true);
                 RequestEnvelope request = ReadAndValidateRequest(requestPath);
                 ProcessEnvelope(request, requestPath);
             }
@@ -128,6 +164,7 @@ namespace AgentContext.Editor
             {
                 TryDeleteRequest(requestPath);
                 isProcessingRequest = false;
+                RefreshBridgeHealth(true);
             }
         }
 
@@ -747,7 +784,12 @@ namespace AgentContext.Editor
             {
                 schemaVersion = SchemaVersion,
                 exporterVersion = ExporterVersion,
-                readyAtUtc = DateTime.UtcNow.ToString("o"),
+                readyAtUtc = ReadyAtUtc,
+                heartbeatAtUtc = DateTime.UtcNow.ToString("o"),
+                isCompiling = EditorApplication.isCompiling,
+                isUpdating = EditorApplication.isUpdating,
+                isPlaying = EditorApplication.isPlaying,
+                isProcessingRequest = isProcessingRequest,
                 editorSessionId = EditorSessionId,
                 editorProcessId = Process.GetCurrentProcess().Id,
                 projectPath = Directory.GetParent(Application.dataPath).FullName,
@@ -884,6 +926,11 @@ namespace AgentContext.Editor
             public string schemaVersion;
             public string exporterVersion;
             public string readyAtUtc;
+            public string heartbeatAtUtc;
+            public bool isCompiling;
+            public bool isUpdating;
+            public bool isPlaying;
+            public bool isProcessingRequest;
             public string editorSessionId;
             public int editorProcessId;
             public string projectPath;

@@ -25,6 +25,8 @@ Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity 
 
 ## Query workflows
 
+After an idle-period connection failure, run `scripts\get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
+
 ### Saved VCS changes
 
 For “what changed in this scene/prefab,” require one sensible explicit `.unity` or `.prefab` path and run:

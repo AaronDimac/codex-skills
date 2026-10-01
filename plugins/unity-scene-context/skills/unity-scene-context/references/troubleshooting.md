@@ -1,5 +1,9 @@
 # Troubleshooting
 
+For failures after idle time, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\get-agent-context-diagnostics.ps1" -UnityProjectRoot "<project-root>" -Probe` before restarting Unity. Without `-Probe`, it only reads readiness and process state. With `-Probe`, it submits one bounded fresh status request (five-second default timeout). The before/after records preserve heartbeat timestamps and process-check errors. An unchanged heartbeat during a short probe is inconclusive; a recent heartbeat is not proof that a request succeeded.
+
+Exporter 3.3.0 rewrites readiness every five seconds of Editor updates and retries failed writes. If status remains unresponsive, click **Tools > Agent Context v3 > Repair Bridge**, then retry one fresh status request. This reattaches polling and attempts a readiness write without touching scenes. Capture the diagnostic output and Agent Context warnings from the Editor log if repair fails. If Unity's menu itself is blocked, this repair cannot run.
+
 Path check: a Unity project root contains `Assets`, `Packages`, and `ProjectSettings`. `$unityProjectRoot\Assets\Editor\AgentContext\` is exporter source; `$unityProjectRoot\Library\AgentContext\` is runtime state. Readiness is always the latter: `$unityProjectRoot\Library\AgentContext\exporter-ready.json`. Use `-AllowLegacyProjectRoot` only when an explicitly supported legacy project has no `Packages` folder.
 
 - Missing `exporter-ready.json`: confirm all four exporter files exist, keep Unity open, then click or focus the Editor and wait for compilation. Do not submit requests until the ready record matches the project, schema, and live Unity process.

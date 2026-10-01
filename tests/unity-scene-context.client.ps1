@@ -143,6 +143,53 @@ try {
     $targetRequest = Get-Content -Raw -LiteralPath $targetResult.responsePath | ConvertFrom-Json
     Assert-True ($targetRequest.request.query.objectName -eq 'XR - ALUMAPRO' -and $targetRequest.request.query.scenePath -eq 'Assets/Fixture.unity') 'TargetJsonPath must merge copied identity fields into the query'
 
+    Import-Module (Join-Path (Split-Path $client -Parent) 'agent-context-client.psm1') -Force
+    $contextRoot = Join-Path $projectRoot 'Library\AgentContext'
+    $readyPath = Join-Path $contextRoot 'exporter-ready.json'
+    $ready = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json
+    $ready | Add-Member -NotePropertyName heartbeatAtUtc -NotePropertyValue ([DateTime]::UtcNow.AddMinutes(-30).ToString('o'))
+    $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
+    $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
+    Assert-True ($health.heartbeatState -eq 'stale' -and $health.recordedProcessVisible) 'A live process with a stale heartbeat must be distinguished from a closed Editor'
+    $ready.heartbeatAtUtc = [DateTime]::UtcNow.ToString('o')
+    $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
+    $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
+    Assert-True ($health.heartbeatState -eq 'recent' -and $health.readinessMatchesProject) 'Current heartbeat and project identity must be reported'
+    $diagnosticClient = Join-Path (Split-Path $client -Parent) 'get-agent-context-diagnostics.ps1'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $probeJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
+    $diagnostic = (& $diagnosticClient -UnityProjectRoot $projectRoot -Probe | Out-String) | ConvertFrom-Json
+    Wait-Job $probeJob | Out-Null; Remove-Job $probeJob
+    Assert-True ($diagnostic.statusProbe.responded) 'Diagnostics must prove responsiveness with a fresh status response'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    foreach ($helper in @($client, $sessionClient)) {
+        $timeoutFailed = $false
+        try {
+            if ($helper -eq $client) { & $helper -Operation editorStatus -UnityProjectRoot $projectRoot -TimeoutSeconds 1 | Out-Null }
+            else { & $helper -UnityProjectRoot $projectRoot -QueriesJsonPath $sessionQueriesPath -TimeoutSeconds 1 | Out-Null }
+        } catch {
+            $timeoutFailed = $_.Exception.Message -match 'response_timeout.*Bridge diagnostics'
+        }
+        Assert-True $timeoutFailed 'Timeouts must retain a machine-readable category and bridge diagnostics'
+    }
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $ready.editorProcessId = 2147483647
+    $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
+    $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
+    Assert-True (-not $health.recordedProcessVisible -and $health.processCheckError) 'Failed PID lookups must preserve the underlying error'
+    $processFailed = $false
+    try { & $client -Operation editorStatus -UnityProjectRoot $projectRoot | Out-Null }
+    catch { $processFailed = $_.Exception.Message -match 'editor_process_check_failed.*does not establish' }
+    Assert-True $processFailed 'Process lookup failure must not assert that Unity is closed'
+    Set-Content -LiteralPath $readyPath -Value '{broken'
+    $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
+    Assert-True ($health.readinessState -eq 'malformed' -and $health.errors.Count -gt 0) 'Malformed readiness must remain diagnosable'
+    Remove-Item -LiteralPath $readyPath
+    $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
+    Assert-True ($health.readinessState -eq 'missing') 'Missing readiness must be reported without failing diagnostics'
+    $ready.editorProcessId = $PID
+    $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
+
     $failed = $false
     (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
     try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $_.Exception.Message -match 'install-project.ps1 -Force' }
