@@ -113,7 +113,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -Source Index -IncludeImpactSummary
 ```
 
-Index mode snapshots the index and comparison objects under the system temporary directory, passes the resulting unreferenced commit to Unity CLI, and removes the snapshot afterward. It does not create repository refs or modify the repository index, worktree, history, or permanent object database. Prefab-instance records marked `opaquePrefabOverride` contain only the aggregate exposed by Unity CLI beta.9; do not infer property-level override details from them.
+Index mode reads exact staged blobs. CLI comparisons use temporary snapshot commits and remove their object database afterward. No refs, repository index, authored files, or permanent objects change. The serialized reader supplements truncated CLI values and returns exact authored prefab overrides.
 
 Related query session (one status barrier, no manual token copying):
 
@@ -166,3 +166,6 @@ Search JSONL results with a bound, never wholesale:
 ```powershell
 rg -n -m 20 'NarrationCue|AudioSource' 'Library/AgentContext/Results/<request>.scene-components.jsonl'
 ```
+# Saved context in 3.4
+
+Start with `invoke-unity-asset-context.ps1 -UnityProjectRoot <root> -AssetPath Assets/Main.unity`, then select returned fileIDs and field paths. Use `invoke-unity-change-summary.ps1 -UnityProjectRoot <root>` for a commit candidate and `invoke-unity-conflict-context.ps1 -UnityProjectRoot <root>` for a conflict inventory. Read [serialized-analysis-contract.md](serialized-analysis-contract.md) for historical sources, compact projections, and focused examples. Editor examples below retain schema 3.0.

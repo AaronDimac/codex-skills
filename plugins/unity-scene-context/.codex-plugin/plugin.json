@@ -1,8 +1,8 @@
 {
   "name": "unity-scene-context",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "license": "MIT",
-  "description": "Windows-only, read-only Unity scene and prefab context, semantic working-tree and staged-index diffs, whole-scene comparison, Inspector, event, and reference queries.",
+  "description": "Windows-only, read-only live Inspector and token-efficient saved, staged, historical asset inspection, commit summaries, and conflict context.",
   "author": {
     "name": "Aaron Dimac",
     "url": "https://github.com/AaronDimac"
@@ -19,7 +19,7 @@
   "interface": {
     "displayName": "Unity Scene Context",
     "shortDescription": "Query and compare Unity assets with bounded semantic output.",
-    "longDescription": "On native Windows, query local Unity Editor context, compare two complete scenes, and summarize saved scene or prefab working-tree or staged-index changes without mutating authored Assets content.",
+    "longDescription": "Inspect local Unity Editor context or saved scene, prefab, and text-serialized asset bytes through bounded semantic discovery, diffs, commit facts, and conflict explanations.",
     "developerName": "Aaron Dimac",
     "category": "Developer Tools",
     "capabilities": [
@@ -31,7 +31,9 @@
       "Use $unity-scene-context to summarize saved working-tree changes in one scene or prefab.",
       "Use $unity-scene-context to verify staged changes in one scene or prefab.",
       "Use $unity-scene-context to compare two complete scene assets.",
-      "Use $unity-scene-context to find a component and inspect its references."
+      "Use $unity-scene-context to find a component and inspect its references.",
+      "Use $unity-scene-context to summarize a staged commit candidate.",
+      "Use $unity-scene-context to explain a conflicted Unity asset without resolving it."
     ]
   }
 }

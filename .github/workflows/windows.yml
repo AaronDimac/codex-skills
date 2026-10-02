@@ -31,8 +31,17 @@ jobs:
         run: ./tests/installers.regression.ps1
       - name: Client regression suite
         run: ./tests/unity-scene-context.client.ps1
+      - name: Saved serialized workflow suite
+        run: ./tests/unity-serialized-context.ps1
+      - name: Supported CLI adapter and installer fixtures
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tests/unity-vcs-diff.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tests/unity-cli-installer.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Repository checks
         shell: bash
         run: |
           git diff --check
           python3 -m json.tool .agents/plugins/marketplace.json >/dev/null
+          python3 tests/validate-plugins.py

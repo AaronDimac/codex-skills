@@ -1,0 +1,189 @@
+﻿$ErrorActionPreference='Stop'
+$root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
+$helpers=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
+$assertions=0
+function Check($condition,$message){$script:assertions++;if(-not $condition){throw $message}}
+function WriteAsset($name,$text){[IO.File]::WriteAllText((Join-Path $root $name),$text,(New-Object Text.UTF8Encoding $false))}
+function Helper($name,$extra=@{}){$params=@{UnityProjectRoot=$root};foreach($key in $extra.Keys){$params[$key]=$extra[$key]};$text=& (Join-Path $helpers $name) @params; $parsed=$text|ConvertFrom-Json;Check ([Text.Encoding]::UTF8.GetByteCount($text) -le $(if($extra.MaxOutputBytes){$extra.MaxOutputBytes}else{16384})) 'Output budget';Check ($text -notmatch '!u!|%YAML|<<<<<<<') 'Raw YAML leakage';if(-not $parsed.success){throw ($parsed.errors -join '; ')};return $parsed}
+try {
+ foreach($dir in @('Assets','Packages','ProjectSettings')){[void](New-Item -ItemType Directory -Path (Join-Path $root $dir) -Force)}
+ git -C $root init -q;git -C $root config user.name Test;git -C $root config user.email test@invalid
+ $asset=@"
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1
+GameObject:
+  m_Name: 'Root 雪'
+  m_Component:
+  - component: {fileID: 2}
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_Father: {fileID: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+--- !u!114 &3
+MonoBehaviour:
+  m_GameObject: {fileID: 1}
+  m_Script: {fileID: 11500000, guid: abcdefabcdefabcdefabcdefabcdefab, type: 3}
+  count: 1
+  blank: ''
+  nil: null
+  nested:
+    value: 4
+  array: [1, 2, 3]
+  text: |-
+    hello
+    world
+  clicked:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 1}
+        m_MethodName: Start
+        m_Mode: 1
+--- !u!1001 &4
+PrefabInstance:
+  m_Modification:
+    m_Modifications:
+    - target: {fileID: 42, guid: abcdefabcdefabcdefabcdefabcdefab, type: 3}
+      propertyPath: m_Name
+      value: Renamed
+      objectReference: {fileID: 0}
+--- !u!4 &5 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 2, guid: abcdefabcdefabcdefabcdefabcdefab, type: 3}
+"@
+ WriteAsset 'Assets/Test.unity' $asset
+ $unborn=Helper 'invoke-unity-change-summary.ps1';Check ($unborn.files.Count -eq 1) 'Unborn untracked discovery'
+ git -C $root add .
+ $unbornIndex=Helper 'invoke-unity-change-summary.ps1';Check ($unbornIndex.source -eq 'index' -and $unbornIndex.files[0].counts.added -eq 5) 'Unborn index candidate'
+ git -C $root commit -qm base
+ $first=(git -C $root rev-parse HEAD).Trim()
+ $overview=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'};Check ($overview.totalObjects -eq 5) 'Object overview';Check ($overview.groups[0].properties.Count -eq 0) 'Discovery must be compact'
+ $detail=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["3"],"fieldPaths":["count","blank","nil","text"]}'}
+ Check ($detail.groups[0].properties.Count -eq 4) 'Focused fields';Check (($detail.groups[0].properties|Where-Object property -eq nil).data.state -eq 'null') 'Null distinction'
+ WriteAsset 'Assets/Test.unity' ($asset.Replace('count: 1','count: 2').Replace('x: 0','x: 0.000001'))
+ git -C $root add Assets/Test.unity
+ $index=(git -C $root rev-parse ':Assets/Test.unity').Trim()
+ WriteAsset 'Assets/Test.unity' ($asset.Replace('count: 1','count: 3'))
+ $beforeIndex=(Get-FileHash (Join-Path $root '.git/index')).Hash
+ $objectsBefore=@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count
+ $diff=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity';Source='Index'}
+ Check ($diff.candidate.blobSha -eq $index) 'Index provenance';Check ($diff.totalChanges -eq 2) 'Exact tiny transform changes and numeric property changes'
+ $quiet=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity';Source='Index';NumericTolerance=0.00001}
+ Check ($quiet.totalChanges -eq 1 -and $quiet.suppressedChanges -eq 1) 'Transform-only suppression'
+ $summary=Helper 'invoke-unity-change-summary.ps1';Check ($summary.source -eq 'index') 'Auto staged priority'
+ Check ((Get-FileHash (Join-Path $root '.git/index')).Hash -eq $beforeIndex) 'Index mutation';Check (@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count -eq $objectsBefore) 'Permanent object mutation'
+ git -C $root commit -qm candidate
+ $revision=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity';Source='Revision';FromRef=$first;ToRef='HEAD'};Check ($revision.totalChanges -eq 2) 'Revision diff'
+ Remove-Item -LiteralPath (Join-Path $root 'Assets/Test.unity')
+ $history=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';Source='Revision';Revision=$first};Check ($history.totalObjects -eq 5) 'Historical asset absent from worktree'
+ $deletion=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity'};Check ($deletion.counts.removed -eq 5) 'Deleted objects retained'
+ Import-Module (Join-Path $helpers 'unity-serialized-context.psm1') -DisableNameChecking
+ foreach($bad in @("--- !u!1 &1`nGameObject:`n  a: 1`n  a: 2", "--- !u!1 &1`nGameObject:`n  a: *foo", "<<<<<<< ours`n")){$doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($bad),67108864,64,1000000);Check (-not $doc.Complete) 'Unsupported syntax must be incomplete'}
+ $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($asset),67108864,64,3);Check (-not $doc.Complete) 'Node budget'
+
+ # Compact event wiring and exact prefab override values.
+ WriteAsset 'Assets/Test.unity' $asset
+ $events=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["3"],"projections":["events"]}'}
+ Check ($events.groups[0].properties[0].data.state -eq 'event') 'Compact listener state'
+ $overrides=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["4"],"projections":["overrides"]}'}
+ Check ($overrides.groups[0].properties[0].data.state -eq 'prefab-override') 'Compact exact override'
+ # Binary input, duplicates, unsupported directives, malformed inline syntax.
+ foreach($bad in @("--- !u!1 &1`nGameObject:`n  a: !thing x", "--- !u!1 &1`nGameObject:`n  a: {x: 1, x: 2}", "--- !u!1 &1`nGameObject:`n  a: [1, 2", "%YAML 1.2`n", "")){$doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($bad),67108864,64,1000000);Check (-not $doc.Complete) 'Malformed parser fixture'}
+ $quoted="--- !u!114 &9`nMonoBehaviour:`n  quote: `"hi\n\u96EA`"`n  plain: one`n    two`n  nested: {a: [1, 'null', true], b: {fileID: 0}}`n"
+ $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($quoted),67108864,64,1000000);Check $doc.Complete 'Quoted and nested inline parsing';Check ($doc.Objects[0].Fields['plain'].Value -eq 'one two') 'Multiline plain scalar'
+ $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($quoted),67108864,1,1000000);Check (-not $doc.Complete) 'Depth budget'
+ # Large fixture output follows selected query, not the input size.
+ $builder=New-Object Text.StringBuilder
+ for($i=10;$i -lt 2010;$i++){[void]$builder.Append("--- !u!114 &$i`nMonoBehaviour:`n  m_Name: Object$i`n  note: "+('x'*1000)+"`n  value: $i`n")}
+ WriteAsset 'Assets/Large.asset' $builder.ToString()
+ $large=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Large.asset';MaxOutputBytes=2048}
+ Check ($large.coverage -eq 'partial' -and $large.omissions.groups -eq 2000-$large.groups.Count) 'Exact budget omission count'
+ $focus=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Large.asset';MaxOutputBytes=2048;QueryJson='{"identities":["2009"],"fieldPaths":["value"]}'}
+ Check ($focus.groups[0].properties[0].data.value -eq 2009) 'Focused follow-up recovers omitted object'
+ Write-Output "Budget report: inputBytes=$((Get-Item (Join-Path $root 'Assets/Large.asset')).Length); outputBytes=$([Text.Encoding]::UTF8.GetByteCount(($focus|ConvertTo-Json -Depth 30 -Compress)))"
+ $longValue=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Large.asset';MaxValueCharacters=20;QueryJson='{"identities":["2009"],"fieldPaths":["note"]}'}
+ Check ($longValue.coverage -eq 'partial' -and $longValue.omissions.values -eq 1 -and $longValue.groups[0].properties[0].data.originalCharacters -eq 1000) 'Explicit bounded long-value coverage'
+ # .meta GUID evidence and non-asset project files remain file-level.
+ WriteAsset 'Assets/Test.unity.meta' "guid: abcdefabcdefabcdefabcdefabcdefab`n"
+ WriteAsset 'ProjectSettings/Setting.txt' 'changed'
+ $files=Helper 'invoke-unity-change-summary.ps1' @{Source='Worktree'}
+ Check (@($files.files|Where-Object path -eq 'ProjectSettings/Setting.txt').Count -eq 1) 'Other project files'
+ Check (($files.files|Where-Object path -eq 'Assets/Test.unity.meta').afterGuid -eq 'abcdefabcdefabcdefabcdefabcdefab') 'Meta GUID'
+ $boundedSummary=Helper 'invoke-unity-change-summary.ps1' @{Source='Worktree';MaxOutputBytes=2048}
+ Check ($boundedSummary.omissions.files -gt 0 -and $boundedSummary.coverage -eq 'partial') 'Summary output budget'
+ # Renamed saved files use the old exact baseline path.
+ git -C $root reset --hard -q HEAD
+ git -C $root mv Assets/Test.unity Assets/Renamed.unity
+ $rename=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Renamed.unity';Source='Index'}
+ Check ($rename.previousAssetPath -eq 'Assets/Test.unity' -and $rename.totalChanges -eq 0) 'Rename baseline'
+ git -C $root reset --hard -q HEAD
+ # Three exact stage blobs, with competing, one-sided, identical, and ordered changes.
+ $baseText=$asset;$oursText=$asset.Replace('count: 1','count: 4').Replace('value: 4','value: 5').Replace('array: [1, 2, 3]','array: [2, 1, 3]')
+ $theirsText=$asset.Replace('count: 1','count: 6').Replace('value: 4','value: 5').Replace("blank: ''","blank: 'set'").Replace('array: [1, 2, 3]','array: [1, 3, 2]')
+ $blobs=@();foreach($text in @($baseText,$oursText,$theirsText)){WriteAsset 'Assets/Stage.asset' $text;$blobs+=,(git -C $root hash-object -w -- Assets/Stage.asset).Trim()}
+ git -C $root update-index --force-remove Assets/Test.unity
+ $stageLines="100644 $($blobs[0]) 1`tAssets/Test.unity`n100644 $($blobs[1]) 2`tAssets/Test.unity`n100644 $($blobs[2]) 3`tAssets/Test.unity"
+ [void](Invoke-ContextGit (New-SerializedContext $root) @('update-index','--index-info') @{} ([Text.Encoding]::UTF8.GetBytes($stageLines+"`n")))
+ $indexBefore=(Get-FileHash (Join-Path $root '.git/index')).Hash
+ $conflict=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity'}
+ $facts=@($conflict.groups|ForEach-Object{$_.properties})
+ Check (($facts|Where-Object property -eq count).classification -eq 'competing-values') 'Competing stage values'
+ Check (($facts|Where-Object property -eq nested.value).classification -eq 'identical-edits') 'Identical stage edits'
+ Check (($facts|Where-Object property -eq blank).classification -eq 'theirs-only') 'One-sided stage edit'
+ Check (($facts|Where-Object property -eq array).sequence -match 'no asserted safe') 'Conservative ordered conflict'
+ $boundedConflict=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity';MaxOutputBytes=2048}
+ Check ($boundedConflict.coverage -eq 'partial' -and $boundedConflict.omissions.properties -gt 0) 'Conflict output budget'
+ $inventory=Helper 'invoke-unity-conflict-context.ps1';Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
+ Check ((Get-FileHash (Join-Path $root '.git/index')).Hash -eq $indexBefore) 'Conflict reads preserve index'
+ git -C $root update-index --force-remove Assets/Test.unity
+ $stageLines="100644 $($blobs[0]) 1`tAssets/Test.unity`n100644 $($blobs[1]) 2`tAssets/Test.unity`n"
+ [void](Invoke-ContextGit (New-SerializedContext $root) @('update-index','--index-info') @{} ([Text.Encoding]::UTF8.GetBytes($stageLines)))
+ $missing=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity'};Check (-not $missing.theirs.exists) 'Missing stage'
+ Check (@($missing.groups|ForEach-Object{$_.properties}|Where-Object classification -eq delete-modify).Count -gt 0) 'Delete/modify classification'
+
+ # Array elements and missing fields can be recovered without dumping their parent.
+ WriteAsset 'Assets/Test.unity' $asset
+ $element=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["3"],"fieldPaths":["array[1]","absent"]}'}
+ Check (($element.groups[0].properties|Where-Object property -eq 'array[1]').data.value -eq 2) 'Focused array element'
+ Check (($element.groups[0].properties|Where-Object property -eq absent).data.state -eq 'missing') 'Explicit missing property'
+ # Input parsing failure has bounded JSON and cannot report no changes.
+ WriteAsset 'Assets/Bad.asset' "--- !u!114 &1`nMonoBehaviour:`n  a: *alias`n"
+ $badText=& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $root -AssetPath Assets/Bad.asset -MaxOutputBytes 2048
+ $bad=$badText|ConvertFrom-Json
+ Check (-not $bad.success -and $bad.coverage -eq 'incomplete' -and $null -eq $bad.totalChanges) 'Incomplete is not no changes'
+ Check ([Text.Encoding]::UTF8.GetByteCount($badText) -le 2048 -and $badText -notmatch '\*alias') 'Bounded failure without YAML lines'
+ # Nested project discovery excludes sibling/repository changes.
+ git -C $root reset --hard -q HEAD
+ $nested=Join-Path $root 'Nested'
+ foreach($directory in @('Assets','Packages','ProjectSettings')){[void](New-Item -ItemType Directory -Path (Join-Path $nested $directory) -Force)}
+ [IO.File]::WriteAllText((Join-Path $nested 'Assets/Nested.prefab'),$asset)
+ [IO.File]::WriteAllText((Join-Path $nested 'Packages/manifest.json'),'{}')
+ [IO.File]::WriteAllText((Join-Path $nested 'ProjectSettings/ProjectVersion.txt'),'fixture')
+ git -C $root add Nested;git -C $root commit -qm nested
+ WriteAsset 'Assets/Outer.asset' $asset;git -C $root add Assets/Outer.asset
+ [IO.File]::WriteAllText((Join-Path $nested 'Assets/Nested.prefab'),$asset.Replace('count: 1','count: 9'))
+ $nestedSummary=(& (Join-Path $helpers 'invoke-unity-change-summary.ps1') -UnityProjectRoot $nested)|ConvertFrom-Json
+ Check ($nestedSummary.success -and $nestedSummary.source -eq 'worktree' -and $nestedSummary.totalFiles -eq 1) 'Auto is project scoped'
+ $nestedIndex=(& (Join-Path $helpers 'invoke-unity-asset-context.ps1') -UnityProjectRoot $nested -AssetPath Assets/Nested.prefab -Source Index)|ConvertFrom-Json
+ Check ($nestedIndex.success -and $nestedIndex.source.blobSha -eq (git -C $root rev-parse ':Nested/Assets/Nested.prefab').Trim()) 'Nested index paths'
+ # Real CLI identity churn must recover only a unique nomination when available.
+ WriteAsset 'Assets/Identity.prefab' "--- !u!1 &1`nGameObject:`n  m_Name: Identity`n  m_IsActive: 1`n"
+ git -C $root add Assets/Identity.prefab;git -C $root commit -qm identity
+ WriteAsset 'Assets/Identity.prefab' "--- !u!1 &2`nGameObject:`n  m_Name: Identity`n  m_IsActive: 0`n"
+ $identityDiff=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Identity.prefab'}
+ if($identityDiff.provider -eq 'unity-cli+serialized'){Check ($identityDiff.totalChanges -eq 1 -and $identityDiff.groups[0].confidence -eq 'likely') 'Tested CLI unique likely identity match'}else{Check ($identityDiff.counts.added -eq 1 -and $identityDiff.counts.removed -eq 1) 'Offline churn remains additions/removals'}
+ # Quoted multiline and folded block strings are parsed locally.
+ $multiline="--- !u!114 &1`nMonoBehaviour:`n  quoted: 'hello`n    world'`n  folded: >-`n    hello`n    world`n  flow: [1,`n    2]`n"
+ $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($multiline),67108864,64,1000000)
+ Check ($doc.Complete -and $doc.Objects[0].Fields['quoted'].Value -eq 'hello world' -and $doc.Objects[0].Fields['folded'].Value -eq 'hello world') 'Multiline string fixtures'
+ # Linked worktree uses the common object database, not a .git directory assumption.
+ $linked=Join-Path $root 'linked-fixture'
+ git -C $root worktree add --detach -q $linked HEAD
+ try {
+  $linkedProject=Join-Path $linked 'Nested'
+  $linkedData=(& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $linkedProject -AssetPath Assets/Nested.prefab)|ConvertFrom-Json
+  Check ($linkedData.success -and $linkedData.totalChanges -eq 0) 'Linked worktree exact snapshots'
+ }finally{git -C $root worktree remove --force $linked}
+ Write-Output "Serialized workflow assertions: $assertions; real CLI: $($diff.cliVersion); provider: $($diff.provider)"
+} finally {if(Test-Path -LiteralPath $root){$full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\';if($full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $full -Force -Recurse}}}

@@ -1,4 +1,4 @@
-<##
+﻿<##
 .SYNOPSIS
 Installs the portable skill and, optionally, its Unity project exporter.
 #>
@@ -10,6 +10,7 @@ param(
     [string]$RepoRoot,
     [switch]$Force,
     [switch]$InstallUnityCli,
+    [switch]$ReplaceUnityCli,
     [string]$UnityCliPath,
     [switch]$AllowLegacyProjectRoot,
     [switch]$SetupProject,
@@ -112,7 +113,7 @@ function Get-UnityCliState($Package) {
         }
         catch { $detectionError = "Could not run Unity CLI at $path. Check access permissions, elevation policy, PATH, and executable conflicts. $($_.Exception.Message)" }
     }
-    $compatible = $detected -eq [string]$contract.requiredVersion
+    $compatible = $detected -in @($contract.testedVersions)
     [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible }
 }
 function Install-RequiredUnityCli($State,$Package) {
@@ -137,7 +138,7 @@ function Install-RequiredUnityCli($State,$Package) {
         $script:UnityCliPath = $newPath
         $updated = Get-UnityCliState $Package
     }
-    if (-not $updated.Compatible) { throw "Unity CLI installation completed but exact version $required could not be verified. Open a new terminal if PATH changes are not visible, or pass -UnityCliPath explicitly." }
+    if (-not $updated.Compatible -or $updated.DetectedVersion -ne $required) { throw "Unity CLI installation completed but exact version $required could not be verified. Open a new terminal if PATH changes are not visible, or pass -UnityCliPath explicitly." }
     Write-Host "Verified Unity CLI $required at $($updated.Path). Open a new terminal if the updated PATH is not visible in existing shells."
     return $updated
 }
@@ -229,9 +230,10 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
     $result=@($found | Sort-Object); if ($result.Count -eq 0) { throw "Could not find a Unity project below or above $base within SearchDepth $Depth." }; if ($result.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly. Candidates: $($result -join ', ')" }; $result[0]
 }
 
+if($ReplaceUnityCli -and -not $InstallUnityCli){throw '-ReplaceUnityCli requires -InstallUnityCli.'}
 $package=Get-SkillSource $Name
 $script:unityCliState=Get-UnityCliState $package
-if($script:unityCliState -and -not $script:unityCliState.Compatible){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
+if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}

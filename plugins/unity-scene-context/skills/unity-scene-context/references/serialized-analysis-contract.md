@@ -1,0 +1,30 @@
+# Serialized analysis contract 1.0
+
+The saved helpers share `scripts/unity-serialized-context.psm1` and `assets/serialized/UnitySerializedReader.cs`, loaded through Add-Type in memory on Windows PowerShell 5.1. No downloads or extra runtimes are required. Editor transport remains schema `3.0`.
+
+## Queries
+
+Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
+```
+
+## Envelope and values
+
+Responses contain `serializedAnalysisVersion`, `provider`, `operation`, `projectPath`, and `assetPath` once. Source identities contain `kind`, requested `ref`, resolved `revision`, `blobSha`, `sha256`, and `exists`. Snapshots use exact bytes; external references retain GUID/fileID and never borrow historical names from current assets. Local references resolve only within the selected asset. Asset identity plus fileID/classId is the identity key; display names are non-unique.
+
+`coverage` is `complete`, `partial` (output omissions), or `incomplete` (unsupported syntax/input). `success:false` and bounded `errors` describe failed analysis. Parsing warnings never include source lines. Values distinguish `missing`, `null`, empty strings, scalars, references, ordered sequences, mapping summaries, compact events, and prefab overrides. Scalars preserve spelling when different from parsed values. Long values report `truncated:true` and `originalCharacters`. `omissions` counts omitted whole groups, properties, files, and class counts; individual truncation records and omissions.values describe value loss. Mapping values inside arrays expose keys/counts with omittedFieldValues; narrow fieldPaths to retrieve the values.
+
+Defaults: 50 groups, 20 properties/group, 1,000 characters/value, 16,384 UTF-8 output bytes. MaxOutputBytes accepts 2,048 through 1,048,576; whole records are removed to fit, never JSON bytes. Input limits are 64 MiB, depth 64, one million nodes. Parsing stops with incomplete coverage on budget exhaustion, duplicate keys/fileIDs, aliases, unsupported tags, malformed structures, invalid UTF-8, and conflict markers.
+
+Diffs preserve baseline/candidate, cliVersion, totalChanges, counts, groups, opaquePrefabOverrideGroups, truncation, warnings, and errors. Before/after values are structured state records. Object additions/removals retain the absent side. Ordered arrays conservatively describe replacement/insertion/removal/reordering; no safe overlapping element merge is asserted. Listener/override changes use indexed semantic records. Noise tolerance defaults to zero and applies only to authored Transform properties. Unrelated serialization bookkeeping is excluded unless explicitly selected.
+
+Commit summaries aggregate counts and component classes locally and return no property values. They show at most 20 component classes per file and report omittedComponentClasses. Auto prioritizes project-scoped staged changes; unborn repositories and untracked files are supported. Renames include previousPath. Other files remain file-level evidence; meta files include GUID changes and pair status. Focus on a returned path with the diff helper for details.
+
+Conflicts compare exact base/ours/theirs Git-stage blobs, allowing absent stages. One-sided, identical, competing, addition/deletion, and delete/modify facts are grouped by authored identity. Choices describe retaining a side or manually authoring a reviewed combination. CLI eligibility is tool support only, never proof of resolution.
+
+CLI contract 2 supports beta.9 and beta.11. Machine discovery is used where available; beta.9 needs no manifest. CLI output is consumed locally for attribution and explicit paired identity matches. Uncertain matches remain unmatched. Aggregate and per-value truncations are checked; exact snapshots supply values. CLI failures use exact identities with an advisory. Synthetic comparisons write only disposable object databases/indexes, then remove them. No permanent objects, refs, merge configuration, authored files, or index are modified.

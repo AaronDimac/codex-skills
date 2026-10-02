@@ -1,0 +1,31 @@
+﻿[CmdletBinding()]
+param(
+ [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
+ [Parameter(Mandatory=$true)][string]$AssetPath,
+ [ValidateSet('Worktree','Index','Revision')][string]$Source='Worktree',
+ [string]$Revision,[string]$QueryJson,[string]$QueryJsonPath,
+ [ValidateRange(1,500)][int]$MaxGroups=50,
+ [ValidateRange(1,500)][int]$MaxPropertiesPerGroup=20,
+ [ValidateRange(1,10000)][int]$MaxValueCharacters=1000,
+ [ValidateRange(2048,1048576)][int]$MaxOutputBytes=16384,
+ [ValidateRange(1,67108864)][int]$MaxInputBytes=67108864,
+ [ValidateRange(1,64)][int]$MaxDepth=64,
+ [ValidateRange(1,1000000)][int]$MaxNodes=1000000
+)
+$ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
+try {
+ $ctx=New-SerializedContext $UnityProjectRoot $AssetPath
+ if([IO.Path]::GetExtension($ctx.Asset) -notin @('.unity','.prefab','.asset')){throw 'Select a .unity, .prefab, or text-serialized .asset'}
+ if($Source -eq 'Revision' -and -not $Revision){throw 'Revision is required for Revision source'}
+ $query=Get-ContextQuery $QueryJson $QueryJsonPath
+ $limits=Get-QueryLimits $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters $MaxOutputBytes
+ $MaxGroups=$limits.MaxGroups;$MaxPropertiesPerGroup=$limits.MaxPropertiesPerGroup;$MaxValueCharacters=$limits.MaxValueCharacters;$MaxOutputBytes=$limits.MaxOutputBytes
+ $snapshot=Read-AssetSnapshot (Get-AssetSnapshot $ctx $Source $Revision $MaxInputBytes) $MaxInputBytes $MaxDepth $MaxNodes
+ $result=Get-AssetInspection $ctx $snapshot $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters
+ if(-not $snapshot.Identity.exists){$result.success=$false;$result.coverage='incomplete';$result.errors=@('Asset absent from selected source')}
+ Write-SerializedResult $result $MaxOutputBytes
+}catch{
+ $result=[ordered]@{serializedAnalysisVersion='1.0';success=$false;provider='offline-exact';coverage='incomplete';warnings=@();errors=@('Asset context failed: '+$_.Exception.Message);omissions=[ordered]@{groups=0;properties=0;files=0};groups=@()}
+ Write-SerializedResult $result $MaxOutputBytes
+}

@@ -5,7 +5,7 @@ description: Use on native Windows when local Unity Editor context from authored
 
 # Unity Scene Context
 
-This skill is a read-only query bridge to a local Unity Editor plus a bounded analyzer for saved working-tree and staged-index scene and prefab changes. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
+This skill provides compact semantic context from a local Unity Editor and saved, staged, or historical Unity assets. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
 
 ## Deterministic preflight
 
@@ -27,21 +27,22 @@ Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity 
 
 After an idle-period connection failure, run `scripts\get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
 
-### Saved VCS changes
+### Token-efficient saved workflows
 
-For “what changed in this scene/prefab,” require one sensible explicit `.unity` or `.prefab` path and run:
+Saved workflows run without Editor preflight, CLI installation, or exporter setup. Local processes perform YAML parsing, traversal, reference resolution, comparison, and aggregation. Consume the compact semantic results; never ingest raw YAML, full parsed trees, or full CLI responses to perform those computations.
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-unity-vcs-diff.ps1" -UnityProjectRoot "<project-root>" -AssetPath "Assets/Game/Scenes/Main.unity"
-```
+- Discover saved `.unity`, `.prefab`, and text-serialized `.asset` data with `scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot "<root>" -AssetPath "Assets/Main.unity"`. Follow up narrowly with `-QueryJson '{"identities":["123"],"fieldPaths":["m_IsActive"]}'` or projections `properties`, `references`, `events`, `overrides`. Use `-Source Index` for staged bytes or `-Source Revision -Revision <ref>` for history, even without a working-tree file.
+- Explain focused changes with `scripts/invoke-unity-vcs-diff.ps1` and the project/asset arguments. Default: saved Worktree against HEAD. Use `-Source Index` for staged verification or `-Source Revision -FromRef <ref> -ToRef <ref>` for historical comparisons. Comparison is exact; optional `-NumericTolerance` suppresses only Transform noise and reports counts. Additions/removals preserve the missing side. Unmatched identities carry a churn advisory.
+- Summarize a commit candidate with `scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot "<root>"`. Auto selects project-scoped staged changes when present, otherwise saved worktree changes including untracked files. `-AssetPaths` narrows selection. Other files remain file-level facts, including meta pairing and GUID changes. Write commit wording from these facts, without inferring gameplay intent or using a branch summary as staged evidence.
+- Diagnose conflicts with `scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot "<root>"`. No asset path returns a bounded inventory; a path compares base/ours/theirs Git stages. It returns changed/contested facts and choices, never applies them. Ordered sequence edits remain conservative. `mergeEligible` means tool eligibility, not proof of successful resolution. Never resolve, stage, save, or alter merge configuration.
 
-The default candidate is the working tree. For deterministic staged verification, add `-Source Index`. Index mode copies the Git index and creates an unreferenced comparison commit in a temporary object database; it does not create a ref or modify the repository index, worktree, history, or permanent objects. Use `-IncludeImpactSummary` only when a conservative touched-category summary is useful.
+Saved analysis contract `1.0` is separate from unchanged Editor schema `3.0`. Each result identifies selected source/revision/blob/byte hash. Worktree data excludes unsaved Editor changes. Never substitute live Inspector evidence for saved, staged, or historical bytes. Serialized context reports authored relationships and exact prefab overrides; use the Editor bridge for effective inheritance and runtime types.
 
-Absolute asset paths and project-relative paths are accepted. Ask for the project and asset paths when either is missing or ambiguous; never scan the entire project automatically. V1 semantic VCS analysis supports only `.unity` and `.prefab`. For `.asset`, `.meta`, ProjectSettings YAML, or other files, report that semantic analysis is unavailable; do not fall back automatically to raw `git diff`.
+Discover compactly, inspect narrowly, consume semantic summaries, and retry only for identified omissions. Defaults: 50 groups, 20 properties/group, 1,000 characters/value, global 16 KiB valid JSON; summaries default to 50 files. Filters apply before budgets. Coverage distinguishes complete analysis, partial output, and incomplete parsing. Input defaults: 64 MiB, depth 64, one million nodes. Unsupported syntax, conflict markers, or exhausted budgets never prove no changes. Narrow a follow-up before raising limits.
 
-The helper requires exactly Unity CLI `1.0.0-beta.9` and emits only compact normalized JSON. Never pass the full Unity CLI JSON response to the model. Unity CLI beta.9 reports prefab-instance `m_Modification` values as truncated aggregates, so treat records marked `opaquePrefabOverride` as incomplete and never infer their hidden properties. Installation and replacement are opt-in through `scripts\install-agent-skill.ps1 -InstallUnityCli`; without that switch, installation reports a missing or mismatched CLI but leaves Editor-backed scene-context queries usable.
+CLI dependency contract `2` supports beta.9 and beta.11; operations negotiate independently, using machine discovery where supported. Missing/untested versions fall back to exact fileID/class-ID matching. CLI truncations are supplemented from exact snapshots. CLI comparisons write only disposable Git objects/indexes; refs, permanent objects, index, authored files, and merge configuration remain unchanged. Installation is opt-in through `install-agent-skill.ps1 -InstallUnityCli`, targeting beta.11. Compatible beta.9 remains installed unless `-InstallUnityCli -ReplaceUnityCli` explicitly requests replacement. No exporter reinstall is needed for 3.4.
 
-VCS provenance is saved working-tree or staged-index state against `HEAD`; it is separate from Editor result provenance (`live`, `cached`, or `staleCached`). A VCS diff does not include unsaved Editor changes. State the selected candidate and this distinction whenever the open scene may be dirty.
+Read [references/serialized-analysis-contract.md](references/serialized-analysis-contract.md) for query and response details.
 
 ### Single query
 
@@ -70,7 +71,7 @@ For wiring, use two steps: `findObjects` is identity-only; pass its `globalObjec
 
 Prefer `events:summary` or `sceneWiringSummary` for UnityEvent questions. Their compact listener records identify the source component/event and the target object path, component type/ordinal, method, mode, and meaningful static argument without exposing UnityEvent serialization internals. For a known object in two scenes or prefabs, use focused `compareObjects` with only the required projections before considering `compareScenes`; event comparisons return one bounded difference per listener.
 
-Do not loop on incomplete results. Retry at most once when exact omissions show that a focused request exhausted a recoverable budget, and narrow the target or projections before raising that budget. Do not retry an unchanged request after ambiguity, unsupported operations, missing targets, permanent projection warnings, or upstream VCS truncation. Report the missing identity and reason. Never use raw Unity YAML or live Editor state to fill a staged-index gap unless the user explicitly requests a separate inspection and accepts the different provenance.
+Do not loop on incomplete results. Retry at most once when exact omissions show that a focused request exhausted a recoverable budget, and narrow the target or projections before raising that budget. Do not retry an unchanged request after ambiguity, unsupported operations, missing targets, permanent projection warnings, or upstream VCS truncation. Report the missing identity and reason. Use a focused serialized query for staged omissions; never substitute live Editor evidence.
 
 Read [references/request-contract.md](references/request-contract.md) before manual envelope creation. Read [references/examples.md](references/examples.md) for operations and [references/troubleshooting.md](references/troubleshooting.md) only when preflight or readiness fails. Manual envelopes are for debugging or unsupported complex cases; schema `2.x` requests must be replaced with schema `3.0` requests after reinstalling the exporter.
 
