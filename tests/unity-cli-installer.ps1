@@ -52,8 +52,9 @@ public static class FakeUnityVersion {
     Assert-True (-not(Test-Path -LiteralPath (Join-Path $preview '.agents\skills\unity-scene-context\.agent-skill-installation.json'))) '-WhatIf must not install the CLI or skill files'
 
     $oldPath=$env:PATH
-    $fixturePowerShell=(Get-Command powershell.exe -CommandType Application).Source
-    $fixtureGit=(Get-Command git.exe -CommandType Application).Source
+    # Hosted runners can expose several copies; launch one executable, not an array.
+    $fixturePowerShell=(Get-Command powershell.exe -CommandType Application | Select-Object -First 1).Source
+    $fixtureGit=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
     try{
         # The missing-CLI case must not depend on any tools installed on the host.
         $emptyPath=Join-Path $testRoot 'empty-path';New-Item -ItemType Directory -Path $emptyPath|Out-Null
