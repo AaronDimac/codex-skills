@@ -8,7 +8,7 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ### Unity Scene Context
 
-Unity Scene Context 3.4.0 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
+Unity Scene Context 3.4.1 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
 
 Saved workflows run without an Editor or CLI on native Windows PowerShell 5.1. CLI contract 2 tests beta.9 and beta.11; untested or unavailable versions use offline exact identities with an advisory. CLI comparisons use exact snapshots and disposable Git objects, leaving refs, permanent objects, index, and authored files unchanged. The installer targets beta.11 only with `-InstallUnityCli`. Compatible beta.9 is retained; add `-ReplaceUnityCli` to explicitly replace it. Editor schema 3.0 is unchanged and requires no reinstall.
 

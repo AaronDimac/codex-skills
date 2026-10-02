@@ -52,12 +52,19 @@ public static class FakeUnityVersion {
     Assert-True (-not(Test-Path -LiteralPath (Join-Path $preview '.agents\skills\unity-scene-context\.agent-skill-installation.json'))) '-WhatIf must not install the CLI or skill files'
 
     $oldPath=$env:PATH
+    $fixturePowerShell=(Get-Command powershell.exe -CommandType Application).Source
+    $fixtureGit=(Get-Command git.exe -CommandType Application).Source
     try{
-        $unityDirectory=[IO.Path]::GetDirectoryName((Get-Command unity.exe -CommandType Application).Source)
-        $env:PATH=(@($oldPath-split ';'|Where-Object{-not [string]::Equals($_.TrimEnd('\'),$unityDirectory.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)})-join ';')
+        # The missing-CLI case must not depend on any tools installed on the host.
+        $emptyPath=Join-Path $testRoot 'empty-path';New-Item -ItemType Directory -Path $emptyPath|Out-Null
+        $env:PATH=$emptyPath
         $missing=Join-Path $testRoot 'missing';New-Item -ItemType Directory -Path $missing|Out-Null
-        $missingWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $missing -WarningVariable missingWarnings | Out-Null
+        # Use a fresh process so PowerShell cannot reuse cached host CLI discovery.
+        $missingCommand="`$ErrorActionPreference='Stop'; `$ProgressPreference='SilentlyContinue'; `$env:PATH='"+$emptyPath.Replace("'","''")+"'; function git { & '"+$fixtureGit.Replace("'","''")+"' @args }; & '"+$installer.Replace("'","''")+"' -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot '"+$missing.Replace("'","''")+"' 3>&1 6>&1 | Out-String"
+        $missingWarnings=& $fixturePowerShell -NoProfile -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($missingCommand)))
+        Assert-True ($LASTEXITCODE -eq 0) 'Missing CLI fixture process succeeds'
         Assert-True (($missingWarnings|Out-String) -match 'installed Unity CLI is <not installed>') 'A missing CLI must be reported without blocking core skill installation'
+        Assert-True (Test-Path -LiteralPath (Join-Path $missing '.agents\skills\unity-scene-context\.agent-skill-installation.json')) 'Missing CLI still installs the core skill'
     }
     finally{$env:PATH=$oldPath}
     Write-Host "Unity CLI installer tests passed ($script:assertions assertions)."

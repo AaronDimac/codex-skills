@@ -8,6 +8,26 @@ function Helper($name,$extra=@{}){$params=@{UnityProjectRoot=$root};foreach($key
 try {
  foreach($dir in @('Assets','Packages','ProjectSettings')){[void](New-Item -ItemType Directory -Path (Join-Path $root $dir) -Force)}
  git -C $root init -q;git -C $root config user.name Test;git -C $root config user.email test@invalid
+ # Redirected stdin must preserve bytes even when the console uses BOM-bearing UTF-8.
+ Import-Module (Join-Path $helpers 'unity-serialized-context.psm1') -DisableNameChecking
+ $inputFixture=Join-Path $root 'stdin.bin'
+ $originalEncoding=[Console]::InputEncoding
+ try {
+  foreach($encoding in @($originalEncoding,[Text.Encoding]::UTF8)){
+   [Console]::InputEncoding=$encoding
+   foreach($bytes in @([byte[]]@(),[Text.Encoding]::UTF8.GetBytes('Unicode '+[char]0x96EA),[byte[]]@(0,255,128,13,10),[byte[]]@(239,187,191,65))){
+    [IO.File]::WriteAllBytes($inputFixture,$bytes)
+    $expected=(git -C $root hash-object --no-filters -- $inputFixture).Trim()
+    $actual=Invoke-LocalProcess -File (Get-Command git.exe).Source -Arguments @('hash-object','--stdin') -Directory $root -InputBytes $bytes
+    Check ($actual.ExitCode -eq 0 -and $actual.Text.Trim() -eq $expected) 'Exact stdin blob hash'
+    Check ([Console]::InputEncoding.Equals($encoding)) 'Successful process restores console encoding'
+   }
+   $launchFailed=$false
+   try {[void](Invoke-LocalProcess -File (Join-Path $root 'missing-process.exe') -Arguments @() -Directory $root -InputBytes ([byte[]]@(65)))}catch{$launchFailed=$true}
+   Check $launchFailed 'Missing process launch must fail'
+   Check ([Console]::InputEncoding.Equals($encoding)) 'Failed process restores console encoding'
+  }
+ }finally{[Console]::InputEncoding=$originalEncoding;Remove-Item -LiteralPath $inputFixture -ErrorAction SilentlyContinue}
  $asset=@"
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:

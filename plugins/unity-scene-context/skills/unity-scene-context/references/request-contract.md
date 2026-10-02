@@ -2,6 +2,8 @@
 
 Schema `3.0` is required. Schema `2.x` requests are rejected with actionable reinstall guidance: reinstall the exporter with `install-project.ps1 -Force`.
 
+Client freshness and timing checks preserve UTC/offset information whether JSON timestamps are strings (Windows PowerShell 5.1) or parsed DateTime values (PowerShell 7). A fresh token remains fresh across local timezones; expired tokens remain rejected.
+
 ```json
 {"schemaVersion":"3.0","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
 ```

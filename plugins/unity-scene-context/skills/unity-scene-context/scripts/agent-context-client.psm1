@@ -18,7 +18,7 @@ function Get-AgentContextBridgeDiagnostics {
             } catch { $info.processCheckError = $_.Exception.Message }
             if ($ready.heartbeatAtUtc) {
                 $info.heartbeatAtUtc = $ready.heartbeatAtUtc
-                $age = ([DateTime]::UtcNow - [DateTime]::Parse($ready.heartbeatAtUtc).ToUniversalTime()).TotalSeconds
+                $age = ([DateTime]::UtcNow - ([DateTime]$ready.heartbeatAtUtc).ToUniversalTime()).TotalSeconds
                 $info.heartbeatAgeSeconds = [Math]::Round($age, 1)
                 $info.heartbeatState = if ($age -lt -5) { 'clock_mismatch' } elseif ($age -gt 20) { 'stale' } else { 'recent' }
             }
@@ -198,9 +198,9 @@ function Invoke-AgentContextLiveEnvelope {
     $queueDelayMs = 0
     $unityExecutionMs = 0
     try {
-        $requested = [DateTime]::Parse([string]$response.requestedAtUtc).ToUniversalTime()
-        $started = [DateTime]::Parse([string]$response.startedAtUtc).ToUniversalTime()
-        $completed = [DateTime]::Parse([string]$response.completedAtUtc).ToUniversalTime()
+        $requested = ([DateTime]$response.requestedAtUtc).ToUniversalTime()
+        $started = ([DateTime]$response.startedAtUtc).ToUniversalTime()
+        $completed = ([DateTime]$response.completedAtUtc).ToUniversalTime()
         $queueDelayMs = [Math]::Max(0, [int]($started - $requested).TotalMilliseconds)
         $unityExecutionMs = [Math]::Max(0, [int]($completed - $started).TotalMilliseconds)
     }
@@ -251,7 +251,8 @@ function Assert-AgentContextStatusTokenFresh {
     if ($payload.sessionId -ne $Ready.editorSessionId -or [int]$payload.editorProcessId -ne [int]$Ready.editorProcessId) {
         Throw-AgentContextClientError -Category 'status_token_session_mismatch' -Message 'StatusToken belongs to a different exporter session or Editor process; request a fresh editorStatus token.'
     }
-    try { $captured = [DateTime]::Parse([string]$payload.capturedAtUtc).ToUniversalTime() }
+    # PowerShell 7 can deserialize dates as DateTime; stringifying loses Kind.
+    try { $captured = ([DateTime]$payload.capturedAtUtc).ToUniversalTime() }
     catch { Throw-AgentContextClientError -Category 'status_token_invalid' -Message 'StatusToken has an invalid timestamp; request a fresh editorStatus token.' }
     $age = ((Get-Date).ToUniversalTime() - $captured).TotalSeconds
     if ($age -lt -5 -or $age -gt $FreshnessSeconds) {

@@ -12,10 +12,22 @@ function Invoke-LocalProcess {
     foreach($key in $Environment.Keys){$processEnvironment[$key]=[string]$Environment[$key]}
     $processEnvironment['GIT_OPTIONAL_LOCKS']='0'
     $processEnvironment['UNITY_NO_CLI_INVOKED_TELEMETRY']='1'
-    if($null -ne $InputBytes){$start.RedirectStandardInput=$true}
+    if($null -ne $InputBytes){
+        $start.RedirectStandardInput=$true
+        $inputEncoding=New-Object Text.UTF8Encoding $false
+        if($start.PSObject.Properties['StandardInputEncoding']){$start.StandardInputEncoding=$inputEncoding}
+    }
     $process=New-Object Diagnostics.Process;$process.StartInfo=$start
     try {
-        [void]$process.Start();$errorTask=$process.StandardError.ReadToEndAsync()
+        # .NET Framework inherits Console.InputEncoding and its StreamWriter can
+        # emit a BOM even when callers write only to BaseStream. Limit the fallback
+        # to startup and restore the caller's encoding even if process launch fails.
+        if($null -ne $InputBytes -and -not $start.PSObject.Properties['StandardInputEncoding']){
+            $previousInputEncoding=[Console]::InputEncoding
+            try {[Console]::InputEncoding=$inputEncoding;[void]$process.Start()}
+            finally {[Console]::InputEncoding=$previousInputEncoding}
+        }else{[void]$process.Start()}
+        $errorTask=$process.StandardError.ReadToEndAsync()
         if($null -ne $InputBytes){$process.StandardInput.BaseStream.Write($InputBytes,0,$InputBytes.Length);$process.StandardInput.Close()}
         $stream=New-Object IO.MemoryStream;$buffer=New-Object byte[] 8192
         while(($count=$process.StandardOutput.BaseStream.Read($buffer,0,$buffer.Length)) -gt 0){if($stream.Length+$count -gt $MaxBytes){$process.Kill();throw 'Process output byte budget exhausted'};$stream.Write($buffer,0,$count)}

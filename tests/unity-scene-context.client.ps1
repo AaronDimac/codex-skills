@@ -144,6 +144,18 @@ try {
     Assert-True ($targetRequest.request.query.objectName -eq 'XR - ALUMAPRO' -and $targetRequest.request.query.scenePath -eq 'Assets/Fixture.unity') 'TargetJsonPath must merge copied identity fields into the query'
 
     Import-Module (Join-Path (Split-Path $client -Parent) 'agent-context-client.psm1') -Force
+    # UTC and offset timestamps must retain their instant after JSON date conversion.
+    $tokenReady=[pscustomobject]@{editorSessionId='live-session';editorProcessId=$PID}
+    foreach($captured in @([DateTime]::UtcNow.ToString('o'),[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('o'),[DateTime]::UtcNow.AddMinutes(-5).ToString('o'))){
+        $payload=[ordered]@{schemaVersion='3.0';sessionId='live-session';editorProcessId=$PID;capturedAtUtc=$captured;operations=@('editorStatus')}|ConvertTo-Json -Compress
+        $token=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+        $expectedExpired=([DateTimeOffset]::Parse($captured).UtcDateTime -lt [DateTime]::UtcNow.AddMinutes(-1))
+        $expired=$false
+        try {$fresh=Assert-AgentContextStatusTokenFresh -Token $token -Ready $tokenReady -RequestedOperation editorStatus -FreshnessSeconds 30}
+        catch {if($_.Exception.Message -notmatch 'status_token_expired'){throw};$expired=$true}
+        Assert-True ($expired -eq $expectedExpired) 'Token freshness preserves UTC and offset timestamps'
+        if(-not $expired){Assert-True ($fresh.ageSeconds -lt 5) 'Fresh token age reflects the actual instant'}
+    }
     $contextRoot = Join-Path $projectRoot 'Library\AgentContext'
     $readyPath = Join-Path $contextRoot 'exporter-ready.json'
     $ready = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json

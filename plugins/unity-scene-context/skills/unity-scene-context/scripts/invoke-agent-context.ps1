@@ -257,9 +257,9 @@ function New-Summary {
     $queueDelayMs = 0
     $unityExecutionMs = 0
     try {
-        $requested = [DateTime]::Parse([string]$Response.requestedAtUtc).ToUniversalTime()
-        $started = [DateTime]::Parse([string]$Response.startedAtUtc).ToUniversalTime()
-        $completed = [DateTime]::Parse([string]$Response.completedAtUtc).ToUniversalTime()
+        $requested = ([DateTime]$Response.requestedAtUtc).ToUniversalTime()
+        $started = ([DateTime]$Response.startedAtUtc).ToUniversalTime()
+        $completed = ([DateTime]$Response.completedAtUtc).ToUniversalTime()
         $queueDelayMs = [Math]::Max(0, [int]($started - $requested).TotalMilliseconds)
         $unityExecutionMs = [Math]::Max(0, [int]($completed - $started).TotalMilliseconds)
     } catch { }
@@ -318,7 +318,8 @@ function Assert-StatusTokenFresh {
     if ($payload.schemaVersion -ne $requiredSchemaVersion -or $payload.sessionId -ne $Ready.editorSessionId -or [int]$payload.editorProcessId -ne [int]$Ready.editorProcessId) {
         throw 'status_token_session_mismatch: StatusToken belongs to a different exporter session or schema; request a fresh editorStatus token.'
     }
-    try { $captured = [DateTime]::Parse([string]$payload.capturedAtUtc).ToUniversalTime() }
+    # PowerShell 7 can deserialize dates as DateTime; stringifying loses Kind.
+    try { $captured = ([DateTime]$payload.capturedAtUtc).ToUniversalTime() }
     catch { throw 'status_token_invalid: StatusToken has an invalid timestamp; request a fresh editorStatus token.' }
     $age = ((Get-Date).ToUniversalTime() - $captured).TotalSeconds
     if ($age -lt -5 -or $age -gt $FreshnessSeconds) {
@@ -395,7 +396,7 @@ catch {
     $cached = Find-CachedResponse -ResponsesDirectory $directories.Responses -Project $root -Envelope $envelope
     if ($cached.Count -eq 0) { throw "Unity is unavailable and no matching cached response exists for operation '$Operation'." }
     $cachedResponse = $cached[0].Response
-    $exported = [DateTime]::Parse($cachedResponse.completedAtUtc).ToUniversalTime()
+    $exported = ([DateTime]$cachedResponse.completedAtUtc).ToUniversalTime()
     $freshness = [pscustomobject]@{
         kind = 'staleCached'
         runtimeFresh = $false

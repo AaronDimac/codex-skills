@@ -2,6 +2,8 @@
 
 The saved helpers share `scripts/unity-serialized-context.psm1` and `assets/serialized/UnitySerializedReader.cs`, loaded through Add-Type in memory on Windows PowerShell 5.1. No downloads or extra runtimes are required. Editor transport remains schema `3.0`.
 
+Git stdin preserves the supplied bytes exactly, including empty input and authored BOMs, regardless of console encoding. Process startup adds no encoding preamble and restores any temporary console input encoding change before returning or reporting a launch failure.
+
 ## Queries
 
 Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
