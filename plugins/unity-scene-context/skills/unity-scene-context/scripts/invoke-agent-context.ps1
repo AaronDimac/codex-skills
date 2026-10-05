@@ -37,6 +37,10 @@ param(
 
     [int]$TimeoutSeconds = 60,
 
+    [string]$UnityCliPath,
+    [switch]$DisableCliRecovery,
+    [ValidateRange(1,60)][int]$CliRecoveryTimeoutSeconds = 30,
+
     [string]$StatusToken,
 
     [switch]$SkipStatusBarrier,
@@ -79,6 +83,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $requiredSchemaVersion = '3.0'
+Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'agent-context-client.psm1') -Force -DisableNameChecking
 if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
 if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
@@ -410,6 +415,8 @@ catch {
     return
 }
 
+$script:failureOperation = 'editorStatus'
+function Invoke-OneShotCore {
 if ($Operation -ne 'editorStatus') {
     if ($SkipStatusBarrier) {
         $statusBarrier = [pscustomobject]@{ kind = 'skipped'; runtimeFresh = $false; note = 'The caller explicitly skipped status negotiation; Editor idle/play-mode state was not rechecked.' }
@@ -438,7 +445,8 @@ if ($Operation -ne 'editorStatus') {
         $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
         Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
         if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
-            throw 'editor_not_idle: Unity Editor is not idle; wait for compilation/update/play mode to finish and retry.'
+            if($statusDetails.isPlaying){throw 'editor_playing: Live context requires an idle Editor.'}
+            throw 'editor_not_idle: Unity Editor is compiling or updating.'
         }
         $statusTokenForSummary = [string]$statusDetails.statusToken
         if ([string]::IsNullOrWhiteSpace($statusTokenForSummary)) { throw 'The editorStatus output did not provide a statusToken.' }
@@ -446,6 +454,7 @@ if ($Operation -ne 'editorStatus') {
     }
 }
 
+$script:failureOperation = $Operation
 $response = Invoke-LiveEnvelope -Directories $directories -Envelope $envelope -Seconds $TimeoutSeconds
 $responsePath = Join-Path $directories.Responses ($envelope.requestId + '.response.json')
 if (-not $response.success) {
@@ -462,7 +471,8 @@ if ($Operation -eq 'editorStatus') {
     $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
     Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
     if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
-        throw 'Unity Editor is not idle; wait for compilation/update/play mode to finish and retry.'
+        if($statusDetails.isPlaying){throw 'editor_playing: Live context requires an idle Editor.'}
+            throw 'editor_not_idle: Unity Editor is compiling or updating.'
     }
     $statusTokenForSummary = [string]$statusDetails.statusToken
     $statusBarrier = [pscustomobject]@{ kind = 'fresh'; runtimeFresh = $true; capturedAtUtc = $statusDetails.capturedAtUtc; editorSessionId = $statusDetails.editorSessionId; note = 'Fresh editorStatus capability and idle-state negotiation completed.' }
@@ -476,3 +486,28 @@ $freshness = [pscustomobject]@{
     exportedAtUtc = $response.completedAtUtc
 }
 New-Summary -Response $response -ResponsePath $responsePath -Freshness $freshness -StatusBarrier $statusBarrier -StatusToken $statusTokenForSummary
+
+}
+try {
+    Invoke-OneShotCore
+} catch {
+    $original = $_
+    $transient = $_.Exception.Message -match '^(response_timeout|editor_unavailable|editor_not_idle):'
+    $statusTimeout = $script:failureOperation -eq 'editorStatus'
+    $allowed = -not $DisableCliRecovery -and -not $SkipStatusBarrier -and -not $StatusToken -and $Operation -ne 'maintainArtifacts'
+    if(-not $allowed -or -not $transient){throw}
+    $diagnostic = Invoke-SceneCliDiagnostics -Root $root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -WaitUntilReady -ExpectedEditorProcessId ([int]$ready.editorProcessId)
+    if(-not $statusTimeout -and $original.Exception.Message -match '^response_timeout:'){
+        $original.Exception.Data['cliRecovery']=$diagnostic
+        throw (New-AgentContextClientException -Category 'response_timeout' -Message ($original.Exception.Message+' CLI diagnostics: '+($diagnostic|ConvertTo-Json -Depth 20 -Compress)) -Details $diagnostic)
+    }
+    $retry=@{};foreach($key in $PSBoundParameters.Keys){$retry[$key]=$PSBoundParameters[$key]}
+    $retry['DisableCliRecovery']=$true
+    try {
+        $results=@(& $PSCommandPath @retry)
+        foreach($result in $results){$result | Add-Member -NotePropertyName cliRecovery -NotePropertyValue ([pscustomobject]@{attempted=$true;attempts=1;originalFailure=$original.Exception.Message;diagnostics=$diagnostic;outcome='bridgeRetrySucceeded'}) -Force;$result}
+    }catch{
+        $category=if($_.Exception.Data['category']){[string]$_.Exception.Data['category']}elseif($_.Exception.Message -match '^([a-z_]+):'){$Matches[1]}else{'editor_unavailable'}
+        throw (New-AgentContextClientException -Category $category -Message ($_.Exception.Message+' Original failure: '+$original.Exception.Message+' CLI recovery: '+($diagnostic|ConvertTo-Json -Depth 20 -Compress)) -Details $diagnostic)
+    }
+}

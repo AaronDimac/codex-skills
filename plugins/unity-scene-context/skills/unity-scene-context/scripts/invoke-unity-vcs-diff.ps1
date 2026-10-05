@@ -34,7 +34,7 @@ try {
  $cli=Get-SerializedCli $ctx $UnityCliPath
  $attribution=Get-CliSnapshotDiff $ctx $before $after $cli
  $result=Get-AssetComparison $ctx $before $after $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters $NumericTolerance $attribution.Matches
- $result.cliVersion=$cli.Version;$result.warnings+=@($cli.Warnings)+@($attribution.Warnings)
+ $result.cliCompatibility=$cli.Classification;$result.cliOperationStates=$cli.OperationStates;$result.cliNotifications=$cli.Notifications;$result.cliVersion=$cli.Version;$result.warnings+=@($cli.Warnings)+@($attribution.Warnings)
  if($attribution.Used){$result.provider='unity-cli+serialized';foreach($group in $result.groups){$key=$group.object.classId+':'+$group.object.fileID;if($attribution.Labels.ContainsKey($key)){$label=$attribution.Labels[$key];$group.confidence=$label.confidence;if($label.hierarchyPath){$group.objectPath=$label.hierarchyPath}}}}
  if($renamed.Count){$result.previousAssetPath=$renamed[0].previousPath}
  $result.truncation.cliValueTruncations=$attribution.Truncations

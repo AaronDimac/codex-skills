@@ -78,3 +78,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<plugin>\skills\unity-s
 ```
 
 Then focus Unity, wait for compilation, and request a fresh `editorStatus`.
+
+## Optional CLI reliability metadata
+
+One-shot recovery adds `cliRecovery` with the original failure, one attempt, diagnostics, and retry outcome. Session summaries add `cliRecovery` alongside existing `recoveryAttempted`/`recoveryAttempts`; CLI diagnostics and token refresh share one session allowance. Diagnostics include version classification, per-operation states, exact Editor identity, readiness outcome, console counts, warnings, notifications, and `durationMs`. These fields are additive under client summary version `1`; exporter schema `3.0` is unchanged. See [cli-compatibility.md](cli-compatibility.md). CLI readiness never establishes `runtimeFresh`.

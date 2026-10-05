@@ -16,9 +16,9 @@ function Assert-True {
 }
 
 function Start-FakeExporter {
-    param([string]$Root, [int]$RequestCount, [string]$TargetProvenance = 'live', [int]$StatusProcessId = $PID)
-    return Start-Job -ArgumentList $Root, $RequestCount, $TargetProvenance, $StatusProcessId -ScriptBlock {
-        param($project, $count, $targetProvenance, $statusProcessId)
+    param([string]$Root, [int]$RequestCount, [string]$TargetProvenance = 'live', [int]$StatusProcessId = $PID, [switch]$FirstStatusBusy, [switch]$FirstStatusPlaying, [switch]$DropQuery)
+    return Start-Job -ArgumentList $Root, $RequestCount, $TargetProvenance, $StatusProcessId, ([bool]$FirstStatusBusy), ([bool]$FirstStatusPlaying), ([bool]$DropQuery) -ScriptBlock {
+        param($project, $count, $targetProvenance, $statusProcessId, $firstStatusBusy, $firstStatusPlaying, $dropQuery)
         $handled = @{}
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         while ($handled.Count -lt $count -and [DateTime]::UtcNow -lt $deadline) {
@@ -31,9 +31,10 @@ function Start-FakeExporter {
                     $captured = [DateTime]::UtcNow.ToString('o')
                     $tokenPayload = [ordered]@{ schemaVersion = '3.0'; sessionId = 'live-session'; editorProcessId = $statusProcessId; capturedAtUtc = $captured; operations = @('editorStatus','descendantComponents') } | ConvertTo-Json -Compress
                     $statusToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tokenPayload))
-                    [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = $false; isUpdating = $false; isPlaying = $false; statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('3.0'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
+                    [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = ($firstStatusBusy -and $handled.Count -eq 0); isUpdating = $false; isPlaying = ($firstStatusPlaying -and $handled.Count -eq 0); statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('3.0'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
                     $outputPaths = @($output)
                 }
+                if($dropQuery -and $request.operation -ne 'editorStatus'){$handled[$path.FullName]=$true;continue}
                 $provenance = if ($request.operation -eq 'editorStatus') { 'live' } else { $targetProvenance }
                 $now = [DateTime]::UtcNow.ToString('o')
                 [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "Library\AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
@@ -206,6 +207,61 @@ try {
     (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
     try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $_.Exception.Message -match 'install-project.ps1 -Force' }
     Assert-True $failed 'Schema mismatch must provide actionable forced reinstall guidance'
+    $ready.schemaVersion='3.0';$ready.editorProcessId=$PID;$ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
+    # Exercise process transport and the fresh exporter barrier together.
+    $cliSource=@'
+using System;
+using System.IO;
+public class ClientRecoveryCli {
+ public static int Main(string[] args){
+  File.AppendAllText(Environment.GetEnvironmentVariable("CLIENT_CLI_LOG"),String.Join(" ",args)+Environment.NewLine);
+  if(args[0]=="--version"){Console.Write("1.0.0-beta.12");return 0;}
+  if(Array.IndexOf(args,"--help")>=0){Console.Write("Usage: unity "+args[0]+" [options]\n--project-path <path> --format <format> --non-interactive");return 0;}
+  string project=Environment.GetEnvironmentVariable("CLIENT_CLI_ROOT").Replace("\\","\\\\");
+  Console.Write("{\"success\":true,\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+Environment.GetEnvironmentVariable("CLIENT_CLI_PID")+",\"state\":\"ready\",\"role\":\"editor\"}]}}");return 0;
+ }
+}
+'@
+    $fakeCli=Join-Path $testRoot 'recovery-unity.exe';Add-Type -TypeDefinition $cliSource -OutputAssembly $fakeCli -OutputType ConsoleApplication
+    $env:CLIENT_CLI_LOG=Join-Path $testRoot 'recovery-cli.log';$env:CLIENT_CLI_ROOT=$projectRoot;$env:CLIENT_CLI_PID=[string]$PID
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $job=Start-FakeExporter -Root $projectRoot -RequestCount 1
+    try {
+        & $client -Operation editorStatus -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli | Out-Null
+        Assert-True (-not (Test-Path -LiteralPath $env:CLIENT_CLI_LOG)) 'Healthy exporter status performs no CLI work'
+    }finally{Wait-Job $job|Out-Null;Remove-Job $job}
+    foreach($scenario in @('disabled','playing')){
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job=Start-FakeExporter -Root $projectRoot -RequestCount 1 -FirstStatusBusy:($scenario -eq 'disabled') -FirstStatusPlaying:($scenario -eq 'playing')
+        try {
+            $failed=$false
+            try{& $client -Operation editorStatus -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -DisableCliRecovery:($scenario -eq 'disabled') | Out-Null}catch{$failed=$true}
+            Assert-True ($failed -and -not (Test-Path -LiteralPath $env:CLIENT_CLI_LOG)) 'Disabled recovery and Play mode never invoke CLI'
+        }finally{Wait-Job $job|Out-Null;Remove-Job $job}
+    }
+    foreach($mode in @('oneShot','session')){
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job=Start-FakeExporter -Root $projectRoot -RequestCount 3 -FirstStatusBusy
+        try {
+            if($mode -eq 'oneShot'){$r=& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 3}
+            else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 3}
+            Assert-True ($r.success -and $r.runtimeFresh -and $r.cliRecovery.attempted) 'Busy status recovers through CLI and fresh exporter barrier'
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            Assert-True (@($requests|Where-Object operation -eq 'editorStatus').Count -eq 2 -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'One recovery barrier without duplicated query'
+        } finally {Wait-Job $job | Out-Null;Remove-Job $job}
+    }
+    foreach($mode in @('oneShot','session')){
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job=Start-FakeExporter -Root $projectRoot -RequestCount 2 -DropQuery
+        try {
+            $failed=$false
+            if($mode -eq 'oneShot'){try{& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 1 | Out-Null}catch{$failed=$_.Exception.Message -match 'response_timeout'}}
+            else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $fakeCli -TimeoutSeconds 2;$failed=-not $r.success}
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            Assert-True ($failed -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'Unknown timed-out query outcome is never resubmitted'
+        }finally{Wait-Job $job|Out-Null;Remove-Job $job}
+    }
+    Remove-Item Env:CLIENT_CLI_LOG,Env:CLIENT_CLI_ROOT,Env:CLIENT_CLI_PID -ErrorAction SilentlyContinue
     Write-Host "Unity Scene Context client tests passed ($script:assertions assertions)."
 }
 finally {

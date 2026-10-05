@@ -1,3 +1,4 @@
+Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 $ErrorActionPreference='Stop'
 if(-not ('UnitySerialized.Reader' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '..\assets\serialized\UnitySerializedReader.cs') }
 
@@ -235,20 +236,10 @@ function Get-QueryLimits {param($Query,[int]$MaxGroups,[int]$MaxPropertiesPerGro
     return $limits
 }
 function Get-SerializedCli {param($Context,[string]$UnityCliPath)
-    $r=[pscustomobject]@{Path=$null;Version=$null;Operations=@{};Warnings=@()}
-    try{
-        $path=if($UnityCliPath){$UnityCliPath}else{(Get-Command unity.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1).Source}
-        if(-not $path){$r.Warnings+='Unity CLI unavailable; using exact saved identities.';return $r}
-        $version=Invoke-LocalProcess $path @('--version') $Context.Project
-        $r.Version=$version.Text.Trim();$contract=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\references\unity-cli-dependency.json')|ConvertFrom-Json
-        if($version.ExitCode -ne 0 -or $r.Version -notin @($contract.testedVersions)){$r.Warnings+='Untested Unity CLI; using offline provider.';return $r}
-        $r.Path=$path
-        # beta.9 predates the machine manifest. Negotiate each operation independently.
-        $manifest=$null
-        if($r.Version -ne '1.0.0-beta.9'){$discovery=Invoke-LocalProcess $path @('commands','--format','json','--non-interactive') $Context.Project;if($discovery.ExitCode -eq 0){try{$manifest=$discovery.Text|ConvertFrom-Json}catch{}}}
-        $vcs=if($manifest.data.commands){@($manifest.data.commands|Where-Object name -eq 'vcs'|Select-Object -First 1)}else{@()}
-        foreach($op in @('diff','conflicts','explain')){if($vcs.Count){$r.Operations[$op]=$op -in @($vcs[0].subcommands|ForEach-Object{$_.name})}else{$probe=Invoke-LocalProcess $path @('vcs',$op,'--help') $Context.Project;$r.Operations[$op]=$probe.ExitCode -eq 0}}
-    }catch{$r.Path=$null;$r.Warnings+='CLI negotiation failed; using offline provider.'};return $r
+    $r=New-SceneCliState $Context.Project $UnityCliPath
+    Initialize-SceneCliManifest $r $Context.Project
+    foreach($op in @('diff','conflicts','explain')){[void](Test-SceneCliOperation $r $op $Context.Project)}
+    return $r
 }
 function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
     $r=[pscustomobject]@{Used=$false;Matches=@{};Labels=@{};Warnings=@();Truncations=0}
@@ -264,14 +255,17 @@ function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
             if($null -ne $snapshot.Bytes){$blob=(Invoke-ContextGit $Context @('hash-object','-w','--stdin') $envs $snapshot.Bytes).Text.Trim();[void](Invoke-ContextGit $Context @('update-index','--add','--cacheinfo','100644',$blob,$Context.RepoPath) $envs)}
             $tree=(Invoke-ContextGit $Context @('write-tree') $envs).Text.Trim();$commits+=,(Invoke-ContextGit $Context @('commit-tree',$tree) $envs ([Text.Encoding]::UTF8.GetBytes("context snapshot`n"))).Text.Trim()
         }
-        $run=Invoke-LocalProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $Context.Project $envs
-        if($run.ExitCode -ne 0){throw 'CLI comparison failed'}
-        $payload=$run.Text|ConvertFrom-Json;if($payload.errors){throw 'CLI comparison returned errors'};$data=if($payload.data){$payload.data}else{$payload}
+        $run=Invoke-SceneCliProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $Context.Project -Environment $envs -TimeoutMilliseconds 30000 -MaxBytes 67108864
+        $data=Read-SceneCliEnvelope $run $Cli 'diff';Assert-SceneCliVcsData $data 'diff';$Cli.OperationStates['diff']='validated'
         foreach($change in @($data.changes)){
             if(-not $change.object){continue};$key=[string]$change.object.classId+':'+[string]$change.object.anchor
             $r.Labels[$key]=[pscustomobject]@{confidence=[string]$change.confidence;hierarchyPath=[string]$change.hierarchyPath}
             # Accept changed-ID matches only when explicit paired identities are supplied.
             $from=$change.fromObject;$to=$change.toObject
+            if($from -and $to){
+                $fromAnchor=[string]$from.anchor;$toAnchor=[string]$to.anchor
+                if(-not $Before.Document.ByID.ContainsKey($fromAnchor) -or -not $After.Document.ByID.ContainsKey($toAnchor) -or $Before.Document.ByID[$fromAnchor].ClassID -ne $from.classId -or $After.Document.ByID[$toAnchor].ClassID -ne $to.classId){throw 'CLI paired identity does not match exact snapshots'}
+            }
             if($from -and $to -and $change.confidence -notmatch 'uncertain|ambiguous'){$r.Matches[([string]$from.classId+':'+[string]$from.anchor)]=[string]$to.classId+':'+[string]$to.anchor}
             # beta.9/beta.11 expose the candidate identity with previous name/path,
             # not paired anchors. Recover only a unique baseline identity nominated
@@ -294,24 +288,26 @@ function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
         if($r.Truncations){$r.Warnings+='CLI value truncation detected; exact snapshots supply property values.'}
         if($data.uncertainMatches){$r.Warnings+='CLI reported uncertain identity matches; exact anchors or uniquely nominated likely matches are used.'}
         $r.Used=$true
-    }catch{$r.Warnings+='CLI snapshot comparison unavailable; exact identity comparison used.'}
+    }catch{$r.Matches=@{};$r.Labels=@{};$r.Used=$false;if($Cli.OperationStates['diff'] -ne 'failed'){$Cli.OperationStates['diff']='incompatible'};$r.Warnings+='CLI snapshot comparison unavailable or incompatible; exact identity comparison used. '+$_.Exception.Message}
     finally{if($temp -and (Test-Path -LiteralPath $temp)){$root=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;$full=[IO.Path]::GetFullPath($temp);if($full.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $full -Recurse -Force}}}
     return $r
 }
 function Add-CliConflictContext {param($Context,$Cli,$Result)
     $op=if($Context.Asset){'explain'}else{'conflicts'}
     if(-not $Cli.Path -or -not $Cli.Operations[$op]){return}
+    $warningCount=$Cli.Warnings.Count
     try{
         $args=@('vcs',$op);if($Context.Asset){$args+=,$Context.Asset};$args+=@('--format','json','--non-interactive')
-        $run=Invoke-LocalProcess $Cli.Path $args $Context.Project
-        if($run.ExitCode -ne 0){throw 'Conflict CLI unavailable'};$payload=$run.Text|ConvertFrom-Json;if($payload.errors){throw 'Conflict CLI returned errors'};$data=if($payload.data){$payload.data}else{$payload}
+        $run=Invoke-SceneCliProcess $Cli.Path $args $Context.Project -TimeoutMilliseconds 30000
+        $data=Read-SceneCliEnvelope $run $Cli $op;Assert-SceneCliVcsData $data $op;$Cli.OperationStates[$op]='validated'
         # CLI eligibility describes tool support only. Exact stage values remain the evidence.
-        if($null -ne $data.mergeEligible){$Result.mergeEligible=[bool]$data.mergeEligible}
+        if($data.mergeEligible -is [bool]){$Result.mergeEligible=$data.mergeEligible}
         if(-not $Context.Asset){foreach($entry in @($data.conflicts)+@($data.files)){
             if($null -eq $entry -or $null -eq $entry.mergeEligible){continue};$path=if($entry.path){[string]$entry.path}else{[string]$entry.assetPath}
             foreach($file in $Result.files){if($path -ceq $file.path -or $path -ceq ($Context.Prefix+$file.path)){$file.mergeEligible=[bool]$entry.mergeEligible}}
         }}
         $Result.cliContext=[ordered]@{operation=$op;eligibilityMeaning='tool eligibility, not proof of resolution';snapshotEvidence='Git stages above'}
-    }catch{$Result.warnings+='CLI conflict context unavailable; exact Git stages used.'}
+    }catch{if($Cli.OperationStates[$op] -ne 'failed'){$Cli.OperationStates[$op]='incompatible'};$Result.warnings+='CLI conflict context unavailable or incompatible; exact Git stages used. '+$_.Exception.Message}
+    $Result.warnings+=@($Cli.Warnings | Select-Object -Skip $warningCount);$Result.cliNotifications=$Cli.Notifications
 }
 Export-ModuleMember -Function *

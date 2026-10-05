@@ -19,6 +19,9 @@ param(
     [ValidateRange(1, 32)][int]$MaxOperations = 12,
     [ValidateRange(1, 600)][int]$TimeoutSeconds = 60,
     [ValidateRange(1, 300)][int]$StatusFreshnessSeconds = 30,
+    [string]$UnityCliPath,
+    [switch]$DisableCliRecovery,
+    [ValidateRange(1,60)][int]$CliRecoveryTimeoutSeconds = 30,
     [switch]$FinalStatusCheck,
     [switch]$AllowCached,
     [switch]$SkipStatusBarrier,
@@ -26,6 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 if ($QueriesJsonPath -and $PSBoundParameters.ContainsKey('QueriesJson')) { throw 'QueriesJson and QueriesJsonPath are mutually exclusive.' }
 if (-not $QueriesJsonPath -and -not $PSBoundParameters.ContainsKey('QueriesJson')) { throw 'Provide QueriesJsonPath or QueriesJson.' }
 
@@ -153,7 +157,7 @@ function New-SessionErrorSummary {
     }
 }
 
-function Invoke-SessionStatusBarrier {
+function Invoke-SessionStatusBarrierCore {
     param([Parameter(Mandatory = $true)]$Directories, [Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)][int]$Timeout)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $envelope = [ordered]@{ schemaVersion = '3.0'; requestId = New-AgentContextRequestId; operation = 'editorStatus'; query = [pscustomobject]@{}; limits = [pscustomobject]@{} }
@@ -170,7 +174,8 @@ function Invoke-SessionStatusBarrier {
     catch { Throw-AgentContextClientError -Category 'exporter_not_ready' -Message ("The editor-status output is malformed: {0}" -f $_.Exception.Message) }
     Assert-AgentContextCapabilityRecord -StatusDetails $details -RequestedOperation 'editorStatus'
     if ($details.isCompiling -or $details.isUpdating -or $details.isPlaying) {
-        Throw-AgentContextClientError -Category 'editor_not_idle' -Message 'Unity Editor is compiling, updating, or playing; wait for an idle status and retry.'
+        if($details.isPlaying){Throw-AgentContextClientError -Category 'editor_playing' -Message 'Live context requires an idle Editor.'}
+        Throw-AgentContextClientError -Category 'editor_not_idle' -Message 'Unity Editor is compiling or updating.'
     }
     $token = [string]$details.statusToken
     if ([string]::IsNullOrWhiteSpace($token)) { Throw-AgentContextClientError -Category 'exporter_not_ready' -Message 'The editorStatus output did not provide a statusToken.' }
@@ -181,6 +186,22 @@ function Invoke-SessionStatusBarrier {
         Token = $token
         Barrier = [pscustomobject]@{ kind = 'fresh'; runtimeFresh = $true; capturedAtUtc = $details.capturedAtUtc; editorSessionId = $details.editorSessionId; note = 'Fresh editorStatus capability and idle-state negotiation completed.' }
         Timings = [ordered]@{ statusBarrierMs = [int]$watch.ElapsedMilliseconds; requestWriteMs = $live.Timings.requestWriteMs; requestQueueDelayMs = $live.Timings.requestQueueDelayMs; unityExecutionMs = $live.Timings.unityExecutionMs; responseWaitMs = $live.Timings.responseWaitMs; responseParseMs = $live.Timings.responseParseMs }
+    }
+}
+
+function Invoke-SessionStatusBarrier {
+    param($Directories,[string]$Root,[int]$Timeout)
+    try { Invoke-SessionStatusBarrierCore -Directories $Directories -Root $Root -Timeout $Timeout }
+    catch {
+        $original=$_
+        $category=Get-SessionExceptionCategory -ErrorRecord $_
+        if($DisableCliRecovery -or $SkipStatusBarrier -or 'maintainArtifacts' -in @($queries.operation) -or $recoveryUsed -or $category -notin @('response_timeout','editor_unavailable','editor_not_idle')){throw}
+        $script:recoveryUsed=$true
+        $script:cliRecovery=Invoke-SceneCliDiagnostics -Root $Root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -WaitUntilReady -ExpectedEditorProcessId ([int]$ready.editorProcessId)
+        $script:cliOriginalFailure=$original.Exception.Message
+        $script:ready=Assert-AgentContextExporterReady -Root $Root -Directories $Directories
+        try { Invoke-SessionStatusBarrierCore -Directories $Directories -Root $Root -Timeout $Timeout }
+        catch { $code=Get-SessionExceptionCategory -ErrorRecord $_;throw (New-AgentContextClientException -Category $code -Message ($_.Exception.Message+' Original failure: '+$original.Exception.Message+' CLI recovery: '+($cliRecovery | ConvertTo-Json -Depth 20 -Compress)) -Details $cliRecovery) }
     }
 }
 
@@ -216,7 +237,9 @@ $statusDetails = $null
 $statusToken = ''
 $statusBarrier = $null
 $statusTiming = [ordered]@{}
-$recoveryUsed = $false
+$script:recoveryUsed = $false
+$script:cliRecovery=$null
+$script:cliOriginalFailure=$null
 $offline = $null -eq $ready
 
 if (-not $offline -and -not $SkipStatusBarrier) {
@@ -290,10 +313,15 @@ foreach ($query in $queries) {
             break
         }
         catch {
-            if ($attempt -eq 0 -and -not $SkipStatusBarrier -and -not $recoveryUsed -and (Get-SessionRecoveryCategory -ErrorRecord $_)) {
+            if ($attempt -eq 0 -and $query.operation -ne 'maintainArtifacts' -and -not $DisableCliRecovery -and -not $SkipStatusBarrier -and -not $recoveryUsed -and (Get-SessionRecoveryCategory -ErrorRecord $_)) {
                 $attempt++
-                $recoveryUsed = $true
+                $script:recoveryUsed = $true
+                $script:cliOriginalFailure=$_.Exception.Message
+                if((Get-SessionExceptionCategory -ErrorRecord $_) -in @('editor_unavailable','editor_not_idle')){
+                    $script:cliRecovery=Invoke-SceneCliDiagnostics -Root $root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -WaitUntilReady -ExpectedEditorProcessId ([int]$ready.editorProcessId)
+                }
                 try {
+                    $ready=Assert-AgentContextExporterReady -Root $root -Directories $directories
                     $status = Invoke-SessionStatusBarrier -Directories $directories -Root $root -Timeout $TimeoutSeconds
                     $statusDetails = $status.Details
                     $statusToken = $status.Token
@@ -308,6 +336,10 @@ foreach ($query in $queries) {
                 }
             }
             $category = Get-SessionExceptionCategory -ErrorRecord $_
+            if($category -eq 'response_timeout' -and -not $DisableCliRecovery -and -not $SkipStatusBarrier -and -not $recoveryUsed -and $query.operation -ne 'maintainArtifacts'){
+                $script:recoveryUsed=$true;$script:cliOriginalFailure=$_.Exception.Message
+                $script:cliRecovery=Invoke-SceneCliDiagnostics -Root $root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -ExpectedEditorProcessId ([int]$ready.editorProcessId)
+            }
             [void]$querySummaries.Add((New-SessionErrorSummary -Query $query -Category $category -Message $_.Exception.Message -ProjectPath $root -EditorSessionId ([string]$ready.editorSessionId) -RuntimeFresh (-not $SkipStatusBarrier) -Provenance 'live' -Timings $timings))
             break
         }
@@ -376,6 +408,7 @@ $finalQueryArray = @($querySummaries | ForEach-Object { $_ })
 $finalSummary.queries = $finalQueryArray
 $finalSummary.errors = $finalErrors
 $finalSummary.timings = $totalTimings
+$finalSummary.cliRecovery=[pscustomobject]@{diagnostics=$cliRecovery;originalFailure=$cliOriginalFailure;attempted=($null -ne $cliRecovery)}
 $finalSummary.recoveryAttempted = $recoveryUsed
 $finalSummary.recoveryAttempts = if ($recoveryUsed) { 1 } else { 0 }
 [pscustomobject]$finalSummary

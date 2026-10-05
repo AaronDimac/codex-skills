@@ -76,6 +76,8 @@ Transform:
  $unborn=Helper 'invoke-unity-change-summary.ps1';Check ($unborn.files.Count -eq 1) 'Unborn untracked discovery'
  git -C $root add .
  $unbornIndex=Helper 'invoke-unity-change-summary.ps1';Check ($unbornIndex.source -eq 'index' -and $unbornIndex.files[0].counts.added -eq 5) 'Unborn index candidate'
+ WriteAsset 'ProjectSettings/ProjectVersion.txt' "m_EditorVersion: 6000.0.47f1`n"
+ git -C $root add ProjectSettings/ProjectVersion.txt
  git -C $root commit -qm base
  $first=(git -C $root rev-parse HEAD).Trim()
  $overview=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'};Check ($overview.totalObjects -eq 5) 'Object overview';Check ($overview.groups[0].properties.Count -eq 0) 'Discovery must be compact'
@@ -154,7 +156,7 @@ Transform:
  Check (($facts|Where-Object property -eq array).sequence -match 'no asserted safe') 'Conservative ordered conflict'
  $boundedConflict=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity';MaxOutputBytes=2048}
  Check ($boundedConflict.coverage -eq 'partial' -and $boundedConflict.omissions.properties -gt 0) 'Conflict output budget'
- $inventory=Helper 'invoke-unity-conflict-context.ps1';Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
+ $inventory=Helper 'invoke-unity-conflict-context.ps1';if($inventory.cliVersion -eq '1.0.0-beta.12'){Check ($inventory.cliOperationStates.conflicts -eq 'validated' -and $conflict.cliOperationStates.explain -eq 'validated') 'Real beta.12 conflict/explain contracts'};Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
  Check ((Get-FileHash (Join-Path $root '.git/index')).Hash -eq $indexBefore) 'Conflict reads preserve index'
  git -C $root update-index --force-remove Assets/Test.unity
  $stageLines="100644 $($blobs[0]) 1`tAssets/Test.unity`n100644 $($blobs[1]) 2`tAssets/Test.unity`n"

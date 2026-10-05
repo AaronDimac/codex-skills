@@ -107,23 +107,27 @@ function Get-UnityCliState($Package) {
     catch { $detectionError = $_.Exception.Message }
     if ($path) {
         try {
-            $output = (& $path --version 2>&1 | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0 -or -not $output) { throw "version command exited with code $LASTEXITCODE" }
+            Import-Module (Join-Path $Package.Source 'scripts\unity-cli-support.psm1') -Force -DisableNameChecking
+            $versionRun=Invoke-SceneCliProcess $path @('--version') (Get-Location).Path
+            $output=$versionRun.Text.Trim()
+            if ($versionRun.ExitCode -ne 0 -or -not $output) { throw "version command exited with code $($versionRun.ExitCode)" }
             $detected = $output
         }
         catch { $detectionError = "Could not run Unity CLI at $path. Check access permissions, elevation policy, PATH, and executable conflicts. $($_.Exception.Message)" }
     }
-    $compatible = $detected -in @($contract.testedVersions)
-    [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible }
+    Import-Module (Join-Path $Package.Source 'scripts\unity-cli-support.psm1') -Force -DisableNameChecking
+    $classification = Get-SceneCliVersionClass $detected $contract
+    $compatible = $classification -in @('tested','newerUntested')
+    [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible; Classification=$classification }
 }
 function Install-RequiredUnityCli($State,$Package) {
     $required = [string]$State.Contract.requiredVersion
     $detected = if ($State.DetectedVersion) { [string]$State.DetectedVersion } elseif ($State.DetectionError) { "<unavailable: $($State.DetectionError)>" } else { '<not installed>' }
-    Write-Warning "Unity Scene Context $($Package.PluginVersion) requires Unity CLI $required.`nThe installed Unity CLI is $detected.`nUse -InstallUnityCli to install or replace the required version."
+    Write-Warning "Unity Scene Context $($Package.PluginVersion) recommends Unity CLI $required as the installation target.`nThe installed Unity CLI is $detected.`nUntested newer versions are probed at runtime. Use -InstallUnityCli for unavailable/unsupported versions, or -InstallUnityCli -ReplaceUnityCli for explicit replacement."
     if (-not $InstallUnityCli) { return $State }
     $installerUrl = [string]$State.Contract.officialInstallerUrl
     if (-not $PSCmdlet.ShouldProcess("user-global Unity CLI ($required)", "Download the official SHA-256-verifying installer and install or replace unity.exe")) { return $State }
-    Write-Host "Unity Scene Context will now modify the user-global Unity CLI installation. Required version: $required; channel: $($State.Contract.requiredChannel)."
+    Write-Host "Unity Scene Context will now modify the user-global Unity CLI installation. Recommended installation target: $required; channel: $($State.Contract.requiredChannel)."
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ("unity-cli-installer-{0}.ps1" -f [Guid]::NewGuid().ToString('N'))
     try {
         try { Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $temporary }
@@ -204,7 +208,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
             }
         }
     }
-    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries; unityCliRequiredVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliDetectedVersion=if($script:unityCliState){[string]$script:unityCliState.DetectedVersion}else{$null}; unityCliPath=if($script:unityCliState){[string]$script:unityCliState.Path}else{$null}; unityCliDetectionError=if($script:unityCliState){[string]$script:unityCliState.DetectionError}else{$null} }
+    $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries; unityCliRequiredVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliRecommendedVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliClassification=if($script:unityCliState){[string]$script:unityCliState.Classification}else{$null}; unityCliOperationsValidated=$false; unityCliDetectedVersion=if($script:unityCliState){[string]$script:unityCliState.DetectedVersion}else{$null}; unityCliPath=if($script:unityCliState){[string]$script:unityCliState.Path}else{$null}; unityCliDetectionError=if($script:unityCliState){[string]$script:unityCliState.DetectionError}else{$null} }
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Destination '.agent-skill-installation.json') -Encoding UTF8
 }
 function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
@@ -233,6 +237,7 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
 if($ReplaceUnityCli -and -not $InstallUnityCli){throw '-ReplaceUnityCli requires -InstallUnityCli.'}
 $package=Get-SkillSource $Name
 $script:unityCliState=Get-UnityCliState $package
+if($script:unityCliState -and $script:unityCliState.Classification -eq 'newerUntested'){Write-Warning 'Unity CLI is newer than tested releases. Declared operations will be probed and responses validated at runtime; installation does not validate responses.'}
 if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }

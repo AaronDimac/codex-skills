@@ -19,19 +19,19 @@ public class AdapterFixture {
  public static int Main(string[] args){
   File.AppendAllText(Environment.GetEnvironmentVariable("ADAPTER_LOG"),String.Join(" ",args)+"|"+(Environment.GetEnvironmentVariable("GIT_OBJECT_DIRECTORY")??"")+Environment.NewLine);
   if(Array.IndexOf(args,"--version")>=0){Console.Write(Environment.GetEnvironmentVariable("ADAPTER_VERSION"));return 0;}
-  if(Array.IndexOf(args,"--help")>=0){return 0;}
+  if(Array.IndexOf(args,"--help")>=0){Console.Write("Usage: unity "+args[0]+" "+args[1]+" [options] <path>\n--from <ref> --to <ref> --format <format> --non-interactive");return 0;}
   if(args.Length>0 && args[0]=="commands"){Console.Write("{\"data\":{\"commands\":[{\"name\":\"vcs\",\"subcommands\":[{\"name\":\"diff\"}]}]}}");return 0;}
   string mode=Environment.GetEnvironmentVariable("ADAPTER_MODE");
   if(mode=="error")return 7;if(mode=="malformed"){Console.Write("{");return 0;}
   string aggregate=mode=="aggregate"?"true":"false";
   string individual=mode=="individual"?"true":"false";
-  Console.Write("{\"success\":true,\"data\":{\"valuesTruncated\":"+aggregate+",\"uncertainMatches\":1,\"changes\":[{\"object\":{\"anchor\":1,\"classId\":114},\"hierarchyPath\":\"Attributed\",\"confidence\":\"exact\",\"values\":[{\"field\":\"value\",\"from\":\"opaque\",\"to\":\"opaque\",\"truncated\":"+individual+"}]}]}}");return 0;
+  Console.Write("{\"success\":true,\"data\":{\"valuesTruncated\":"+aggregate+",\"uncertainMatches\":1,\"changes\":[{\"object\":{\"anchor\":1,\"classId\":114},\"hierarchyPath\":\"Attributed\",\"confidence\":\"exact\",\"change\":\"changed\",\"values\":[{\"field\":\"value\",\"from\":\"opaque\",\"to\":\"opaque\",\"truncated\":"+individual+"}]}]}}");return 0;
  }
 }
 '@
  $exe=Join-Path $root 'unity.exe';Add-Type -TypeDefinition $fake -OutputAssembly $exe -OutputType ConsoleApplication
  $env:ADAPTER_LOG=Join-Path $root 'cli.log';$head=(git -C $root rev-parse HEAD).Trim();$index=(Get-FileHash (Join-Path $root '.git/index')).Hash;$objects=@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.11')){
+ foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13','1.1.0','2.0.0')){
   $env:ADAPTER_VERSION=$version
   foreach($mode in @('aggregate','individual','error','malformed')){
    $env:ADAPTER_MODE=$mode
@@ -43,15 +43,15 @@ public class AdapterFixture {
   }
  }
  $log=Get-Content -Raw -LiteralPath $env:ADAPTER_LOG
- Check ($log -match 'commands --format json' -and $log -match '--from [a-f0-9]{40} --to [a-f0-9]{40}') 'Discovery and synthetic snapshot endpoints'
+ Check ($log -match 'vcs diff --help' -and $log -match '--from [a-f0-9]{40} --to [a-f0-9]{40}') 'Discovery and synthetic snapshot endpoints'
  $env:ADAPTER_VERSION='1.0.0-beta.8';$data=(& $helper -UnityProjectRoot $root -AssetPath Assets/Test.asset -UnityCliPath $exe)|ConvertFrom-Json
- Check ($data.provider -eq 'offline-exact' -and $data.warnings -match 'Untested') 'Untested versions stay offline'
+ Check ($data.provider -eq 'offline-exact' -and $data.warnings -match 'Unsupported') 'Untested versions stay offline'
  $data=(& $helper -UnityProjectRoot $root -AssetPath Assets/Test.asset -UnityCliPath (Join-Path $root 'missing.exe'))|ConvertFrom-Json
  Check ($data.success -and $data.provider -eq 'offline-exact') 'Missing executable stays offline'
  Check ((git -C $root rev-parse HEAD).Trim() -eq $head -and (Get-FileHash (Join-Path $root '.git/index')).Hash -eq $index) 'Refs and index unchanged on failures'
  Check (@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count -eq $objects) 'No permanent objects'
  Check ([IO.File]::ReadAllText((Join-Path $root 'Assets/Test.asset')) -eq $base.Replace('value: 1','value: 2')) 'Authored bytes unchanged'
- Write-Output "CLI adapter assertions: $assertions (beta.9 and beta.11)"
+ Write-Output "CLI adapter assertions: $assertions (tested and future releases)"
 }finally{
  Remove-Item Env:ADAPTER_LOG,Env:ADAPTER_VERSION,Env:ADAPTER_MODE -ErrorAction SilentlyContinue
  $full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\';if($full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $full)){Remove-Item -LiteralPath $full -Recurse -Force}

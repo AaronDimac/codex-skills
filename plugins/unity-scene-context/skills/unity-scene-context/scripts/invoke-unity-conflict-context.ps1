@@ -16,7 +16,7 @@ try {
  $MaxGroups=$limits.MaxGroups;$MaxPropertiesPerGroup=$limits.MaxPropertiesPerGroup;$MaxValueCharacters=$limits.MaxValueCharacters;$MaxOutputBytes=$limits.MaxOutputBytes
  $stages=(Invoke-ContextGit $ctx @('ls-files','--full-name','--unmerged','-z')).Text.Split([char]0)
  $inventory=@{};foreach($stage in $stages){if($stage -match '^\d+ ([a-f0-9]+) ([123])\t(.+)$'){$path=$matches[3];if($path.StartsWith($ctx.Prefix,[StringComparison]::Ordinal)){$path=$path.Substring($ctx.Prefix.Length);if(-not $inventory.ContainsKey($path)){$inventory[$path]=@()};$inventory[$path]+=,[ordered]@{stage=[int]$matches[2];blobSha=$matches[1]}}}}
- $cli=Get-SerializedCli $ctx $UnityCliPath;$r.cliVersion=$cli.Version;$r.warnings+=@($cli.Warnings)
+ $cli=Get-SerializedCli $ctx $UnityCliPath;$r.cliCompatibility=$cli.Classification;$r.cliOperationStates=$cli.OperationStates;$r.cliNotifications=$cli.Notifications;$r.cliVersion=$cli.Version;$r.warnings+=@($cli.Warnings)
  if(-not $AssetPath){$r.Remove('groups');$r.totalFiles=$inventory.Count;$r.files=@();foreach($path in @($inventory.Keys|Sort-Object)){if($r.files.Count -ge $MaxGroups){$r.omissions.files++;continue};$r.files+=,[ordered]@{path=$path;stages=$inventory[$path];semantic=([IO.Path]::GetExtension($path) -in @('.unity','.prefab','.asset'))}};Add-CliConflictContext $ctx $cli $r;Write-SerializedResult $r $MaxOutputBytes;return}
  if(-not $inventory.ContainsKey($ctx.Asset)){throw 'Selected asset has no unmerged Git stages'}
  if([IO.Path]::GetExtension($ctx.Asset) -notin @('.unity','.prefab','.asset')){throw 'Semantic conflict inspection requires .unity, .prefab, or .asset'}

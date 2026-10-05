@@ -14,7 +14,7 @@ Path check: a Unity project root contains `Assets`, `Packages`, and `ProjectSett
 - PowerShell blocks the helper: launch it with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" ...`; do not rely on direct `& script.ps1` execution.
 - Query JSON is malformed or loses quotes: write the query as UTF-8 with `Set-Content` and pass `-QueryJsonPath`; this is required for strings with spaces, quotes, arrays, or nested objects. See [examples.md](examples.md).
 - Stale status: submit a new unique `editorStatus`; cached files never prove a live Editor. For a short burst of related requests, reuse its returned `statusToken` with `-StatusToken` for up to 30 seconds. `-SkipStatusBarrier` is intentionally reported as not runtime-fresh because it does not recheck idle/play-mode state.
-- Machine-readable client categories include `status_token_expired`, `status_token_session_mismatch`, `status_token_invalid`, `status_token_operation_mismatch`, `editor_not_idle`, `editor_unavailable`, and `exporter_not_ready`. Only the session wrapper may recover once from token/session freshness problems; malformed queries, unsupported operations, and missing installations are not retried.
+- Machine-readable client categories include `status_token_expired`, `status_token_session_mismatch`, `status_token_invalid`, `status_token_operation_mismatch`, `editor_not_idle`, `editor_unavailable`, and `exporter_not_ready`. Live helpers may recover once from identified transient failures; the session wrapper also refreshes token/session freshness problems within that same allowance; malformed queries, unsupported operations, and missing installations are not retried.
 - `invalid_asset_root`: correct the explicit root. Do not silently broaden the search.
 - `ambiguous_object`: retry with a candidate `globalObjectId` or `indexedPath`.
 - `object_not_found`: refresh the scene/prefab index because names and paths can change.
@@ -36,3 +36,7 @@ Path check: a Unity project root contains `Assets`, `Packages`, and `ProjectSett
 - `invalid_asset_path`, `invalid_asset_root`, or `invalid_scene_path`: use a path under `Assets/`. `Packages/` and other project folders are intentionally unsupported.
 
 Non-active scenes are loaded additively and closed without saving. If loaded/active/dirty scene state changes, stop and report it; never save scenes to repair exporter behavior.
+
+## Optional CLI diagnostics
+
+Use `get-agent-context-diagnostics.ps1 -UnityProjectRoot "<root>" -IncludeCli` for Pipeline visibility and bounded console counts. Add `-WaitUntilReady` for a bounded readiness wait, `-ReadConsoleErrors` for at most 20 error entries, or `-CommandSearch 'vcs|status'` for focused command discovery. Pipeline remains optional. CLI-ready does not prove exporter-ready; always require fresh exporter status before relying on live context. See [cli-compatibility.md](cli-compatibility.md) for version negotiation, targeting, recovery limits, and output contracts.

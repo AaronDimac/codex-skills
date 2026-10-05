@@ -1,0 +1,27 @@
+# CLI compatibility and recovery
+
+CLI dependency contract `3` recommends beta.12 for explicit installation and tests beta.9, beta.11, and beta.12. Its legacy `requiredVersion` field denotes the installation target, not an exact runtime requirement. Valid SemVer releases newer than that target, including future major releases, are `newerUntested` and eligible for operation probing. Untested older or malformed versions are `unsupported`; an absent CLI is `unavailable`. Installation records classification and `unityCliOperationsValidated: false`: installing a skill does not validate runtime responses.
+
+Only contract-declared operations are eligible. Machine discovery and exact help/flag probes establish availability; each actual response establishes compatibility. Operation states distinguish `available`, `validated`, `unsupported`, `incompatible`, and `failed`. Added response fields are ignored. Missing collections, false success, malformed identities, contradictory paired mappings, or invalid truncation flags reject CLI attribution and preserve offline exact analysis. `blockedOperations` supports targeted version/operation exclusions. New commands are never adopted automatically. CLI notifications are returned as supplemental metadata; agents should surface them without executing remediation.
+
+## Live recovery
+
+Pipeline is optional and is never installed automatically. Healthy queries do not invoke the CLI. One-shot and session helpers accept `-UnityCliPath`, `-DisableCliRecovery`, and `-CliRecoveryTimeoutSeconds` (default 30, range 1–60). One recovery allowance is shared across a session, including token refresh. Initial status timeouts and explicit compiling/updating/unavailable responses may trigger bounded CLI diagnostics, one fresh exporter status barrier, and one retry. Missing CLI/Pipeline retains bridge-only recovery. Missing exporter files, unsupported schema/operations, malformed queries, Play mode, supplied status tokens, skipped barriers, and artifact maintenance do not trigger recovery.
+
+A timed-out non-status query is never resubmitted: its execution outcome is unknown. Diagnostics may accompany the failure. CLI status cannot replace exporter capabilities, freshness tokens, or idle-state checks. Match normalized project paths exactly, verify the expected PID, exclude virtual players, and revalidate identity after waiting; CLI status's own project filter uses substring matching. A negative process/CLI visibility check is inconclusive, and its underlying errors remain visible.
+
+## Explicit diagnostics
+
+`get-agent-context-diagnostics.ps1` keeps its existing local-only default. `-Probe` requests one fresh bridge status with automatic recovery disabled; a transient probe failure adds CLI diagnostics. Additional switches:
+
+- `-IncludeCli`: inspect CLI compatibility, Pipeline visibility, and console counts when available.
+- `-WaitUntilReady`: include CLI diagnostics and use supported `status --until-ready` within the shared deadline.
+- `-ReadConsoleErrors`: include CLI diagnostics and read at most 20 error entries; never clear the Console.
+- `-CommandSearch <pattern>`: include CLI diagnostics and return at most 50 command/plugin search results. Patterns are limited to 128 characters. Use `commands --grep` where available, otherwise filter the legacy manifest locally. Search results do not authorize execution or installation.
+- `-UnityCliPath` and `-CliRecoveryTimeoutSeconds`: select the binary and diagnostic budget explicitly.
+
+Editor discovery uses explicit filtered full listings, avoiding beta.12's default tag index. Only `console_status` and `console` are executable Editor diagnostics, with explicit project targeting and invocation labels. Parameter names and responses must match the supported contract. Console output preserves buffer counts, compilation state, sample age, and dropped/reset indicators; a null ground-truth sample is unknown. Counts are supplemental evidence, never proof of exporter health. Error reads are explicit; automatic recovery uses counts only.
+
+The console contract was checked against official Pipeline `0.8.0-exp.1` sources: `Runtime/Commands/ConsoleCommand.cs`, `Runtime/Models/ConsoleLogResponse.cs`, and `Runtime/Models/ConsoleGroundTruth.cs`. See the [official package registry](https://packages.unity.com/com.unity.pipeline) and [CLI release notes](https://docs.unity.com/en-us/unity-cli/release-notes). Older or changed console schemas are rejected without blocking the exporter bridge.
+
+CLI diagnostic streams are bounded to 1 MiB each, with a 16 KiB compact CLI result. Oversized results remove console/search payloads and explicitly report truncation. Process deadlines cover discovery and execution, terminate the launched CLI on exhaustion, and preserve timeout/output-budget errors. Successful recovery summaries include original failure, diagnostic outcome, and duration; failed recovery retains the original error and supplemental diagnostics. All context queries remain read-only.
