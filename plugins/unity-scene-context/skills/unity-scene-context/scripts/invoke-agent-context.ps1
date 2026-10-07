@@ -503,6 +503,9 @@ try {
         $original.Exception.Data['cliRecovery']=$diagnostic
         throw (New-AgentContextClientException -Category 'response_timeout' -Message ($original.Exception.Message+' CLI diagnostics: '+($diagnostic|ConvertTo-Json -Depth 20 -Compress)) -Details $diagnostic)
     }
+    if($diagnostic.errorCategory -eq 'editor_blocked_by_dialog'){
+        throw (New-AgentContextClientException -Category 'editor_blocked_by_dialog' -Message (($diagnostic.errors -join ' ')+' Original failure: '+$original.Exception.Message) -Details $diagnostic)
+    }
     $retry=@{};foreach($key in $PSBoundParameters.Keys){$retry[$key]=$PSBoundParameters[$key]}
     $retry['DisableCliRecovery']=$true
     try {

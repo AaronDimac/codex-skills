@@ -218,15 +218,22 @@ using System.IO;
 public class ClientRecoveryCli {
  public static int Main(string[] args){
   File.AppendAllText(Environment.GetEnvironmentVariable("CLIENT_CLI_LOG"),String.Join(" ",args)+Environment.NewLine);
-  if(args[0]=="--version"){Console.Write("1.0.0-beta.12");return 0;}
+  if(args[0]=="--version"){Console.Write("1.0.0-beta.13");return 0;}
   if(Array.IndexOf(args,"--help")>=0){Console.Write("Usage: unity "+args[0]+" [options]\n--project-path <path> --format <format> --non-interactive");return 0;}
   string project=Environment.GetEnvironmentVariable("CLIENT_CLI_ROOT").Replace("\\","\\\\");
+  if(Environment.GetEnvironmentVariable("CLIENT_CLI_BLOCKED")=="1"){
+   Console.Write("{\"success\":false,\"errors\":[{\"code\":\"STATUS_BLOCKED_BY_DIALOG\",\"message\":\"Editor blocked by save prompt\"}],\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+Environment.GetEnvironmentVariable("CLIENT_CLI_PID")+",\"state\":\"starting\",\"role\":\"editor\",\"blockedBy\":{\"level\":\"modal\",\"title\":\"Save scene?\"}}]}}");return 1;
+  }
   Console.Write("{\"success\":true,\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+Environment.GetEnvironmentVariable("CLIENT_CLI_PID")+",\"state\":\"ready\",\"role\":\"editor\"}]}}");return 0;
  }
 }
 '@
     $fakeCli=Join-Path $testRoot 'recovery-unity.exe';New-FixtureExecutable -Source $cliSource -OutputPath $fakeCli
     $env:CLIENT_CLI_LOG=Join-Path $testRoot 'recovery-cli.log';$env:CLIENT_CLI_ROOT=$projectRoot;$env:CLIENT_CLI_PID=[string]$PID
+    $env:CLIENT_CLI_BLOCKED='1'
+    $diagnostic=(& $diagnosticClient -UnityProjectRoot $projectRoot -IncludeCli -WaitUntilReady -UnityCliPath $fakeCli | Out-String) | ConvertFrom-Json
+    Assert-True ($diagnostic.cli.errorCategory -eq 'editor_blocked_by_dialog' -and $diagnostic.cli.blockedBy.title -eq 'Save scene?' -and (Get-Content -Raw $env:CLIENT_CLI_LOG) -notmatch '--until-ready') 'Explicit diagnostics preserve dialog details and skip readiness waiting'
+    $env:CLIENT_CLI_BLOCKED='0';Remove-Item -LiteralPath $env:CLIENT_CLI_LOG
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $job=Start-FakeExporter -Root $projectRoot -RequestCount 1
     try {
@@ -243,6 +250,31 @@ public class ClientRecoveryCli {
         }finally{Wait-Job $job|Out-Null;Remove-Job $job}
     }
     foreach($mode in @('oneShot','session')){
+        $env:CLIENT_CLI_BLOCKED='1';Clear-Content $env:CLIENT_CLI_LOG -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job=Start-FakeExporter -Root $projectRoot -RequestCount 1 -FirstStatusBusy
+        try {
+            $failure=$null
+            try {
+                if($mode -eq 'oneShot'){& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 2 | Out-Null}
+                else{& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 2 | Out-Null}
+            }catch{$failure=$_}
+            Assert-True ($failure.Exception.Message -match '^editor_blocked_by_dialog:.*Save scene\?.*Original failure:.*editor_not_idle') 'Blocked recovery names dialog and preserves the original bridge failure'
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+            Assert-True ($requests.Count -eq 1 -and (Get-Content -Raw $env:CLIENT_CLI_LOG) -notmatch '--until-ready') 'Blocked recovery sends no readiness wait or bridge retry'
+        }finally{Wait-Job $job|Out-Null;Remove-Job $job}
+        $env:CLIENT_CLI_BLOCKED='0'
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job=Start-FakeExporter -Root $projectRoot -RequestCount 2
+        try {
+            if($mode -eq 'oneShot'){$r=& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 2}
+            else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 2}
+            Assert-True ($r.success -and $r.runtimeFresh) 'New request after dialog resolution performs the fresh exporter status barrier'
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            Assert-True (@($requests | Where-Object operation -eq 'editorStatus').Count -eq 1) 'Resolution never reuses CLI readiness as exporter freshness'
+        }finally{Wait-Job $job|Out-Null;Remove-Job $job}
+    }
+    foreach($mode in @('oneShot','session')){
         Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 3 -FirstStatusBusy
         try {
@@ -254,17 +286,18 @@ public class ClientRecoveryCli {
         } finally {Wait-Job $job | Out-Null;Remove-Job $job}
     }
     foreach($mode in @('oneShot','session')){
+        $env:CLIENT_CLI_BLOCKED='1'
         Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 2 -DropQuery
         try {
             $failed=$false
             if($mode -eq 'oneShot'){try{& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 1 | Out-Null}catch{$failed=$_.Exception.Message -match 'response_timeout'}}
-            else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $fakeCli -TimeoutSeconds 2;$failed=-not $r.success}
+            else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $fakeCli -TimeoutSeconds 2;$failed=-not $r.success -and $r.queries[0].errorCategory -eq 'response_timeout' -and $r.cliRecovery.diagnostics.errorCategory -eq 'editor_blocked_by_dialog'}
             $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
             Assert-True ($failed -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'Unknown timed-out query outcome is never resubmitted'
         }finally{Wait-Job $job|Out-Null;Remove-Job $job}
     }
-    Remove-Item Env:CLIENT_CLI_LOG,Env:CLIENT_CLI_ROOT,Env:CLIENT_CLI_PID -ErrorAction SilentlyContinue
+    Remove-Item Env:CLIENT_CLI_LOG,Env:CLIENT_CLI_ROOT,Env:CLIENT_CLI_PID,Env:CLIENT_CLI_BLOCKED -ErrorAction SilentlyContinue
     Write-Host "Unity Scene Context client tests passed ($script:assertions assertions)."
 }
 finally {

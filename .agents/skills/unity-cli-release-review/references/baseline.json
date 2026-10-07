@@ -1,0 +1,49 @@
+{
+  "reviewedRelease": "1.0.0-beta.13",
+  "reviewDate": "2026-10-07",
+  "officialSources": [
+    {
+      "url": "https://discussions.unity.com/t/unity-cli-1-0-0-beta-13-is-rolling-out/1738551",
+      "revision": "beta.13 announcement published 2026-10-07",
+      "retrieved": "2026-10-07"
+    },
+    {
+      "url": "https://docs.unity.com/ko-kr/unity-cli/release-notes",
+      "revision": "1.0.0-beta.13 section",
+      "retrieved": "2026-10-07"
+    },
+    {
+      "url": "https://github.com/Unity-Technologies/skills/tree/cb1dccb8f5adffcca43a5a26993fdeb8eae59433/skills/unity-cli",
+      "revision": "cb1dccb8f5adffcca43a5a26993fdeb8eae59433",
+      "retrieved": "2026-10-07"
+    },
+    {
+      "url": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.13/latest.json",
+      "revision": "win32-x64 SHA-256 9a63636402d8a087e9b67621f31b15fbe0f48eba130a91bdefb88b68aa717b20; embedded unity-cli skill",
+      "retrieved": "2026-10-07"
+    }
+  ],
+  "integrationDisposition": "Integrated into unity-scene-context 4.1.0, CLI contract 3; Editor schema 3.0 unchanged. Explicit installer target beta.13; existing tested versions retained. Shared regressions, both skill validators, plugin validation and diff checks passed. Persistent transport not shipped.",
+  "reviewedFeatures": [
+    "STATUS_BLOCKED_BY_DIALOG and optional dialog level/title details",
+    "Documented shell NDJSON framing and manual transport benchmark",
+    "Upgrade/open/build changes outside the plugin operation allowlist"
+  ],
+  "verifiedOperations": [
+    "Isolated hash-verified beta.13 exact help/flags for all eight declared operations",
+    "Real machine command discovery and search",
+    "Real disposable VCS diff, conflicts and explain through plugin adapters",
+    "Real status with no Pipeline instances",
+    "Real shell NDJSON command discovery equivalence and timing",
+    "Fixture blocked recovery, identity, optional-field and output-budget checks",
+    "Fixture no query resubmission and fresh exporter barrier after dialog resolution",
+    "Fixture installer target, retention, customization, explicit replacement preview and WhatIf",
+    "Fixture benchmark deadlines, stream limits, correlation and process cleanup"
+  ],
+  "unverifiedLiveScenarios": [
+    "Actual beta.13 blocked-dialog response capture, including per-instance field placement and types",
+    "Connected Editor readiness waiting, console diagnostics and Editor-dependent benchmark",
+    "Actual dialog resolution followed by a live exporter barrier"
+  ],
+  "liveValidationLimit": "Read-only status found no Pipeline-connected Editor. No Editor was launched, Pipeline installed, or dialog created/dismissed. Dialog details use documented fields validated defensively with fixtures; they are not claimed as experimentally verified."
+}

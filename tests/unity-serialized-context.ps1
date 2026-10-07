@@ -1,12 +1,13 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+param([string]$UnityCliPath)
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
 $helpers=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
 $assertions=0
 function Check($condition,$message){$script:assertions++;if(-not $condition){throw $message}}
 function WriteAsset($name,$text){[IO.File]::WriteAllText((Join-Path $root $name),$text,(New-Object Text.UTF8Encoding $false))}
-function Helper($name,$extra=@{}){$params=@{UnityProjectRoot=$root};foreach($key in $extra.Keys){$params[$key]=$extra[$key]};$text=& (Join-Path $helpers $name) @params; $parsed=$text|ConvertFrom-Json;Check ([Text.Encoding]::UTF8.GetByteCount($text) -le $(if($extra.MaxOutputBytes){$extra.MaxOutputBytes}else{16384})) 'Output budget';Check ($text -notmatch '!u!|%YAML|<<<<<<<') 'Raw YAML leakage';if(-not $parsed.success){throw ($parsed.errors -join '; ')};return $parsed}
+function Helper($name,$extra=@{}){$params=@{UnityProjectRoot=$root};if($UnityCliPath -and $name -in @('invoke-unity-vcs-diff.ps1','invoke-unity-conflict-context.ps1')){$params.UnityCliPath=$UnityCliPath};foreach($key in $extra.Keys){$params[$key]=$extra[$key]};$text=& (Join-Path $helpers $name) @params; $parsed=$text|ConvertFrom-Json;Check ([Text.Encoding]::UTF8.GetByteCount($text) -le $(if($extra.MaxOutputBytes){$extra.MaxOutputBytes}else{16384})) 'Output budget';Check ($text -notmatch '!u!|%YAML|<<<<<<<') 'Raw YAML leakage';if(-not $parsed.success){throw ($parsed.errors -join '; ')};return $parsed}
 try {
  foreach($dir in @('Assets','Packages','ProjectSettings')){[void](New-Item -ItemType Directory -Path (Join-Path $root $dir) -Force)}
  git -C $root init -q;git -C $root config user.name Test;git -C $root config user.email test@invalid
@@ -158,7 +159,7 @@ Transform:
  Check (($facts|Where-Object property -eq array).sequence -match 'no asserted safe') 'Conservative ordered conflict'
  $boundedConflict=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity';MaxOutputBytes=2048}
  Check ($boundedConflict.coverage -eq 'partial' -and $boundedConflict.omissions.properties -gt 0) 'Conflict output budget'
- $inventory=Helper 'invoke-unity-conflict-context.ps1';if($inventory.cliVersion -eq '1.0.0-beta.12'){Check ($inventory.cliOperationStates.conflicts -eq 'validated' -and $conflict.cliOperationStates.explain -eq 'validated') 'Real beta.12 conflict/explain contracts'};Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
+ $inventory=Helper 'invoke-unity-conflict-context.ps1';if($inventory.cliVersion -in @('1.0.0-beta.12','1.0.0-beta.13')){Check ($inventory.cliOperationStates.conflicts -eq 'validated' -and $conflict.cliOperationStates.explain -eq 'validated') 'Real tested conflict/explain contracts'};Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
  Check ((Get-FileHash (Join-Path $root '.git/index')).Hash -eq $indexBefore) 'Conflict reads preserve index'
  git -C $root update-index --force-remove Assets/Test.unity
  $stageLines="100644 $($blobs[0]) 1`tAssets/Test.unity`n100644 $($blobs[1]) 2`tAssets/Test.unity`n"

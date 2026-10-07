@@ -1,6 +1,6 @@
 {
   "contractVersion": "3",
-  "requiredVersion": "1.0.0-beta.12",
+  "requiredVersion": "1.0.0-beta.13",
   "versionPolicy": "tested-or-newer-with-operation-validation",
   "requiredChannel": "beta",
   "officialInstallerUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/install.ps1",
@@ -10,7 +10,8 @@
   "testedVersions": [
     "1.0.0-beta.9",
     "1.0.0-beta.11",
-    "1.0.0-beta.12"
+    "1.0.0-beta.12",
+    "1.0.0-beta.13"
   ],
   "optionalCommands": [
     "commands",

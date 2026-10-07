@@ -1,6 +1,6 @@
 # CLI compatibility and recovery
 
-CLI dependency contract `3` recommends beta.12 for explicit installation and tests beta.9, beta.11, and beta.12. Its legacy `requiredVersion` field denotes the installation target, not an exact runtime requirement. Valid SemVer releases newer than that target, including future major releases, are `newerUntested` and eligible for operation probing. Untested older or malformed versions are `unsupported`; an absent CLI is `unavailable`. Installation records classification and `unityCliOperationsValidated: false`: installing a skill does not validate runtime responses.
+CLI dependency contract `3` recommends beta.13 for explicit installation and tests beta.9, beta.11, beta.12, and beta.13. Its legacy `requiredVersion` field denotes the installation target, not an exact runtime requirement. Valid SemVer releases newer than that target, including future major releases, are `newerUntested` and eligible for operation probing. Untested older or malformed versions are `unsupported`; an absent CLI is `unavailable`. Installation records classification and `unityCliOperationsValidated: false`: installing a skill does not validate runtime responses.
 
 Only contract-declared operations are eligible. Machine discovery and exact help/flag probes establish availability; each actual response establishes compatibility. Operation states distinguish `available`, `validated`, `unsupported`, `incompatible`, and `failed`. Added response fields are ignored. Missing collections, false success, malformed identities, contradictory paired mappings, or invalid truncation flags reject CLI attribution and preserve offline exact analysis. `blockedOperations` supports targeted version/operation exclusions. New commands are never adopted automatically. CLI notifications are returned as supplemental metadata; agents should surface them without executing remediation.
 
@@ -11,6 +11,10 @@ Pipeline is optional and is never installed automatically. Healthy queries do no
 A timed-out non-status query is never resubmitted: its execution outcome is unknown. Diagnostics may accompany the failure. CLI status cannot replace exporter capabilities, freshness tokens, or idle-state checks. Match normalized project paths exactly, verify the expected PID, exclude virtual players, and revalidate identity after waiting; CLI status's own project filter uses substring matching. A negative process/CLI visibility check is inconclusive, and its underlying errors remain visible.
 
 ## Explicit diagnostics
+
+Beta.13 reports `STATUS_BLOCKED_BY_DIALOG` and optional instance `blockedBy` dialog level/title. Diagnostics retain up to 16 `statusErrors` code/message records (128/512 characters), alongside string `errors`; `blockedBy` is nullable with bounded, individually validated fields. Only a unique exact-project main Editor with the expected positive PID can establish `errorCategory: editor_blocked_by_dialog`. Contradictory success/error envelopes never establish readiness. Missing or malformed details leave the dialog title unknown.
+
+An identified dialog skips readiness waiting and bridge retries in explicit, one-shot, and session diagnostics. Resolve the named dialog in the Editor, then make a fresh request: the normal exporter status barrier runs again. No dialog is dismissed automatically. A non-status query timeout retains `response_timeout` with supplemental dialog diagnostics and is never resubmitted. Editor schema remains `3.0`.
 
 `get-agent-context-diagnostics.ps1` keeps its existing local-only default. `-Probe` requests one fresh bridge status with automatic recovery disabled; a transient probe failure adds CLI diagnostics. Additional switches:
 

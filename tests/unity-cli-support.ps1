@@ -36,10 +36,32 @@ public class SceneCliFixture {
   if(args[0]=="status"){
    string project=Environment.GetEnvironmentVariable("SCENE_CLI_ROOT").Replace("\\","\\\\");
    if(mode=="collision")project+="-other";
+   if(mode=="parent")project=Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCENE_CLI_ROOT")).Replace("\\","\\\\");
    string role=mode=="virtual"?"virtual-player":"editor";
    int pid=mode=="wrongPid"?999:123;
    bool wait=Array.IndexOf(args,"--until-ready")>=0;
-   string state=mode=="busy"&&!wait?"compiling":"ready";
+   if(mode.StartsWith("wait") && wait){
+    if(mode=="waitPid")pid=999;
+    if(mode=="waitSibling")project+="-other";
+    if(mode=="waitParent")project=Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCENE_CLI_ROOT")).Replace("\\","\\\\");
+    if(mode=="waitVirtual")role="virtual-player";
+   }
+   if(mode.StartsWith("blocked") || mode=="contradictory" || (mode=="waitBlocked" && wait)){
+    string details=mode=="blockedMissing"?"":mode=="blockedMalformed"?",\"blockedBy\":{\"level\":[],\"title\":42}":mode=="blockedString"?",\"blockedBy\":\"Save scene?\"":",\"blockedBy\":{\"level\":\"modal\",\"title\":\"Save scene?\"}";
+    if(mode=="blockedWrongPid")pid=999;
+   if(mode=="blockedVirtual")role="virtual-player";
+    if(mode=="blockedSibling")project+="-other";
+    if(mode=="blockedParent")project=Path.GetDirectoryName(Environment.GetEnvironmentVariable("SCENE_CLI_ROOT")).Replace("\\","\\\\");
+    bool success=mode=="contradictory";
+    string duplicate=mode=="blockedDuplicate"?",{\"project\":\""+project+"\",\"pid\":999,\"role\":\"editor\",\"state\":\"ready\"}":"";
+    string vp=mode=="blockedVpId"?",\"vpId\":1":"";
+    string errors="{\"code\":\"STATUS_BLOCKED_BY_DIALOG\",\"message\":\"Editor blocked\"}";
+    if(mode=="blockedLarge"){
+     errors="";for(int n=0;n<20;n++){if(n>0)errors+=",";errors+="{\"code\":\"STATUS_BLOCKED_BY_DIALOG\",\"message\":\""+new string('\u96ea',2000)+"\"}";}
+    }
+    Console.Write("{\"success\":"+(success?"true":"false")+",\"errors\":["+errors+"],\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+pid+",\"role\":\""+role+"\",\"state\":\""+(success?"ready":"starting")+"\""+details+vp+"}"+duplicate+"]}}");return success?0:1;
+   }
+   string state=(mode=="busy"||mode.StartsWith("wait"))&&!wait?"compiling":"ready";
    if(mode=="noPipeline"){Console.Write("{\"success\":false,\"data\":{\"instances\":[]},\"warnings\":[\"Visibility incomplete\"]}");return 1;}
    Console.Write("{\"success\":true,\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+pid+",\"port\":1234,\"role\":\""+role+"\",\"state\":\""+state+"\"}]}}");return 0;
   }
@@ -58,8 +80,8 @@ public class SceneCliFixture {
 '@
  $exe=Join-Path $fixture 'unity.exe';New-FixtureExecutable -Source $source -OutputPath $exe
  $env:SCENE_CLI_ROOT=$fixture;$env:SCENE_CLI_LOG=Join-Path $fixture 'calls.log';$env:SCENE_CLI_MODE=''
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
- foreach($version in @('1.0.0-beta.13','1.0.0','1.1.0','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Newer release eligible'}
+ foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
+ foreach($version in @('1.0.0-beta.14','1.0.0','1.1.0','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Newer release eligible'}
  foreach($version in @('garbage','v1.0.0','01.0.0','1.0.0-beta.01','1.0.0-beta.8','1.0.0-beta.10')){Check ((Get-SceneCliVersionClass $version) -eq 'unsupported') 'Invalid or untested older release rejected'}
  Check ((Compare-SceneCliVersion '1.0.0-beta.12' '1.0.0-beta.9') -gt 0) 'Numeric prerelease ordering'
  $env:SCENE_CLI_VERSION='2.0.0';$cli=New-SceneCliState $fixture $exe
@@ -92,6 +114,37 @@ public class SceneCliFixture {
   Check (-not $d.ready -and $d.errors.Count) 'Ambiguous/invisible Editor cannot establish readiness'
  }
  Check ($d.warnings -contains 'Visibility incomplete') 'Visibility warning preserved'
+ foreach($version in @('1.0.0-beta.9','1.0.0-beta.12','1.0.0-beta.13')){
+  $env:SCENE_CLI_VERSION=$version
+  foreach($mode in @('blocked','blockedMissing','blockedMalformed','blockedString','contradictory')){
+   Clear-Content $env:SCENE_CLI_LOG;$env:SCENE_CLI_MODE=$mode
+   $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+   Check ($d.errorCategory -eq 'editor_blocked_by_dialog' -and -not $d.ready -and $d.statusErrors[0].code -eq 'STATUS_BLOCKED_BY_DIALOG' -and $d.errors -contains 'Editor blocked') 'Blocked status preserves structured and string errors, including contradictory envelopes'
+   Check ((Get-Content -Raw $env:SCENE_CLI_LOG) -notmatch '--until-ready|command ') 'Blocked Editor sends no wait or console calls'
+   if($mode -in @('blockedMissing','blockedMalformed','blockedString')){Check ($null -eq $d.blockedBy) 'Invalid optional details cannot crash diagnostics'}else{Check ($d.blockedBy.title -eq 'Save scene?') 'Dialog details normalized'}
+  }
+ }
+ foreach($mode in @('blockedWrongPid','blockedVirtual','blockedVpId','blockedDuplicate','blockedSibling','blockedParent')){
+  $env:SCENE_CLI_MODE=$mode
+  $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+  Check (-not $d.errorCategory -and -not $d.blockedBy -and -not $d.ready) 'Dialog cannot bypass Editor identity checks'
+ }
+ $env:SCENE_CLI_MODE='blocked'
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -TimeoutSeconds 5
+ Check (-not $d.errorCategory -and -not $d.ready) 'Unknown expected PID cannot establish dialog identity'
+ $env:SCENE_CLI_MODE='';$d=Invoke-SceneCliDiagnostics $fixture $exe -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+ Check ($d.ready -and -not $d.blockedBy -and -not $d.errorCategory) 'A new diagnostic after resolution has no cached blocked state'
+ foreach($mode in @('waitPid','waitSibling','waitParent','waitVirtual')){
+  $env:SCENE_CLI_MODE=$mode
+  $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+  Check (-not $d.ready -and ($d.errors -join ' ') -match 'different Editor') 'Readiness wait must revalidate exact path, PID and main Editor role'
+ }
+ $env:SCENE_CLI_MODE='waitBlocked'
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+ Check ($d.errorCategory -eq 'editor_blocked_by_dialog' -and $d.operationStates.wait -eq 'failed' -and $d.statusErrors[0].code -eq 'STATUS_BLOCKED_BY_DIALOG' -and -not $d.ready) 'A dialog that appears during waiting stops subsequent bridge recovery'
+ $env:SCENE_CLI_MODE='blockedLarge'
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+ Check ($d.truncated -and $d.errorCategory -eq 'editor_blocked_by_dialog' -and $d.statusErrors[0].code -eq 'STATUS_BLOCKED_BY_DIALOG' -and [Text.Encoding]::UTF8.GetByteCount(($d | ConvertTo-Json -Depth 20 -Compress)) -le 16384) 'Structured Unicode errors remain bounded without losing blocked classification'
  $watch=[Diagnostics.Stopwatch]::StartNew()
  Reject {Invoke-SceneCliProcess $exe @('hang') $fixture -TimeoutMilliseconds 100} 'Process timeout enforced'
  Check ($watch.ElapsedMilliseconds -lt 2000) 'Timeout stops launched process promptly'

@@ -66,6 +66,9 @@ function New-UnityProject {
 
 function Assert-SkillCopy {
     param([string]$Destination)
+    $installedNames=@(Get-ChildItem -LiteralPath $Destination -Recurse -Force | Select-Object -ExpandProperty Name)
+    Assert-True ('unity-cli-release-review' -notin $installedNames -and 'baseline.json' -notin $installedNames -and 'unity-cli-benchmark.py' -notin $installedNames -and 'tests' -notin $installedNames) 'Development review and benchmark tooling must be excluded from installed skill payloads'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path (Split-Path $Destination) 'unity-cli-release-review'))) 'Development skill must not be installed as a sibling skill'
     foreach ($sourceFile in Get-ChildItem -LiteralPath $sourceSkill -File -Recurse) {
         $relative = $sourceFile.FullName.Substring($sourceSkill.Length).TrimStart('\', '/')
         $copy = Join-Path $Destination $relative

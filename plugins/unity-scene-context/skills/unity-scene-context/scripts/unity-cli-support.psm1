@@ -200,7 +200,29 @@ function Invoke-SceneCliDiagnostics {
     param([string]$Root,[string]$UnityCliPath,[int]$TimeoutSeconds=30,[switch]$WaitUntilReady,[switch]$ReadConsoleErrors,[string]$CommandSearch,[int]$ExpectedEditorProcessId=0)
     $watch=[Diagnostics.Stopwatch]::StartNew()
     function Budget { $remaining=$TimeoutSeconds*1000-[int]$watch.ElapsedMilliseconds;if($remaining -le 0){throw 'CLI recovery budget exhausted'};return $remaining }
-    $r=[ordered]@{version=$null;classification='unavailable';operationStates=@{};pipelineVisible=$false;editor=$null;ready=$false;console=$null;commands=@();errors=@();warnings=@();notifications=@();durationMs=0;truncated=$false}
+    $r=[ordered]@{version=$null;classification='unavailable';operationStates=@{};pipelineVisible=$false;editor=$null;ready=$false;blockedBy=$null;errorCategory=$null;statusErrors=@();console=$null;commands=@();errors=@();warnings=@();notifications=@();durationMs=0;truncated=$false}
+    function Record-StatusErrors($p) {
+        foreach($errorItem in @($p.errors | Where-Object {$null -ne $_} | Select-Object -First ([Math]::Max(0,16-$r.statusErrors.Count)))){
+            $code=if($errorItem.code -is [string]){$errorItem.code.Substring(0,[Math]::Min(128,$errorItem.code.Length))}else{$null}
+            $message=if($errorItem.message -is [string]){$errorItem.message.Substring(0,[Math]::Min(512,$errorItem.message.Length))}elseif($errorItem -is [string]){$errorItem.Substring(0,[Math]::Min(512,$errorItem.Length))}else{$null}
+            $r.statusErrors+=@([pscustomobject]@{code=$code;message=$message})
+            if($message){$r.errors+=$message}
+        }
+    }
+    function Assert-NoBlockingDialog($p,$editor) {
+        # The code identifies a dialog; optional details never establish identity or readiness.
+        if($ExpectedEditorProcessId -gt 0 -and @($p.errors | Where-Object {$_.code -ceq 'STATUS_BLOCKED_BY_DIALOG'}).Count -gt 0){
+            $details=$editor.blockedBy
+            if($details -is [pscustomobject]){
+                $level=if($details.level -is [string]){$details.level.Substring(0,[Math]::Min(128,$details.level.Length))}elseif($details.level -is [int] -or $details.level -is [long]){$details.level}else{$null}
+                $title=if($details.title -is [string]){$details.title.Substring(0,[Math]::Min(512,$details.title.Length))}else{$null}
+                if($null -ne $level -or $null -ne $title){$r.blockedBy=[pscustomobject]@{level=$level;title=$title}}
+            }
+            $r.errorCategory='editor_blocked_by_dialog'
+            $dialog=if($r.blockedBy.title){$r.blockedBy.title}else{'the blocking dialog (title unavailable)'}
+            throw "editor_blocked_by_dialog: Resolve $dialog in the Unity Editor, then make a fresh request."
+        }
+    }
     $cli=$null;$activeOperation=$null
     try {
         $cli=New-SceneCliState $Root $UnityCliPath (Budget);$r.version=$cli.Version;$r.classification=$cli.Classification
@@ -211,29 +233,42 @@ function Invoke-SceneCliDiagnostics {
         $activeOperation='status'
         $run=Invoke-SceneCliProcess $cli.Path $args $Root (Budget)
         $p=$run.Text | ConvertFrom-Json
+        $statusFailed=$run.ExitCode -ne 0 -or $p.success -ne $true -or @($p.errors | Where-Object {$null -ne $_}).Count -gt 0
+        Record-StatusErrors $p
         $r.warnings+=@($p.warnings | Where-Object {$null -ne $_});$r.notifications+=@($p.notifications | Where-Object {$null -ne $_})
         # No-instances and load-pending results may contain useful instances; never treat them as success.
         if($p.success -isnot [bool] -or $p.data.instances -isnot [array]){throw 'Incompatible CLI status response'}
         $normalized=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
         $instances=@($p.data.instances | Where-Object {
             $_.project -and ([IO.Path]::GetFullPath([string]$_.project).TrimEnd('\','/') -eq $normalized) -and
-            (-not $_.role -or $_.role -notmatch 'virtual|player') -and -not $_.vpId -and
-            ($ExpectedEditorProcessId -eq 0 -or $_.pid -eq $ExpectedEditorProcessId)
+            (-not $_.role -or $_.role -notmatch 'virtual|player') -and -not $_.vpId
         })
         if($instances.Count -ne 1){throw 'No unique exact-project main Editor visible through Pipeline'}
         $editor=$instances[0];if([string]$editor.pid -notmatch '^[1-9][0-9]*$' -or -not $editor.state){throw 'Invalid Editor identity/state'}
+        if($ExpectedEditorProcessId -gt 0 -and $editor.pid -ne $ExpectedEditorProcessId){throw 'CLI returned a different Editor PID'}
         $r.pipelineVisible=$true;$r.editor=$editor
+        $cli.OperationStates['status']=if($statusFailed){'failed'}else{'validated'}
+        Assert-NoBlockingDialog $p $editor
         if($WaitUntilReady -and $editor.state -ne 'ready' -and (Test-SceneCliOperation $cli 'wait' $Root (Budget))){
             $seconds=[Math]::Max(1,[Math]::Floor((Budget)/1000))
             $waitArgs=$args+@('--until-ready','--timeout',[string]$seconds)
             if($editor.port){$waitArgs+=@('--port',[string]$editor.port)}
-            $d=Read-SceneCliEnvelope (Invoke-SceneCliProcess $cli.Path $waitArgs $Root (Budget)) $cli 'wait'
-            $matching=@($d.instances | Where-Object {$_.project -and ([IO.Path]::GetFullPath([string]$_.project).TrimEnd('\','/') -eq $normalized) -and $_.pid -eq $editor.pid -and -not $_.vpId -and (-not $_.role -or $_.role -notmatch 'virtual|player')})
-            if($matching.Count -ne 1){throw 'Wait returned a different Editor'};$cli.OperationStates['wait']='validated';$editor=$matching[0];$r.editor=$editor
+            $activeOperation='wait'
+            $waitRun=Invoke-SceneCliProcess $cli.Path $waitArgs $Root (Budget)
+            $waitStatus=$waitRun.Text | ConvertFrom-Json
+            Record-StatusErrors $waitStatus
+            $r.warnings+=@($waitStatus.warnings | Where-Object {$null -ne $_});$r.notifications+=@($waitStatus.notifications | Where-Object {$null -ne $_})
+            if($waitStatus.success -isnot [bool] -or $waitStatus.data.instances -isnot [array]){throw 'Incompatible CLI wait response'}
+            $matching=@($waitStatus.data.instances | Where-Object {$_.project -and ([IO.Path]::GetFullPath([string]$_.project).TrimEnd('\','/') -eq $normalized) -and -not $_.vpId -and (-not $_.role -or $_.role -notmatch 'virtual|player')})
+            if($matching.Count -ne 1 -or $matching[0].pid -ne $editor.pid){throw 'Wait returned a different Editor'}
+            $editor=$matching[0];$r.editor=$editor
+            $waitFailed=$waitRun.ExitCode -ne 0 -or -not $waitStatus.success -or @($waitStatus.errors | Where-Object {$null -ne $_}).Count -gt 0
+            $cli.OperationStates['wait']=if($waitFailed){'failed'}else{'validated'}
+            Assert-NoBlockingDialog $waitStatus $editor
+            if($waitFailed){throw 'CLI readiness wait failed'}
         }
-        $r.ready=$p.success -and $run.ExitCode -eq 0 -and $editor.state -eq 'ready'
+        $r.ready=-not $statusFailed -and $editor.state -eq 'ready'
         if($matching -and $editor.state -eq 'ready'){$r.ready=$true}
-        $cli.OperationStates['status']=if($p.success -and $run.ExitCode -eq 0){'validated'}else{'failed'}
         if($r.ready -and (Test-SceneCliOperation $cli 'editorCommands' $Root (Budget))){
             $base=@('command','--project-path',$Root,'--caller','plugin','--skill','unity-scene-context','--format','json','--non-interactive')
             $activeOperation='editorCommands'
@@ -279,7 +314,13 @@ function Invoke-SceneCliDiagnostics {
         if($cli){$r.operationStates=$cli.OperationStates;$r.warnings+=@($cli.Warnings);$r.notifications+=@($cli.Notifications)}
     }
     $json=$r | ConvertTo-Json -Depth 20 -Compress
-    if([Text.Encoding]::UTF8.GetByteCount($json) -gt 16384){$r.console=$null;$r.commands=@();$r.editor=if($r.editor){[ordered]@{pid=$r.editor.pid;state=$r.editor.state;project=$Root}}else{$null};$r.errors=@('CLI diagnostics exceeded output budget');$r.warnings=@();$r.notifications=@();$r.truncated=$true}
+    if([Text.Encoding]::UTF8.GetByteCount($json) -gt 16384){
+        $r.console=$null;$r.commands=@();$r.editor=if($r.editor){[ordered]@{pid=$r.editor.pid;state=$r.editor.state;project=$Root}}else{$null}
+        $r.statusErrors=@($r.statusErrors | Select-Object -First 4 | ForEach-Object {
+            [pscustomobject]@{code=if($_.code){$_.code.Substring(0,[Math]::Min(64,$_.code.Length))}else{$null};message=if($_.message){$_.message.Substring(0,[Math]::Min(128,$_.message.Length))}else{$null}}
+        })
+        $r.errors=@('CLI diagnostics exceeded output budget');$r.warnings=@();$r.notifications=@();$r.truncated=$true
+    }
     [pscustomobject]$r
 }
 Export-ModuleMember -Function *

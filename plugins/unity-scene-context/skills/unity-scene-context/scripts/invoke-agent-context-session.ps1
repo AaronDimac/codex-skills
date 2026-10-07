@@ -201,6 +201,9 @@ function Invoke-SessionStatusBarrier {
         $script:recoveryUsed=$true
         $script:cliRecovery=Invoke-SceneCliDiagnostics -Root $Root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -WaitUntilReady -ExpectedEditorProcessId ([int]$ready.editorProcessId)
         $script:cliOriginalFailure=$original.Exception.Message
+        if($cliRecovery.errorCategory -eq 'editor_blocked_by_dialog'){
+            throw (New-AgentContextClientException -Category 'editor_blocked_by_dialog' -Message (($cliRecovery.errors -join ' ')+' Original failure: '+$cliOriginalFailure) -Details $cliRecovery)
+        }
         $script:ready=Assert-AgentContextExporterReady -Root $Root -Directories $Directories
         try { Invoke-SessionStatusBarrierCore -Directories $Directories -Root $Root -Timeout $Timeout }
         catch { $code=Get-SessionExceptionCategory -ErrorRecord $_;throw (New-AgentContextClientException -Category $code -Message ($_.Exception.Message+' Original failure: '+$original.Exception.Message+' CLI recovery: '+($cliRecovery | ConvertTo-Json -Depth 20 -Compress)) -Details $cliRecovery) }
@@ -322,6 +325,10 @@ foreach ($query in $queries) {
                 if((Get-SessionExceptionCategory -ErrorRecord $_) -in @('editor_unavailable','editor_not_idle')){
                     $script:cliRecovery=Invoke-SceneCliDiagnostics -Root $root -UnityCliPath $UnityCliPath -TimeoutSeconds $CliRecoveryTimeoutSeconds -WaitUntilReady -ExpectedEditorProcessId ([int]$ready.editorProcessId)
                 }
+                if($cliRecovery.errorCategory -eq 'editor_blocked_by_dialog'){
+                    [void]$querySummaries.Add((New-SessionErrorSummary -Query $query -Category 'editor_blocked_by_dialog' -Message (($cliRecovery.errors -join ' ')+' Original failure: '+$cliOriginalFailure) -ProjectPath $root -RuntimeFresh $false -Provenance 'live' -Timings $timings))
+                    break
+                }
                 try {
                     $ready=Assert-AgentContextExporterReady -Root $root -Directories $directories
                     $status = Invoke-SessionStatusBarrier -Directories $directories -Root $root -Timeout $TimeoutSeconds
@@ -348,7 +355,7 @@ foreach ($query in $queries) {
     }
 }
 
-if ($FinalStatusCheck -and -not $offline -and -not $SkipStatusBarrier) {
+if ($FinalStatusCheck -and -not $offline -and -not $SkipStatusBarrier -and $cliRecovery.errorCategory -ne 'editor_blocked_by_dialog') {
     try {
         $finalStatus = Invoke-SessionStatusBarrier -Directories $directories -Root $root -Timeout $TimeoutSeconds
         $finalTimings = [ordered]@{}
