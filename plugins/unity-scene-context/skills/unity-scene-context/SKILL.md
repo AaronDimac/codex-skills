@@ -7,12 +7,14 @@ description: Use on native Windows when local Unity Editor context from authored
 
 This skill provides compact semantic context from a local Unity Editor and saved, staged, or historical Unity assets. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
 
+Requires PowerShell **7.6 or newer** on native Windows (`pwsh.exe`). Windows PowerShell 5.1 is unsupported.
+
 ## Deterministic preflight
 
 Use the bundled helper for one focused operation:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" -Operation editorStatus -UnityProjectRoot "<project-root>"
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" -Operation editorStatus -UnityProjectRoot "<project-root>"
 ```
 
 It resolves the project, checks the four exporter files with literal `Test-Path`, requires a fresh schema `3.0` readiness record and a running Editor, negotiates `editorStatus`, writes a unique atomic request, and returns bounded output metadata. Runtime locations are `$project\Library\AgentContext\Requests`, `Responses`, and `Results`. The old project-root `AgentContext` directory is not read or migrated; leave it untouched.
@@ -40,7 +42,7 @@ Saved analysis contract `1.0` is separate from unchanged Editor schema `3.0`. Ea
 
 Discover compactly, inspect narrowly, consume semantic summaries, and retry only for identified omissions. Defaults: 50 groups, 20 properties/group, 1,000 characters/value, global 16 KiB valid JSON; summaries default to 50 files. Filters apply before budgets. Coverage distinguishes complete analysis, partial output, and incomplete parsing. Input defaults: 64 MiB, depth 64, one million nodes. Unsupported syntax, conflict markers, or exhausted budgets never prove no changes. Narrow a follow-up before raising limits.
 
-CLI dependency contract `3` tests beta.9, beta.11, and beta.12 and probes declared operations on newer valid releases. Availability does not prove response compatibility: invalid output falls back to exact saved identities. CLI truncations are supplemented from exact snapshots. Comparisons use only disposable Git objects/indexes; refs, permanent objects, authored files, and merge configuration remain unchanged. Installation is opt-in through `install-agent-skill.ps1 -InstallUnityCli`, targeting beta.12. Tested or probe-eligible installations remain unless `-InstallUnityCli -ReplaceUnityCli` explicitly requests replacement. No exporter reinstall is needed for 3.5.
+CLI dependency contract `3` tests beta.9, beta.11, and beta.12 and probes declared operations on newer valid releases. Availability does not prove response compatibility: invalid output falls back to exact saved identities. CLI truncations are supplemented from exact snapshots. Comparisons use only disposable Git objects/indexes; refs, permanent objects, authored files, and merge configuration remain unchanged. Installation is opt-in through `install-agent-skill.ps1 -InstallUnityCli`, targeting beta.12. Tested or probe-eligible installations remain unless `-InstallUnityCli -ReplaceUnityCli` explicitly requests replacement. No exporter reinstall is needed for 4.0; reinstall the portable skill to update its helpers.
 
 Live helpers use optional CLI diagnostics after transient bridge failures, with one recovery allowance and a 30-second CLI budget. CLI readiness never replaces fresh exporter status. Timed-out non-status queries are never resubmitted. Pipeline is used only when already installed. Read [references/cli-compatibility.md](references/cli-compatibility.md) for version rules, reliability switches, command search, and explicit console diagnostics. Surface returned CLI notifications without automatically running remediation.
 
@@ -55,7 +57,7 @@ Use one direct helper call when only one operation is needed. It performs its ow
 For discovery followed by inspection or verification, use the session wrapper. It resolves the root once, performs one fresh status barrier, carries the token internally, and returns all sub-results together:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context-session.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context-session.ps1" `
     -UnityProjectRoot "<unity-project-root>" -QueriesJsonPath "<session-queries.json>" -FinalStatusCheck
 ```
 

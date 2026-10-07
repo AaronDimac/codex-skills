@@ -75,21 +75,21 @@ try {
 {"scenePath":"Assets/Game/Scenes/Main.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}
 '@ | Set-Content -LiteralPath $queryPath -Encoding UTF8
 
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
         -Operation editorStatus -UnityProjectRoot $unityProjectRoot
     # Copy statusToken from that result; it is valid for 30 seconds by default.
     $statusToken = '<statusToken-from-editorStatus-result>'
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
         -Operation findObjects -UnityProjectRoot $unityProjectRoot -QueryJsonPath $queryPath -StatusToken $statusToken -MaxResults 100
     # Select one identity record, save it as find-record.json, then request details:
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
         -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>' -StatusToken $statusToken
 }
 finally {
     Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue
 }
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
     -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
 
@@ -102,14 +102,14 @@ Two complete saved scenes, matched by hierarchy path:
 Bounded saved working-tree diff (separate from Editor provenance and unsaved changes):
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -MaxGroups 50 -MaxPropertiesPerGroup 20
 ```
 
 Deterministic staged-index diff with a conservative impact summary:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -Source Index -IncludeImpactSummary
 ```
 
@@ -140,7 +140,7 @@ $sessionQueries = Join-Path $env:TEMP 'scene-context-session.json'
 ]
 '@ | Set-Content -LiteralPath $sessionQueries -Encoding UTF8
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context-session.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context-session.ps1" `
     -UnityProjectRoot $unityProjectRoot -QueriesJsonPath $sessionQueries -FinalStatusCheck
 ```
 
@@ -151,14 +151,14 @@ Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwardin
 For a copied identity record, pass it directly instead of retyping a long `globalObjectId`:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-agent-context.ps1" `
     -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>' -StatusToken $statusToken -MaxSerializedNodes 1200
 ```
 
 To disambiguate nested wrapper repositories before querying:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\show-unity-context-paths.ps1" -StartPath '<wrapper-or-repository>'
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\show-unity-context-paths.ps1" -StartPath '<wrapper-or-repository>'
 ```
 
 Search JSONL results with a bound, never wholesale:

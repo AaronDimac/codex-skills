@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 <##
 .SYNOPSIS
 Runs several related read-only Unity Scene Context queries in one PowerShell

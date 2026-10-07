@@ -1,5 +1,8 @@
-﻿[CmdletBinding()]
+#requires -Version 7.6
+#requires -PSEdition Core
+[CmdletBinding()]
 param()
+Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $ErrorActionPreference='Stop'
 $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $installer=Join-Path $repositoryRoot 'scripts\install-agent-skill.ps1'
@@ -18,7 +21,7 @@ public static class FakeUnityVersion {
   }
 }
 '@
-    $fakeCli=Join-Path $testRoot 'unity.exe';Add-Type -TypeDefinition $fakeSource -OutputAssembly $fakeCli -OutputType ConsoleApplication
+    $fakeCli=Join-Path $testRoot 'unity.exe';New-FixtureExecutable -Source $fakeSource -OutputPath $fakeCli
     $log=Join-Path $testRoot 'cli.log';$env:FAKE_UNITY_LOG=$log;$env:FAKE_UNITY_VERSION='1.0.0-beta.9'
     $workspace=Join-Path $testRoot 'all';New-Item -ItemType Directory -Path $workspace|Out-Null
     & $installer -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $workspace -UnityCliPath $fakeCli | Out-Null
@@ -63,7 +66,7 @@ public static class FakeUnityVersion {
 
     $oldPath=$env:PATH
     # Hosted runners can expose several copies; launch one executable, not an array.
-    $fixturePowerShell=(Get-Command powershell.exe -CommandType Application | Select-Object -First 1).Source
+    $fixturePowerShell=(Join-Path $PSHOME 'pwsh.exe')
     $fixtureGit=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
     try{
         # The missing-CLI case must not depend on any tools installed on the host.

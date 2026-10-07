@@ -1,5 +1,8 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 [CmdletBinding()]
 param()
+Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $ErrorActionPreference='Stop'
 $scripts=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
 Import-Module (Join-Path $scripts 'unity-cli-support.psm1') -Force -DisableNameChecking
@@ -53,7 +56,7 @@ public class SceneCliFixture {
  }
 }
 '@
- $exe=Join-Path $fixture 'unity.exe';Add-Type -TypeDefinition $source -OutputAssembly $exe -OutputType ConsoleApplication
+ $exe=Join-Path $fixture 'unity.exe';New-FixtureExecutable -Source $source -OutputPath $exe
  $env:SCENE_CLI_ROOT=$fixture;$env:SCENE_CLI_LOG=Join-Path $fixture 'calls.log';$env:SCENE_CLI_MODE=''
  foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
  foreach($version in @('1.0.0-beta.13','1.0.0','1.1.0','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Newer release eligible'}

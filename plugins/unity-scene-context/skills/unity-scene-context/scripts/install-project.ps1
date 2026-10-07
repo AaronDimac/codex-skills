@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 <## Installs the Unity Scene Context 3 exporter and records managed files. #>
 [CmdletBinding(SupportsShouldProcess=$true)]
 param(
@@ -45,7 +47,7 @@ if (-not $WhatIfPreference) {
     } else {
         $client = Join-Path $PSScriptRoot 'invoke-agent-context.ps1'
         try {
-            $status = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $client -Operation editorStatus -UnityProjectRoot $project -TimeoutSeconds ([Math]::Max(1, [Math]::Min(30, $WaitForReadySeconds))) 2>&1
+            $status = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $client -Operation editorStatus -UnityProjectRoot $project -TimeoutSeconds ([Math]::Max(1, [Math]::Min(30, $WaitForReadySeconds))) 2>&1
             if ($LASTEXITCODE -ne 0) { throw ($status -join [Environment]::NewLine) }
             Write-Host "Unity exporter is ready and editorStatus succeeded for project $project (schema $($ready.schemaVersion))."
         } catch {

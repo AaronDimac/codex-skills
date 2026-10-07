@@ -1,4 +1,6 @@
-﻿[CmdletBinding()]
+#requires -Version 7.6
+#requires -PSEdition Core
+[CmdletBinding()]
 param(
  [Parameter(Mandatory=$true)][string]$UnityProjectRoot,[string]$AssetPath,
  [ValidateRange(1,500)][int]$MaxGroups=50,

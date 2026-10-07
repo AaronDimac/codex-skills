@@ -8,9 +8,9 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ### Unity Scene Context
 
-Unity Scene Context 3.5.0 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
+Unity Scene Context 4.0.0 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
 
-Saved workflows run without an Editor or CLI on native Windows PowerShell 5.1. CLI contract 3 tests beta.9, beta.11, and beta.12; newer releases are probed per supported operation, with invalid or unavailable responses using offline exact identities. CLI comparisons use exact snapshots and disposable Git objects, leaving refs, permanent objects, index, and authored files unchanged. The installer targets beta.12 only with `-InstallUnityCli`. Compatible beta.9 is retained; add `-ReplaceUnityCli` to explicitly replace it. Editor schema 3.0 is unchanged and requires no reinstall.
+Saved workflows run without an Editor or CLI on native Windows with PowerShell 7.6+. CLI contract 3 tests beta.9, beta.11, and beta.12; newer releases are probed per supported operation, with invalid or unavailable responses using offline exact identities. CLI comparisons use exact snapshots and disposable Git objects, leaving refs, permanent objects, index, and authored files unchanged. The installer targets beta.12 only with `-InstallUnityCli`. Compatible beta.9 is retained; add `-ReplaceUnityCli` to explicitly replace it. Editor schema 3.0 is unchanged and requires no reinstall.
 
 Use `invoke-unity-asset-context.ps1` for compact saved discovery, `invoke-unity-vcs-diff.ps1` for focused diffs, `invoke-unity-change-summary.ps1` for commit facts (Auto prefers staged changes), or `invoke-unity-conflict-context.ps1` for conflict inventory and Git-stage analysis. All are under the skill's `scripts/`. Default output is at most 16 KiB, with provenance, coverage, and omissions. See the [serialized contract](plugins/unity-scene-context/skills/unity-scene-context/references/serialized-analysis-contract.md).
 
@@ -90,7 +90,7 @@ Provider destinations:
 | OpenCode | `~/.config/opencode/skills/` | `.opencode/skills/` |
 | Agents interoperability | `~/.agents/skills/` | `.agents/skills/` |
 
-Compatibility: native Windows PowerShell 5.1 or 7 is supported for the combined installer and local Unity Editor workflow. Codex, Claude Code, Gemini CLI, Copilot, Cursor, and OpenCode can consume the portable skill; `Agents` is the interoperable directory target. WSL, cloud-only agents, and remote agents without access to the local Windows Editor support skill-only installation at most, not Unity setup or queries.
+Compatibility: native Windows with PowerShell 7.6+ (Core edition) is supported for the combined installer and local Unity Editor workflow. Codex, Claude Code, Gemini CLI, Copilot, Cursor, and OpenCode can consume the portable skill; `Agents` is the interoperable directory target. WSL, cloud-only agents, and remote agents without access to the local Windows Editor support skill-only installation at most, not Unity setup or queries.
 
 Provider manifests remain packaging adapters. Portable instructions and bundled resources live together in `plugins/<plugin-name>/skills/<skill-name>/` so every provider receives the same workflow.
 
@@ -137,4 +137,16 @@ Prefer one plugin per independently installable capability. Every plugin belongs
 
 Use Codex's `plugin-creator` and `skill-creator` skills to scaffold and validate additions. Do not commit generated runtime data, credentials, local marketplace caches, or project-specific outputs.
 
-Unity Scene Context 3.5 uses per-operation CLI compatibility checks: beta.9, beta.11, and beta.12 are tested, and newer releases are eligible for supported-operation probing. Compatible or probe-eligible installations are retained unless replacement is explicit. Optional Pipeline diagnostics support bounded readiness waits, focused command search, and read-only console inspection. The exporter remains the authority for live freshness; Pipeline is never installed automatically. See [CLI compatibility and recovery](plugins/unity-scene-context/skills/unity-scene-context/references/cli-compatibility.md).
+Unity Scene Context 4.0 uses per-operation CLI compatibility checks: beta.9, beta.11, and beta.12 are tested, and newer releases are eligible for supported-operation probing. Compatible or probe-eligible installations are retained unless replacement is explicit. Optional Pipeline diagnostics support bounded readiness waits, focused command search, and read-only console inspection. The exporter remains the authority for live freshness; Pipeline is never installed automatically. See [CLI compatibility and recovery](plugins/unity-scene-context/skills/unity-scene-context/references/cli-compatibility.md).
+
+## Development and verification
+
+PowerShell 7.6+ is required for installation and runtime helpers. Version 4.0 drops Windows PowerShell 5.1 support; reinstall the portable skill to obtain the updated helpers. Editor schema 3.0 is unchanged.
+
+Local regression testing and CI use the exact PowerShell version in `tests/toolchain.json` (currently 7.6.6). Install the [official Windows x64 MSI](https://github.com/PowerShell/PowerShell/releases/download/v7.6.6/PowerShell-7.6.6-win-x64.msi), restart your terminal, and run:
+
+```powershell
+pwsh -NoProfile -File ./tests/run-regression.ps1
+```
+
+The runner checks the toolchain and runs every automated suite in a fresh process under the same executable. Tests require Git, Python 3, and the Windows .NET Framework C# compiler for disposable CLI fixtures; runtime helpers do not require that compiler. CI downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. Version updates must change the toolchain pin and pass this runner locally and in CI.

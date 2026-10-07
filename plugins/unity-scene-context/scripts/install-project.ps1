@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 <##
 .SYNOPSIS
 Installs or updates the Unity Scene Context exporter in a Unity project.
@@ -30,5 +32,5 @@ if ($Force) { $forward += '-Force' }
 if ($InstallUnityCli) { Write-Warning '-InstallUnityCli is handled by scripts\install-agent-skill.ps1; the project exporter installer never modifies the user-global CLI.' }
 if ($AllowLegacyProjectRoot) { $forward += '-AllowLegacyProjectRoot' }
 if ($WhatIfPreference) { $forward += '-WhatIf' }
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer @forward
+& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $installer @forward
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

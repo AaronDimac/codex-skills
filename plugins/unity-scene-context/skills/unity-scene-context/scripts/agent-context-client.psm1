@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 function Get-AgentContextBridgeDiagnostics {
     param([Parameter(Mandatory = $true)][string]$ContextRoot)
     $info = [ordered]@{ contextRoot = $ContextRoot; capturedAtUtc = [DateTime]::UtcNow.ToString('o'); readinessState = 'missing'; readinessMatchesProject = $false; readinessSchemaSupported = $false; recordedEditorProcessId = $null; recordedProcessVisible = $false; recordedProcessName = $null; processCheckError = $null; heartbeatState = 'unknown'; heartbeatAtUtc = $null; heartbeatAgeSeconds = $null; editorState = $null; visibleUnityProcessIds = @(); errors = @() }
@@ -86,7 +88,7 @@ function Resolve-AgentContextProjectRoot {
     $arguments = @('-StartPath', $StartPath)
     if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $arguments = @('-UnityProjectRoot', $UnityProjectRoot) + $arguments }
     if ($AllowLegacyProjectRoot) { $arguments += '-AllowLegacyProjectRoot' }
-    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $resolver @arguments 2>&1
+    $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $resolver @arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
         Throw-AgentContextClientError -Category 'invalid_project_root' -Message (($output | Out-String).Trim())
     }

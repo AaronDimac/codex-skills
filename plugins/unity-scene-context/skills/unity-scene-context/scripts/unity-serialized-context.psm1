@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 $ErrorActionPreference='Stop'
 if(-not ('UnitySerialized.Reader' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '..\assets\serialized\UnitySerializedReader.cs') }

@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference='Stop'
+#requires -Version 7.6
+#requires -PSEdition Core
+$ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
 $helpers=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
 $assertions=0

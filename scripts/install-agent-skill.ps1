@@ -1,4 +1,6 @@
-﻿<##
+#requires -Version 7.6
+#requires -PSEdition Core
+<##
 .SYNOPSIS
 Installs the portable skill and, optionally, its Unity project exporter.
 #>
@@ -132,7 +134,7 @@ function Install-RequiredUnityCli($State,$Package) {
     try {
         try { Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $temporary }
         catch { throw "Could not download the official Unity CLI installer. Check network/proxy access: $($_.Exception.Message)" }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
+        & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
         if ($LASTEXITCODE -ne 0) { throw "Unity CLI installer exited with code $LASTEXITCODE. Check permission/access-denied output; elevation is not assumed." }
     }
     finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
@@ -246,6 +248,6 @@ foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $Repo
 foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
 $workspaceExclude = Get-WorkspaceExclude $RepoRoot
 $project=$null
-if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
+if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}; & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
 foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
-if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}
+if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}; & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}

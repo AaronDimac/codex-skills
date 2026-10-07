@@ -1,6 +1,9 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 [CmdletBinding()]
 param()
 
+Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $client = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-agent-context.ps1'
@@ -222,7 +225,7 @@ public class ClientRecoveryCli {
  }
 }
 '@
-    $fakeCli=Join-Path $testRoot 'recovery-unity.exe';Add-Type -TypeDefinition $cliSource -OutputAssembly $fakeCli -OutputType ConsoleApplication
+    $fakeCli=Join-Path $testRoot 'recovery-unity.exe';New-FixtureExecutable -Source $cliSource -OutputPath $fakeCli
     $env:CLIENT_CLI_LOG=Join-Path $testRoot 'recovery-cli.log';$env:CLIENT_CLI_ROOT=$projectRoot;$env:CLIENT_CLI_PID=[string]$PID
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $job=Start-FakeExporter -Root $projectRoot -RequestCount 1

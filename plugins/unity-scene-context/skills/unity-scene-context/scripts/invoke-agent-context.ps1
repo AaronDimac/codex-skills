@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 <##
 .SYNOPSIS
 Submits a bounded Unity Scene Context query.
@@ -341,7 +343,7 @@ if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root 
 $resolverArguments = @('-StartPath', $StartPath)
 if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
 if ($AllowLegacyProjectRoot) { $resolverArguments += '-AllowLegacyProjectRoot' }
-$rootOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
+$rootOutput = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
 if ($LASTEXITCODE -ne 0) { throw "Unity project root resolution failed." }
 $root = [string]($rootOutput | Select-Object -Last 1)
 if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }

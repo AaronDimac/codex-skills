@@ -5,53 +5,37 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   powershell:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
-    defaults:
-      run:
-        shell: ${{ matrix.shell }}
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - name: Validate plugin JSON and skill frontmatter
-        shell: bash
+      - name: Bootstrap pinned PowerShell
+        shell: pwsh
         run: |
-          python3 -m json.tool plugins/unity-scene-context/.codex-plugin/plugin.json >/dev/null
-          python3 - <<'PY'
-          from pathlib import Path
-          text = Path('plugins/unity-scene-context/skills/unity-scene-context/SKILL.md').read_text(encoding='utf-8')
-          assert text.startswith('---\n') and '\nname: unity-scene-context\n' in text
-          assert 'schema `3.0`' in text
-          PY
-      - name: Installer regression suite
-        if: ${{ !cancelled() }}
-        run: ./tests/installers.regression.ps1
-      - name: Client regression suite
-        if: ${{ !cancelled() }}
-        run: ./tests/unity-scene-context.client.ps1
-      - name: Saved serialized workflow suite
-        if: ${{ !cancelled() }}
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw tests/toolchain.json | ConvertFrom-Json).powershellVersion
+          $asset = "PowerShell-$version-win-x64.zip"
+          $base = "https://github.com/PowerShell/PowerShell/releases/download/v$version"
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          Invoke-WebRequest "$base/$asset" -OutFile $archive
+          $hashPath = Join-Path $env:RUNNER_TEMP 'powershell-hashes.sha256'
+          Invoke-WebRequest "$base/hashes.sha256" -OutFile $hashPath
+          $hashes = Get-Content -Raw -LiteralPath $hashPath
+          $line = @($hashes -split '\r?\n' | Where-Object { $_ -match ('\s+\*?' + [regex]::Escape($asset) + '$') })
+          if ($line.Count -ne 1) { throw 'Expected one published archive checksum.' }
+          $expected = ($line[0] -split '\s+')[0]
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'PowerShell archive checksum mismatch.'
+          }
+          $destination = Join-Path $env:RUNNER_TEMP "pwsh-$version"
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          "REGRESSION_PWSH=$(Join-Path $destination 'pwsh.exe')" >> $env:GITHUB_ENV
+      - name: Run shared regression entrypoint
+        shell: pwsh
         run: |
-          [Console]::InputEncoding = [Text.Encoding]::UTF8
-          ./tests/unity-serialized-context.ps1
-      - name: Supported CLI adapter fixtures
-        if: ${{ !cancelled() }}
-        run: |
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tests/unity-vcs-diff.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: CLI installer fixtures
-        if: ${{ !cancelled() }}
-        run: |
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./tests/unity-cli-installer.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Repository checks
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          git diff --check
-          python3 -m json.tool .agents/plugins/marketplace.json >/dev/null
-          python3 tests/validate-plugins.py
+          & $env:REGRESSION_PWSH -NoProfile -ExecutionPolicy Bypass -File ./tests/run-regression.ps1
+          exit $LASTEXITCODE

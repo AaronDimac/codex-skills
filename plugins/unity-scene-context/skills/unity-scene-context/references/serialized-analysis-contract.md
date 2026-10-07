@@ -1,6 +1,6 @@
 # Serialized analysis contract 1.0
 
-The saved helpers share `scripts/unity-serialized-context.psm1` and `assets/serialized/UnitySerializedReader.cs`, loaded through Add-Type in memory on Windows PowerShell 5.1. No downloads or extra runtimes are required. Editor transport remains schema `3.0`.
+The saved helpers share `scripts/unity-serialized-context.psm1` and `assets/serialized/UnitySerializedReader.cs`, loaded through Add-Type in memory on PowerShell 7.6+. No downloads or extra runtimes are required. Editor transport remains schema `3.0`.
 
 Git stdin preserves the supplied bytes exactly, including empty input and authored BOMs, regardless of console encoding. Process startup adds no encoding preamble and restores any temporary console input encoding change before returning or reporting a launch failure.
 
@@ -9,10 +9,10 @@ Git stdin preserves the supplied bytes exactly, including empty input and author
 Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
 ```
 
 ## Envelope and values

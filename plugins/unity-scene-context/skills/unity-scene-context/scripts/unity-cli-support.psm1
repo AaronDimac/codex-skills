@@ -1,3 +1,5 @@
+#requires -Version 7.6
+#requires -PSEdition Core
 $ErrorActionPreference = 'Stop'
 if (-not ('AgentCli.ProcessRunner' -as [type])) {
     Add-Type -TypeDefinition @'
