@@ -13,6 +13,9 @@ param(
     [switch]$Force,
     [switch]$InstallUnityCli,
     [switch]$ReplaceUnityCli,
+    [switch]$InstallUnityPipeline,
+    [switch]$ReplaceUnityPipeline,
+    [string]$UnityPipelineVersion,
     [string]$UnityCliPath,
     [switch]$AllowLegacyProjectRoot,
     [switch]$SetupProject,
@@ -237,10 +240,16 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
 }
 
 if($ReplaceUnityCli -and -not $InstallUnityCli){throw '-ReplaceUnityCli requires -InstallUnityCli.'}
+if ($InstallUnityPipeline -or $ReplaceUnityPipeline -or $PSBoundParameters.ContainsKey('UnityPipelineVersion')) {
+    if ($Name -ne 'unity-scene-context' -or -not $SetupProject) { throw 'Pipeline options require -Name unity-scene-context and -SetupProject.' }
+}
 $package=Get-SkillSource $Name
+if ($Name -eq 'unity-scene-context') {
+    Import-Module (Join-Path $package.Source 'scripts/unity-pipeline-install.psm1') -Force -DisableNameChecking
+    Assert-ScenePipelineArguments $InstallUnityPipeline $ReplaceUnityPipeline $UnityPipelineVersion ($PSBoundParameters.ContainsKey('UnityPipelineVersion'))
+}
 $script:unityCliState=Get-UnityCliState $package
 if($script:unityCliState -and $script:unityCliState.Classification -eq 'newerUntested'){Write-Warning 'Unity CLI is newer than tested releases. Declared operations will be probed and responses validated at runtime; installation does not validate responses.'}
-if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}
@@ -248,6 +257,32 @@ foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $Repo
 foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
 $workspaceExclude = Get-WorkspaceExclude $RepoRoot
 $project=$null
-if($SetupProject){$project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth; $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'; if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}; $preflight=@('-UnityProjectRoot',$project,'-WhatIf'); if($Force){$preflight += '-Force'}; if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}; & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight | Out-Null; if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}}
+$pipelineForward = @()
+if ($InstallUnityPipeline) { $pipelineForward += '-InstallUnityPipeline' }
+if ($ReplaceUnityPipeline) { $pipelineForward += '-ReplaceUnityPipeline' }
+if ($PSBoundParameters.ContainsKey('UnityPipelineVersion')) { $pipelineForward += @('-UnityPipelineVersion', $UnityPipelineVersion) }
+if($SetupProject){
+    $project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth
+    $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'
+    if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}
+    $preflight=@('-UnityProjectRoot',$project,'-WhatIf') + $pipelineForward
+    if($Force){$preflight += '-Force'}
+    if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}
+    $preview = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight
+    if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}
+    if ($WhatIfPreference) { $preview | Write-Host }
+}
+# External CLI installation follows all skill and project customization checks.
+if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
-if($SetupProject -and -not $WhatIfPreference){if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){$projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds); if($Force){$projectArguments += '-Force'}; if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}; & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package.Source 'scripts\install-project.ps1') @projectArguments; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}}}
+if($SetupProject -and -not $WhatIfPreference){
+    if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){
+        $projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds) + $pipelineForward
+        if($Force){$projectArguments += '-Force'}
+        if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}
+        $cliPath = if ($script:unityCliState -and $script:unityCliState.Path) { $script:unityCliState.Path } else { $UnityCliPath }
+        if ($cliPath) { $projectArguments += @('-UnityCliPath', $cliPath) }
+        & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @projectArguments
+        if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+    }
+}

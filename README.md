@@ -8,7 +8,7 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ### Unity Scene Context
 
-Unity Scene Context 4.1.0 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
+Unity Scene Context 4.2.0 provides token-efficient, read-only live Inspector queries plus saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` inspection under `Assets/`. Local processes parse and aggregate data into bounded semantic JSON. It also summarizes project-scoped commit candidates and explains three-way conflicts without applying resolutions.
 
 Saved workflows run without an Editor or CLI on native Windows with PowerShell 7.6+. CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13; newer releases are probed per supported operation, with invalid or unavailable responses using offline exact identities. CLI comparisons use exact snapshots and disposable Git objects, leaving refs, permanent objects, index, and authored files unchanged. The installer targets beta.13 only with `-InstallUnityCli`. Compatible beta.9 is retained; add `-ReplaceUnityCli` to explicitly replace it. Editor schema 3.0 is unchanged and requires no reinstall.
 
@@ -47,6 +47,18 @@ For the normal workspace install, include `-SetupProject` and `-StartPath` so th
 ```
 
 `-UnityProjectRoot` is mutually exclusive with `-StartPath`. Explicit roots win; otherwise the installer searches from `StartPath`, then workspace `RepoRoot`, then the current directory, through depth 6. It requires exactly one directory containing both `Assets` and `ProjectSettings`, skips generated directories and reparse points, and performs all preflight checks before writing. Use `-WhatIf` to preview the complete combined operation.
+
+For optional Pipeline installation in a Unity 6+ project, add `-InstallUnityPipeline` to the combined command. An existing package version or Git/local dependency is retained unless you also pass `-ReplaceUnityPipeline`. Use `-UnityPipelineVersion '0.8.0-exp.1'` to request an exact version; omit it to resolve latest. `-Force` does not authorize package replacement. `-UnityCliPath` selects an existing CLI; global CLI installation requires the separate `-InstallUnityCli` opt-in.
+
+The installed project installer supports the same package options:
+
+```powershell
+& '<installed-skill>\scripts\install-project.ps1' `
+  -UnityProjectRoot '<path-to-the-Unity-project>' `
+  -InstallUnityPipeline
+```
+
+Pipeline installation changes `Packages/manifest.json` and may cause Unity to update the lockfile, download packages, compile, and reload its domain. These package changes remain visible to Git. Optional failures warn while core installation succeeds. `-WhatIf` previews without package changes or network requests. Focus an already-open Editor to refresh packages; installation does not imply activation. Current Scene Context integration gains readiness and bounded console diagnostics; scene queries retain the exporter freshness barrier. See [the installation contract](plugins/unity-scene-context/skills/unity-scene-context/references/cli-compatibility.md#explicit-optional-package-installation).
 
 For a skill-only install, omit `-SetupProject` (and all project-specific arguments). `gh skill install` remains a provider-native skill-only alternative. Supported providers are `Codex`, `Claude`, `Gemini`, `Copilot`, `Cursor`, `OpenCode`, `Agents`, and deduplicated `All`.
 
@@ -137,7 +149,7 @@ Prefer one plugin per independently installable capability. Every plugin belongs
 
 Use Codex's `plugin-creator` and `skill-creator` skills to scaffold and validate additions. Do not commit generated runtime data, credentials, local marketplace caches, or project-specific outputs.
 
-Unity Scene Context 4.1 uses per-operation CLI compatibility checks: beta.9, beta.11, beta.12, and beta.13 are tested, and newer releases are eligible for supported-operation probing. Compatible or probe-eligible installations are retained unless replacement is explicit. Optional Pipeline diagnostics support bounded readiness waits, focused command search, and read-only console inspection. The exporter remains the authority for live freshness; Pipeline is never installed automatically. See [CLI compatibility and recovery](plugins/unity-scene-context/skills/unity-scene-context/references/cli-compatibility.md).
+Unity Scene Context 4.2 uses per-operation CLI compatibility checks: beta.9, beta.11, beta.12, and beta.13 are tested, and newer releases are eligible for supported-operation probing. Compatible or probe-eligible installations are retained unless replacement is explicit. Optional Pipeline diagnostics support bounded readiness waits, focused command search, and read-only console inspection. The exporter remains the authority for live freshness; Pipeline is never installed automatically. See [CLI compatibility and recovery](plugins/unity-scene-context/skills/unity-scene-context/references/cli-compatibility.md).
 
 Identified blocking dialogs stop readiness waiting and bridge retries, preserving the original failure and bounded dialog diagnostics. After resolving the dialog, make a fresh request through the exporter status barrier.
 

@@ -17,6 +17,10 @@ param(
 
     [switch]$Force,
     [switch]$InstallUnityCli,
+    [switch]$InstallUnityPipeline,
+    [switch]$ReplaceUnityPipeline,
+    [string]$UnityPipelineVersion,
+    [string]$UnityCliPath,
     [switch]$AllowLegacyProjectRoot,
     [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
@@ -29,6 +33,10 @@ if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
 
 $forward = @('-UnityProjectRoot', $UnityProjectRoot, '-WaitForReadySeconds', $WaitForReadySeconds)
 if ($Force) { $forward += '-Force' }
+if ($InstallUnityPipeline) { $forward += '-InstallUnityPipeline' }
+if ($ReplaceUnityPipeline) { $forward += '-ReplaceUnityPipeline' }
+if ($PSBoundParameters.ContainsKey('UnityPipelineVersion')) { $forward += @('-UnityPipelineVersion', $UnityPipelineVersion) }
+if ($UnityCliPath) { $forward += @('-UnityCliPath', $UnityCliPath) }
 if ($InstallUnityCli) { Write-Warning '-InstallUnityCli is handled by scripts\install-agent-skill.ps1; the project exporter installer never modifies the user-global CLI.' }
 if ($AllowLegacyProjectRoot) { $forward += '-AllowLegacyProjectRoot' }
 if ($WhatIfPreference) { $forward += '-WhatIf' }

@@ -5,10 +5,16 @@
 param(
     [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
     [switch]$Force,
+    [switch]$InstallUnityPipeline,
+    [switch]$ReplaceUnityPipeline,
+    [string]$UnityPipelineVersion,
+    [string]$UnityCliPath,
     [switch]$AllowLegacyProjectRoot,
     [ValidateRange(1,600)][int]$WaitForReadySeconds=90
 )
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'unity-pipeline-install.psm1') -Force -DisableNameChecking
+Assert-ScenePipelineArguments $InstallUnityPipeline $ReplaceUnityPipeline $UnityPipelineVersion ($PSBoundParameters.ContainsKey('UnityPipelineVersion'))
 function FullPath([string]$p){[IO.Path]::GetFullPath($p).TrimEnd('\','/')}
 function Relative([string]$base,[string]$target){$target.Substring($base.Length).TrimStart('\','/').Replace('\','/')}
 $project=FullPath ((Resolve-Path -LiteralPath $UnityProjectRoot).Path)
@@ -24,8 +30,20 @@ if ($excludePath -and (Test-Path -LiteralPath $excludePath -PathType Container))
 $excludeParent = if ($excludePath) { Split-Path -Parent $excludePath } else { $null }
 if ($excludeParent -and (Test-Path -LiteralPath $excludeParent -PathType Leaf)) { throw "Git exclude parent is a file: $excludeParent" }
 if (Test-Path -LiteralPath $context -PathType Leaf) { throw "Runtime context path is a file, not a directory: $context" }
-if($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')){New-Item -ItemType Directory -Path $destination -Force|Out-Null;foreach($file in $files){Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name) -Force};New-Item -ItemType Directory -Path $context -Force|Out-Null;$managed=@($files|ForEach-Object{[pscustomobject]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}});[ordered]@{schemaVersion='3.0';installerVersion='3.2.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$added;legacyRuntimePath=(Join-Path $project 'AgentContext')}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $metadataPath -Encoding UTF8;if($excludePath){New-Item -ItemType Directory -Path (Split-Path $excludePath -Parent) -Force|Out-Null;foreach($entry in $added){Add-Content -LiteralPath $excludePath -Value $entry}}else{Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'};Write-Host "Installed Unity Scene Context exporter to $destination";Write-Host "Runtime context is under $context. Keep Unity open and focus the Editor; readiness may remain pending."}
+$coreInstalled = $false
+if($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')){$coreInstalled = $true;New-Item -ItemType Directory -Path $destination -Force|Out-Null;foreach($file in $files){Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name) -Force};New-Item -ItemType Directory -Path $context -Force|Out-Null;$managed=@($files|ForEach-Object{[pscustomobject]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}});[ordered]@{schemaVersion='3.0';installerVersion='4.2.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$added;legacyRuntimePath=(Join-Path $project 'AgentContext')}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $metadataPath -Encoding UTF8;if($excludePath){New-Item -ItemType Directory -Path (Split-Path $excludePath -Parent) -Force|Out-Null;foreach($entry in $added){Add-Content -LiteralPath $excludePath -Value $entry}}else{Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'};Write-Host "Installed Unity Scene Context exporter to $destination";Write-Host "Runtime context is under $context. Keep Unity open and focus the Editor; readiness may remain pending."}
 elseif(-not$gitRoot){Write-Warning 'No Git worktree was detected. The exporter would install without local ignore entries.'}
+
+if (-not $WhatIfPreference -and -not $coreInstalled) { return }
+$pipelineArguments = @{ Project=$project; InstallUnityPipeline=$InstallUnityPipeline; ReplaceUnityPipeline=$ReplaceUnityPipeline; UnityPipelineVersion=$UnityPipelineVersion; UnityCliPath=$UnityCliPath; WhatIf=[bool]$WhatIfPreference }
+# Core preflight has completed. A failed optional package install never rolls back the exporter.
+$pipeline = Invoke-ScenePipelineInstall @pipelineArguments
+if (-not $WhatIfPreference -and (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+    $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json -AsHashtable
+    $metadata.installerVersion = '4.2.0'
+    $metadata.pipeline = $pipeline
+    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $metadataPath -Encoding UTF8
+}
 
 if (-not $WhatIfPreference) {
     $readyPath = Join-Path $context 'exporter-ready.json'

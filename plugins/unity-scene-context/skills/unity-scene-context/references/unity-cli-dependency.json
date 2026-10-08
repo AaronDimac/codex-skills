@@ -19,6 +19,17 @@
     "vcs explain"
   ],
   "blockedOperations": [],
+  "pipelineInstallation": {
+    "packageId": "com.unity.pipeline",
+    "minimumEditorVersion": "6000.0",
+    "command": ["pipeline", "install"],
+    "flags": ["--project-path", "--force", "--package-version", "--format", "--non-interactive"],
+    "defaultTarget": "latest",
+    "retainExistingUnlessReplaced": true,
+    "timeoutMilliseconds": 120000,
+    "maxOutputBytes": 1048576,
+    "automaticRecoveryAllowed": false
+  },
   "operations": {
     "diff": { "command": ["vcs", "diff"], "flags": ["--from", "--to", "--format", "--non-interactive"], "response": "explicit-changes-and-object-identities" },
     "conflicts": { "command": ["vcs", "conflicts"], "flags": ["--format", "--non-interactive"], "response": "explicit-conflict-inventory" },

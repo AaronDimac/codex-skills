@@ -1,6 +1,6 @@
 {
   "name": "unity-scene-context",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "Windows-only, read-only live Inspector and token-efficient saved, staged, historical asset inspection, commit summaries, and conflict context.",
   "author": {
