@@ -8,8 +8,18 @@ $root = Split-Path $PSScriptRoot
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('toolchain fixture ' + [guid]::NewGuid().ToString('N'))
 $assertions = 0
 function Check($condition, $message) { $script:assertions++; if (-not $condition) { throw $message } }
+function Test-RuntimeGuards([string]$Source) {
+    $normalized = $Source.Replace("`r`n", "`n")
+    return $normalized -match '(?m)^#requires -Version 7\.6$' -and $normalized -match '(?m)^#requires -PSEdition Core$'
+}
 New-Item -ItemType Directory -Path $fixture | Out-Null
 try {
+    $guards = "#requires -Version 7.6`n#requires -PSEdition Core`n"
+    Check (Test-RuntimeGuards $guards) 'LF runtime guards accepted'
+    Check (Test-RuntimeGuards ($guards.Replace("`n", "`r`n"))) 'CRLF runtime guards accepted'
+    foreach ($invalid in @('', $guards.Replace('7.6', '7.5'), $guards.Replace('Core', 'Desktop'), $guards.Replace('#requires', '##requires'))) {
+        Check (-not (Test-RuntimeGuards $invalid)) 'Missing, incorrect, or commented guards rejected'
+    }
     $exe = Join-Path $fixture 'fake cli.exe'
     New-FixtureExecutable -Source 'using System; class Fixture { static int Main(string[] args) { Console.Write(args[0]); return 7; } }' -OutputPath $exe
     $text = & $exe 'argument with spaces'
@@ -32,7 +42,7 @@ try {
             $parseErrors = $null
             [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
             Check ($parseErrors.Count -eq 0) "PowerShell syntax errors: $file"
-            Check ($source -match '(?m)^#requires -Version 7\.6$' -and $source -match '(?m)^#requires -PSEdition Core$') "Runtime guard missing: $file"
+            Check (Test-RuntimeGuards $source) "Runtime guard missing: $file"
             # This suite alone launches the old shell to prove rejection before side effects.
             if ($file.FullName -ne $PSCommandPath) {
                 Check ($source -notmatch '(?i)powershell\.exe|ConsoleApplication|WindowsApplication') "Legacy launch or executable Add-Type fixture: $file"
