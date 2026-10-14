@@ -18,6 +18,12 @@ function Assert-True {
     if (-not $Condition) { throw "Assertion failed: $Message" }
 }
 
+function Assert-Equal {
+    param($Expected, $Actual, [string]$Message)
+    $script:assertions++
+    if ($Expected -ne $Actual) { throw "Assertion failed: $Message`nExpected: $Expected`nActual:   $Actual" }
+}
+
 function Start-FakeExporter {
     param([string]$Root, [int]$RequestCount, [string]$TargetProvenance = 'live', [int]$StatusProcessId = $PID, [switch]$FirstStatusBusy, [switch]$FirstStatusPlaying, [switch]$DropQuery)
     return Start-Job -ArgumentList $Root, $RequestCount, $TargetProvenance, $StatusProcessId, ([bool]$FirstStatusBusy), ([bool]$FirstStatusPlaying), ([bool]$DropQuery) -ScriptBlock {
@@ -49,6 +55,9 @@ function Start-FakeExporter {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'Packages'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library\AgentContext\Responses') | Out-Null
+$manifestPath = Join-Path $projectRoot 'Packages\manifest.json'
+Set-Content -LiteralPath $manifestPath -Value '{"dependencies":{}}' -Encoding UTF8
+$manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 try {
     $request = [ordered]@{
         schemaVersion = '3.0'
@@ -230,6 +239,106 @@ public class ClientRecoveryCli {
 '@
     $fakeCli=Join-Path $testRoot 'recovery-unity.exe';New-FixtureExecutable -Source $cliSource -OutputPath $fakeCli
     $env:CLIENT_CLI_LOG=Join-Path $testRoot 'recovery-cli.log';$env:CLIENT_CLI_ROOT=$projectRoot;$env:CLIENT_CLI_PID=[string]$PID
+
+    # A CLI on an isolated child PATH makes invocation observable. Healthy
+    # requests and local-only diagnostics must not invoke it.
+    $cliSpyDirectory = Join-Path $testRoot 'cli-spy-path'
+    New-Item -ItemType Directory -Path $cliSpyDirectory | Out-Null
+    Copy-Item -LiteralPath $fakeCli -Destination (Join-Path $cliSpyDirectory 'unity.exe')
+    $cliSpyLog = Join-Path $testRoot 'healthy-cli-discovery.log'
+    $childOutputPath = Join-Path $testRoot 'healthy-no-cli-output.json'
+    $childScriptPath = Join-Path $testRoot 'healthy-no-cli-child.ps1'
+    @'
+    param([string]$Client, [string]$Diagnostics, [string]$Project, [string]$OutputPath, [string]$ExpectedCli)
+$ErrorActionPreference = 'Stop'
+$foundCli = Get-Command unity.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+if ([IO.Path]::GetFullPath($foundCli.Source) -ine [IO.Path]::GetFullPath($ExpectedCli)) { throw 'The child PATH did not resolve the expected Unity CLI spy.' }
+$live = & $Client -Operation editorStatus -UnityProjectRoot $Project
+$local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-Json
+[ordered]@{ live = $live; local = $local } | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+'@ | Set-Content -LiteralPath $childScriptPath -Encoding UTF8
+    $childStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $childStart.UseShellExecute = $false
+    $childStart.ArgumentList.Add('-NoProfile')
+    $childStart.ArgumentList.Add('-ExecutionPolicy')
+    $childStart.ArgumentList.Add('Bypass')
+    $childStart.ArgumentList.Add('-File')
+    $childStart.ArgumentList.Add($childScriptPath)
+    $childStart.ArgumentList.Add($client)
+    $childStart.ArgumentList.Add($diagnosticClient)
+    $childStart.ArgumentList.Add($projectRoot)
+    $childStart.ArgumentList.Add($childOutputPath)
+    $childStart.ArgumentList.Add((Join-Path $cliSpyDirectory 'unity.exe'))
+    $childStart.Environment['PATH'] = $cliSpyDirectory
+    $childStart.Environment['CLIENT_CLI_LOG'] = $cliSpyLog
+    $childStart.Environment['CLIENT_CLI_ROOT'] = $projectRoot
+    $childStart.Environment['CLIENT_CLI_PID'] = [string]$PID
+    $childStart.Environment['CLIENT_CLI_BLOCKED'] = '0'
+    $liveFixtureJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
+    $childProcess = [Diagnostics.Process]::new()
+    $childProcess.StartInfo = $childStart
+    try {
+        if (-not $childProcess.Start()) { throw 'Could not start the isolated client process.' }
+        if (-not $childProcess.WaitForExit(30000)) {
+            $childProcess.Kill($true)
+            [void]$childProcess.WaitForExit(1000)
+            throw 'The isolated dependency-free client process timed out.'
+        }
+        Assert-True ($childProcess.ExitCode -eq 0 -and (Test-Path -LiteralPath $childOutputPath -PathType Leaf)) 'Healthy live request and local diagnostics must run with a CLI available only on the child PATH'
+    }
+    finally {
+        $childProcess.Dispose()
+        Wait-Job $liveFixtureJob | Out-Null
+        Remove-Job $liveFixtureJob
+    }
+    $childResult = Get-Content -Raw -LiteralPath $childOutputPath | ConvertFrom-Json
+    Assert-True ($childResult.live.success -and $childResult.local.statusProbe.attempted -eq $false -and $null -eq $childResult.local.cli) 'Healthy live use and local diagnostics must succeed without opting into CLI diagnostics'
+    Assert-True (-not (Test-Path -LiteralPath $cliSpyLog)) 'Healthy live use and local diagnostics must not invoke an available Unity CLI'
+    $healthyRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+    Assert-True ($healthyRequests.Count -eq 1) 'Local diagnostics must not submit a status request unless Probe is requested'
+    Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash 'Healthy live use and local diagnostics must leave the package manifest unchanged'
+
+    $missingCliPath = Join-Path $testRoot 'unity-cli-not-installed.exe'
+    foreach ($mode in @('oneShot', 'session')) {
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job = Start-FakeExporter -Root $projectRoot -RequestCount 3 -FirstStatusBusy
+        try {
+            if ($mode -eq 'oneShot') {
+                $r = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $missingCliPath -TimeoutSeconds 3
+            }
+            else {
+                $r = & $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $missingCliPath -TimeoutSeconds 3
+            }
+            $recoveryDiagnostics = $r.cliRecovery.diagnostics
+            Assert-True ($r.success -and $r.runtimeFresh -and $r.cliRecovery.attempted -and $recoveryDiagnostics.classification -eq 'unavailable' -and -not $recoveryDiagnostics.pipelineVisible) "$mode must recover through a fresh exporter barrier when both optional dependencies are absent"
+            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+            Assert-True (@($requests | Where-Object operation -eq 'editorStatus').Count -eq 2 -and @($requests | Where-Object operation -eq 'descendantComponents').Count -eq 1) "$mode dependency-free recovery must use two status barriers and submit the query once"
+            Assert-True (($recoveryDiagnostics.errors -join ' ') -match 'CLI unavailable') "$mode must report missing CLI as supplemental diagnostics while bridge recovery succeeds"
+            Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash "$mode dependency-free recovery must leave Packages/manifest.json unchanged"
+        }
+        finally { Wait-Job $job | Out-Null; Remove-Job $job }
+    }
+
+    foreach ($mode in @('oneShot', 'session')) {
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        $job = Start-FakeExporter -Root $projectRoot -RequestCount 2 -DropQuery
+        try {
+            if ($mode -eq 'oneShot') {
+                $failure = $null
+                try { & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $missingCliPath -TimeoutSeconds 1 | Out-Null } catch { $failure = $_ }
+                $failed = $null -ne $failure -and $failure.Exception.Message -match '^response_timeout:.*CLI diagnostics'
+            }
+            else {
+                $r = & $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $missingCliPath -TimeoutSeconds 2
+                $failed = -not $r.success -and $r.queries[0].errorCategory -eq 'response_timeout' -and $r.cliRecovery.diagnostics.classification -eq 'unavailable'
+            }
+            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+            Assert-True ($failed -and @($requests | Where-Object operation -eq 'editorStatus').Count -eq 1 -and @($requests | Where-Object operation -eq 'descendantComponents').Count -eq 1) "$mode must preserve response_timeout and never resubmit a timed-out query when CLI is absent"
+            Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash "$mode timeout diagnostics must leave Packages/manifest.json unchanged"
+        }
+        finally { Wait-Job $job | Out-Null; Remove-Job $job }
+    }
+
     $env:CLIENT_CLI_BLOCKED='1'
     $diagnostic=(& $diagnosticClient -UnityProjectRoot $projectRoot -IncludeCli -WaitUntilReady -UnityCliPath $fakeCli | Out-String) | ConvertFrom-Json
     Assert-True ($diagnostic.cli.errorCategory -eq 'editor_blocked_by_dialog' -and $diagnostic.cli.blockedBy.title -eq 'Save scene?' -and (Get-Content -Raw $env:CLIENT_CLI_LOG) -notmatch '--until-ready') 'Explicit diagnostics preserve dialog details and skip readiness waiting'
@@ -281,6 +390,8 @@ public class ClientRecoveryCli {
             if($mode -eq 'oneShot'){$r=& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 3}
             else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 3}
             Assert-True ($r.success -and $r.runtimeFresh -and $r.cliRecovery.attempted) 'Busy status recovers through CLI and fresh exporter barrier'
+            Assert-True ($null -eq ((Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json).dependencies.'com.unity.pipeline')) 'CLI-based recovery must remain functional without the Pipeline package'
+            Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash 'CLI-based recovery must not install or alter Pipeline'
             $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
             Assert-True (@($requests|Where-Object operation -eq 'editorStatus').Count -eq 2 -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'One recovery barrier without duplicated query'
         } finally {Wait-Job $job | Out-Null;Remove-Job $job}

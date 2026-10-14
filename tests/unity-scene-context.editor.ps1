@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $EditorPath -PathType Leaf)) { throw "Unity Editor executable not found: $EditorPath" }
 if ($EditorVersion -notmatch '^\d+\.\d+\.\d+[abfp]\d+$') { throw 'Pass the installed Unity Editor version.' }
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$originalPath = $env:PATH
+$verified = $false
+$process = $null
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('agent-context-editor-' + [Guid]::NewGuid().ToString('N'))
 try {
     $destination = Join-Path $fixture 'Assets\Editor\AgentContext'
@@ -21,9 +24,52 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'unity-scene-context\BridgeRecoveryCheck.cs') -Destination (Join-Path $fixture 'Assets\Editor\BridgeRecoveryCheck.cs')
+    $helpers = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts'
+    $manifest = Join-Path $fixture 'Packages\manifest.json'
+    $manifestBefore = [IO.File]::ReadAllText($manifest)
+    # Restrict discovery for this process and its children; do not change user PATH.
+    $env:PATH = Join-Path $env:SystemRoot 'System32'
+    Push-Location $fixture
+    try {
+        if (Get-Command unity,unity.exe -CommandType Application -ErrorAction SilentlyContinue) { throw 'Editor fixture unexpectedly discovers Unity CLI' }
+    } finally { Pop-Location }
     $log = Join-Path $fixture 'editor-check.log'
     $process = Start-Process -FilePath $EditorPath -ArgumentList @('-batchmode', '-nographics', '-projectPath', ('"{0}"' -f $fixture), '-executeMethod', 'BridgeRecoveryCheck.Run', '-logFile', ('"{0}"' -f $log)) -WindowStyle Hidden -PassThru
-    if (-not $process.WaitForExit(180000)) {
+    $context = Join-Path $fixture 'Library\AgentContext'
+    $ready = Join-Path $context 'client-check-ready.txt'
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    while (-not (Test-Path -LiteralPath $ready)) {
+        if ($process.HasExited) { throw "Unity fixture exited before client checks. Log: $log" }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Unity fixture readiness timed out. Log: $log" }
+        Start-Sleep -Milliseconds 250
+    }
+    $single = & (Join-Path $helpers 'invoke-agent-context.ps1') -UnityProjectRoot $fixture -Operation findObjects -QueryJson '{"objectName":"DependencyFreeFixture"}' -DisableCliRecovery -TimeoutSeconds 20
+    if (-not $single.success -or -not $single.runtimeFresh -or $single.counts.returned -ne 1) { throw 'Package-free one-shot discovery failed' }
+    $identity = Get-Content -Raw -LiteralPath $single.outputPaths[0] | ConvertFrom-Json
+    if ($identity.name -ne 'DependencyFreeFixture' -or -not $identity.indexedPath) { throw 'Discovery did not return the live fixture identity' }
+    $queries = @(@{operation='objectDetails'; query=@{indexedPath=$identity.indexedPath;include=@('transform','components')}}, @{operation='findObjects';query=@{objectName='DependencyFreeFixture'}}) | ConvertTo-Json -Depth 10
+    $session = & (Join-Path $helpers 'invoke-agent-context-session.ps1') -UnityProjectRoot $fixture -QueriesJson $queries -FinalStatusCheck -DisableCliRecovery -TimeoutSeconds 20
+    if (-not $session.success -or -not $session.runtimeFresh -or $session.queries.Count -ne 2 -or @($session.queries | Where-Object { -not $_.runtimeFresh }).Count) { $session | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $context 'failed-client-session.json'); throw ('Package-free session failed: ' + ($session.errors | ConvertTo-Json -Compress)) }
+    $details = Get-Content -Raw -LiteralPath $session.queries[0].outputPaths[0]
+    $detailRecord = $details | ConvertFrom-Json
+    $transform = @($detailRecord.components | Where-Object componentType -eq 'UnityEngine.Transform')[0]
+    $position = @($transform.projection.values | Where-Object name -eq 'localPosition')[0].value
+    if ($position -ne '(1.00, 2.00, 3.00)') { throw ('Unsaved transform was not preserved: ' + $details) }
+    $readiness = Get-Content -Raw -LiteralPath (Join-Path $context 'exporter-ready.json') | ConvertFrom-Json
+    if ($readiness.editorProcessId -ne $process.Id -or $readiness.editorSessionId -ne $session.editorSessionId) { throw 'An import worker replaced main Editor readiness' }
+    if ($details -notmatch 'UnityEngine.BoxCollider' -or $details -notmatch 'DependencyFreeFixture') { throw 'Session did not inspect the live fixture component' }
+    $diagnostics = & (Join-Path $helpers 'get-agent-context-diagnostics.ps1') -UnityProjectRoot $fixture -Probe -TimeoutSeconds 10 | ConvertFrom-Json
+    if (-not $diagnostics.statusProbe.responded -or $null -ne $diagnostics.cli) { throw 'Healthy local diagnostics unexpectedly require CLI' }
+    if ([IO.File]::ReadAllText($manifest) -cne $manifestBefore -or [IO.File]::ReadAllText($manifest) -match 'com.unity.pipeline') { throw 'Package manifest changed during client queries' }
+    if (Get-ChildItem -LiteralPath (Join-Path $fixture 'Assets') -Filter '*.unity' -Recurse) { throw 'Client queries saved an authored scene' }
+    $workerChecks = Join-Path $fixture 'Library\WorkerBridgeChecks'
+    $workerDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not @(Get-ChildItem -LiteralPath $workerChecks -Filter '*.passed' -ErrorAction SilentlyContinue).Count) {
+        if ($process.HasExited -or [DateTime]::UtcNow -ge $workerDeadline) { throw 'Real asset import workers did not verify bridge exclusion' }
+        Start-Sleep -Milliseconds 250
+    }
+    [IO.File]::WriteAllText((Join-Path $context 'client-check-complete.txt'), 'passed')
+    if (-not $process.WaitForExit(30000)) {
         $process.Kill()
         $process.WaitForExit()
         throw "Unity fixture check timed out. Log: $log"
@@ -32,11 +78,14 @@ try {
     if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $result)) {
         throw "Unity fixture check failed (exit $($process.ExitCode)). Log: $log"
     }
+    $verified = $true
     Get-Content -LiteralPath $result
 }
 finally {
+    $env:PATH = $originalPath
+    if ($process -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     # Keep failed fixtures and their logs available for diagnosis.
-    if ($process -and $process.HasExited -and $process.ExitCode -eq 0 -and (Test-Path -LiteralPath $result)) {
+    if ($verified -and $process -and $process.HasExited -and $process.ExitCode -eq 0 -and (Test-Path -LiteralPath $result)) {
         $resolved = [IO.Path]::GetFullPath($fixture)
         $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
         if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Split-Path $resolved -Leaf) -like 'agent-context-editor-*') {

@@ -12,7 +12,7 @@ Request files are UTF-8, written atomically to `Library/AgentContext/Requests/<r
 
 ## Queries and projections
 
-Exporter 3.3.0 refreshes `exporter-ready.json` every five seconds of Editor update processing. Its additive health fields are `heartbeatAtUtc`, `isCompiling`, `isUpdating`, `isPlaying`, and `isProcessingRequest`; `readyAtUtc` remains the session initialization time. Readiness writes retry after failures. A heartbeat older than 20 seconds is diagnostically stale, not proof the Editor is closed. Heartbeat state is observational and never replaces a fresh status barrier. Older exporters without heartbeat fields report unknown health.
+Exporter 3.3.1 refreshes `exporter-ready.json` every five seconds of Editor update processing. Its additive health fields are `heartbeatAtUtc`, `isCompiling`, `isUpdating`, `isPlaying`, and `isProcessingRequest`; `readyAtUtc` remains the session initialization time. Readiness writes retry after failures. Only the main Editor attaches bridge polling or publishes readiness; asset import workers are excluded when the Editor exposes `AssetDatabase.IsAssetImportWorkerProcess`. This prevents worker session/PID records from replacing the main Editor identity. A heartbeat older than 20 seconds is diagnostically stale, not proof the Editor is closed. Heartbeat state is observational and never replaces a fresh status barrier. Older exporters without heartbeat fields report unknown health.
 
 The Repair Bridge menu command reattaches polling, resets polling/health scheduling, and attempts a readiness write. It never clears in-flight requests or saves authored content. It requires a responsive Unity menu; it cannot repair a blocked Editor main thread.
 
@@ -78,6 +78,8 @@ pwsh.exe -NoProfile -ExecutionPolicy Bypass -File '<plugin>\skills\unity-scene-c
 ```
 
 Then focus Unity, wait for compilation, and request a fresh `editorStatus`.
+
+Live requests use the bundled exporter with an open local Editor; neither Unity CLI nor Pipeline is required. Healthy queries and local-only diagnostics do not discover or invoke Unity CLI. After a recoverable status failure, unavailable CLI diagnostics leave the existing single bridge-only recovery allowance intact: a fresh exporter status barrier is still required before the query. A timed-out non-status query is never resubmitted. Optional dependencies are never installed during diagnostics or recovery.
 
 ## Optional CLI reliability metadata
 

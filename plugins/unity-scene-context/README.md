@@ -15,7 +15,38 @@ Jump to [requirements](#requirements), [installation](#installation), [verificat
 
 Installation and runtime helpers support **native Windows with PowerShell 7.6+ (Core edition)**. Windows PowerShell 5.1 is unsupported since version 4.0; reinstall older portable skill copies to obtain current helpers.
 
-Saved asset workflows run without a Unity Editor or Unity CLI. Live queries require an open local Unity Editor with the exporter installed and activated. The API baseline is Unity 2019.4 LTS, but the exporter has only been demonstrated on Unity 6; other versions are best-effort. UnityEvent extraction uses internal serialized property names and degrades to warnings if they differ.
+Saved asset workflows run without a Unity Editor, exporter, Unity CLI, or Pipeline. Working-tree inspection also works in non-Git projects; staged, historical, diff, change-summary, and conflict workflows require Git. Live queries require an open local Unity Editor with the exporter installed and activated, but do not require Unity CLI or Pipeline. The API baseline is Unity 2019.4 LTS, but the exporter has only been demonstrated on Unity 6; other versions are best-effort. UnityEvent extraction uses internal serialized property names and degrades to warnings if they differ.
+
+| Workflow | Required | Unity CLI / Pipeline |
+| --- | --- | --- |
+| Inspect saved working-tree scenes, prefabs, or text assets | PowerShell 7.6+ and the skill | Not required; Git is optional |
+| Read staged or historical bytes; compare changes; summarize or inspect conflicts | PowerShell 7.6+, the skill, and a Git repository | Not required |
+| Inspect live Editor objects, references, or events | Open local Unity Editor and installed, activated exporter | Not required |
+| Use CLI-assisted failure diagnostics or recovery | Unity CLI | Optional; bridge-only recovery remains available |
+| Read Pipeline readiness and console diagnostics | Unity CLI and the project's Pipeline package | Optional enhancement |
+
+### Quick start without Unity CLI or Pipeline
+
+For saved assets, no Unity Editor or project exporter setup is needed:
+
+```powershell
+$skillDirectory = '<installed-skill>\scripts'
+$unityProjectRoot = 'C:\src\my-game'
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\invoke-unity-asset-context.ps1" `
+  -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity'
+$queryPath = (New-TemporaryFile).FullName
+try {
+  # Replace the placeholder with the component fileID returned by discovery.
+  @'
+{"identities":["<fileID-from-discovery>"],"projections":["references","events"]}
+'@ | Set-Content -LiteralPath $queryPath -Encoding utf8NoBOM
+  pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\invoke-unity-asset-context.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity' -QueryJsonPath $queryPath
+}
+finally { Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue }
+```
+
+The first call discovers saved objects; the focused follow-up reads selected authored references and events. Git is needed only when selecting staged or historical sources or using Git comparison, summary, and conflict helpers. For live Editor state, install the exporter and keep the intended project open; the exporter works without Unity CLI or Pipeline.
 
 Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode are the tested clients. `Agents` is the interoperable directory target. WSL, cloud-only agents, and remote agents without local Windows Editor access support skill-only installation at most, not Unity setup or queries.
 
@@ -101,7 +132,7 @@ Paths below are skill parent directories; each installation adds `unity-scene-co
 
 Neither dependency is installed automatically. The combined installer can install the recommended user-global Unity CLI by adding `-InstallUnityCli`. A compatible or probe-eligible CLI is retained unless `-ReplaceUnityCli` is also supplied; replacement requires both switches. `-UnityCliPath` selects an existing executable.
 
-At version 4.2.0, CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13, and targets beta.13 for installation. Newer releases are probed per supported operation; unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use exact snapshots and disposable Git objects without changing refs, permanent objects, the index, or authored files. Editor schema 3.0 is unchanged and needs no exporter reinstall for this release. See [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
+At version 4.2.1, CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13, and targets beta.13 for installation. Newer releases are probed per supported operation; unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use exact snapshots and disposable Git objects without changing refs, permanent objects, the index, or authored files. The Editor schema remains 3.0, but 4.2.1 updates exporter readiness handling: rerun `<installed-skill>\scripts\install-project.ps1 -UnityProjectRoot <project-root>` to update the exporter. Differing customized managed files remain protected; use `-Force` only when you intend to replace them. See [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
 
 For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to the combined setup command or run the canonical project installer:
 

@@ -4,6 +4,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $portableInstaller = Join-Path $repositoryRoot 'scripts\install-agent-skill.ps1'
 $compatibilityInstaller = Join-Path $repositoryRoot 'plugins\unity-scene-context\scripts\install-project.ps1'
@@ -156,6 +157,67 @@ try {
     $claudeCopy = Join-Path $allWorkspace '.claude\skills\unity-scene-context'
     Assert-SkillCopy $agentsCopy
     Assert-SkillCopy $claudeCopy
+
+    # Core project setup must work with Unity CLI available on PATH while
+    # leaving optional packages and the project manifest untouched.
+    $optOutProject = Join-Path $testRoot 'unity-opt-out-install'
+    New-UnityProject $optOutProject
+    $optOutManifest = Join-Path $optOutProject 'Packages\manifest.json'
+    Set-Content -LiteralPath $optOutManifest -Value '{"dependencies":{}}' -Encoding UTF8
+    $optOutManifestHash = (Get-FileHash -LiteralPath $optOutManifest -Algorithm SHA256).Hash
+    $cliSpyDirectory = Join-Path $testRoot 'installer-cli-spy-path'
+    New-Item -ItemType Directory -Path $cliSpyDirectory | Out-Null
+    $cliSpyLog = Join-Path $testRoot 'installer-cli-spy.log'
+    $cliSpySource = @'
+using System;
+using System.IO;
+public class InstallerCliSpy {
+ public static int Main(string[] args) {
+  File.AppendAllText(Environment.GetEnvironmentVariable("INSTALLER_CLI_SPY_LOG"), String.Join(" ", args) + Environment.NewLine);
+  Console.Write("1.0.0-beta.13");
+  return 0;
+ }
+}
+'@
+    New-FixtureExecutable -Source $cliSpySource -OutputPath (Join-Path $cliSpyDirectory 'unity.exe')
+    $optOutChildScript = Join-Path $testRoot 'opt-out-install-child.ps1'
+    @'
+    param([string]$Installer, [string]$Project, [string]$ExpectedCli)
+$ErrorActionPreference = 'Stop'
+$foundCli = Get-Command unity.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+if ([IO.Path]::GetFullPath($foundCli.Source) -ine [IO.Path]::GetFullPath($ExpectedCli)) { throw 'The child PATH did not resolve the expected Unity CLI spy.' }
+& $Installer -UnityProjectRoot $Project -WaitForReadySeconds 1
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+'@ | Set-Content -LiteralPath $optOutChildScript -Encoding UTF8
+    $optOutStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $optOutStart.UseShellExecute = $false
+    $optOutStart.ArgumentList.Add('-NoProfile')
+    $optOutStart.ArgumentList.Add('-ExecutionPolicy')
+    $optOutStart.ArgumentList.Add('Bypass')
+    $optOutStart.ArgumentList.Add('-File')
+    $optOutStart.ArgumentList.Add($optOutChildScript)
+    $optOutStart.ArgumentList.Add((Join-Path $agentsCopy 'scripts\install-project.ps1'))
+    $optOutStart.ArgumentList.Add($optOutProject)
+    $optOutStart.ArgumentList.Add((Join-Path $cliSpyDirectory 'unity.exe'))
+    $optOutStart.Environment['PATH'] = $cliSpyDirectory
+    $optOutStart.Environment['INSTALLER_CLI_SPY_LOG'] = $cliSpyLog
+    $optOutProcess = [Diagnostics.Process]::new()
+    $optOutProcess.StartInfo = $optOutStart
+    try {
+        if (-not $optOutProcess.Start()) { throw 'Could not start the isolated opt-out installer process.' }
+        if (-not $optOutProcess.WaitForExit(30000)) {
+            $optOutProcess.Kill($true)
+            [void]$optOutProcess.WaitForExit(1000)
+            throw 'The isolated opt-out installer process timed out.'
+        }
+        Assert-Equal 0 $optOutProcess.ExitCode 'Core project setup must complete without optional Unity dependencies'
+    }
+    finally { $optOutProcess.Dispose() }
+    Assert-True (Test-Path -LiteralPath (Join-Path $optOutProject 'Assets\Editor\AgentContext\AgentSceneSnapshotExporter.cs') -PathType Leaf) 'Dependency-free project setup must still install the bundled exporter'
+    Assert-True (-not (Test-Path -LiteralPath $cliSpyLog)) 'Core project setup must not invoke an available Unity CLI'
+    Assert-True ($null -eq ((Get-Content -Raw -LiteralPath $optOutManifest | ConvertFrom-Json).dependencies.'com.unity.pipeline')) 'Core project setup must not add Unity Pipeline'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $optOutProject 'Packages\packages-lock.json'))) 'Core project setup must not create or resolve a package lockfile'
+    Assert-Equal $optOutManifestHash (Get-FileHash -LiteralPath $optOutManifest -Algorithm SHA256).Hash 'Core project setup must preserve the package manifest bytes'
 
     $customSkill = Join-Path $claudeCopy 'SKILL.md'
     Set-Content -LiteralPath $customSkill -Value 'local customization' -NoNewline

@@ -1,5 +1,48 @@
 # Query examples
 
+## Saved asset context without Unity dependencies
+
+These commands read authored bytes on disk. They need PowerShell and the skill only; no Editor, exporter, Unity CLI, or Pipeline setup is involved. The default source is the working tree, so basic inspection also works outside a Git repository.
+
+```powershell
+$skillDirectory = '<skill-directory>'
+$unityProjectRoot = '<unity-project-root>'
+
+# Discover objects in a saved scene or prefab.
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-asset-context.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity'
+
+# Replace the placeholder with the component fileID returned by discovery.
+$queryPath = (New-TemporaryFile).FullName
+try {
+    @'
+{"identities":["<fileID-from-discovery>"],"projections":["references","events"]}
+'@ | Set-Content -LiteralPath $queryPath -Encoding utf8NoBOM
+
+    # Follow up with selected authored references and UnityEvents.
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-asset-context.ps1" `
+        -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity' -QueryJsonPath $queryPath
+}
+finally {
+    Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue
+}
+```
+
+Git-backed source selection and comparisons also work without Unity dependencies, but require a Git repository:
+
+```powershell
+# Read the exact staged asset bytes.
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-asset-context.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity' -Source Index
+
+# Compare saved revisions.
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\scripts\invoke-unity-vcs-diff.ps1" `
+    -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity' `
+    -Source Revision -FromRef 'HEAD~1' -ToRef HEAD
+```
+
+Use the Editor examples below only when the question depends on live Editor state. That path requires an open Editor and the exporter, but not Unity CLI or Pipeline.
+
 Fresh capability/status barrier:
 
 ```json
@@ -166,6 +209,6 @@ Search JSONL results with a bound, never wholesale:
 ```powershell
 rg -n -m 20 'NarrationCue|AudioSource' 'Library/AgentContext/Results/<request>.scene-components.jsonl'
 ```
-# Saved context in 3.4
+## More saved context workflows
 
-Start with `invoke-unity-asset-context.ps1 -UnityProjectRoot <root> -AssetPath Assets/Main.unity`, then select returned fileIDs and field paths. Use `invoke-unity-change-summary.ps1 -UnityProjectRoot <root>` for a commit candidate and `invoke-unity-conflict-context.ps1 -UnityProjectRoot <root>` for a conflict inventory. Read [serialized-analysis-contract.md](serialized-analysis-contract.md) for historical sources, compact projections, and focused examples. Editor examples below retain schema 3.0.
+Use `invoke-unity-change-summary.ps1 -UnityProjectRoot <root>` for a commit candidate and `invoke-unity-conflict-context.ps1 -UnityProjectRoot <root>` for a conflict inventory. Both require Git but no Unity Editor, exporter, CLI, or Pipeline. Read [serialized-analysis-contract.md](serialized-analysis-contract.md) for historical sources, compact projections, and focused examples. Editor requests below use schema 3.0.

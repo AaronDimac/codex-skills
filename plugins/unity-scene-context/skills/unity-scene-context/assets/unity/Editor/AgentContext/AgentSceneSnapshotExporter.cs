@@ -21,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "3.0";
-        private const string ExporterVersion = "3.3.0";
+        private const string ExporterVersion = "3.3.1";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -37,14 +37,26 @@ namespace AgentContext.Editor
         private static double nextWarningTime;
         private static readonly string ReadyAtUtc = DateTime.UtcNow.ToString("o");
 
+        // InitializeOnLoad also runs in asset import workers sharing this project.
+        // Reflection preserves compilation on older Editors without this API.
+        private static readonly bool IsImportWorker = DetectImportWorker();
+
+        private static bool DetectImportWorker()
+        {
+            var method = typeof(AssetDatabase).GetMethod("IsAssetImportWorkerProcess", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            return method != null && (bool)method.Invoke(null, null);
+        }
+
         static AgentSceneSnapshotExporter()
         {
+            if (IsImportWorker) return;
             AttachWatcher();
             RefreshBridgeHealth();
         }
 
         private static void AttachWatcher()
         {
+            if (IsImportWorker) return;
             EditorApplication.update -= WatchForAgentContextRequests;
             EditorApplication.update += WatchForAgentContextRequests;
         }
@@ -52,6 +64,7 @@ namespace AgentContext.Editor
         [MenuItem("Tools/Agent Context v3/Repair Bridge")]
         public static void RepairBridgeFromMenu()
         {
+            if (IsImportWorker) return;
             // Never clear an in-flight request or save authored content.
             AttachWatcher();
             nextRequestPollTime = 0;
@@ -69,6 +82,7 @@ namespace AgentContext.Editor
 
         private static void RefreshBridgeHealth(bool force = false)
         {
+            if (IsImportWorker) return;
             if (!force && EditorApplication.timeSinceStartup < nextHealthWriteTime) return;
             nextHealthWriteTime = EditorApplication.timeSinceStartup + 5d;
             try { WriteExporterReadyStatus(); }
@@ -122,6 +136,7 @@ namespace AgentContext.Editor
 
         private static void PollAgentContextRequests()
         {
+            if (IsImportWorker) return;
             if (isProcessingRequest || EditorApplication.timeSinceStartup < nextRequestPollTime)
             {
                 return;

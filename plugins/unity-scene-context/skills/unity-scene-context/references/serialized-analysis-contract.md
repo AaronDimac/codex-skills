@@ -4,6 +4,8 @@ The saved helpers share `scripts/unity-serialized-context.psm1` and `assets/seri
 
 Git stdin preserves the supplied bytes exactly, including empty input and authored BOMs, regardless of console encoding. Process startup adds no encoding preamble and restores any temporary console input encoding change before returning or reporting a launch failure.
 
+Working-tree asset inspection requires neither Git nor an open Editor, exporter, Unity CLI, or Pipeline. Index/revision inspection and the diff, change-summary, and conflict helpers require Git and a repository. Missing Unity CLI preserves exact offline analysis; optional CLI attribution is unavailable, and identity churn remains additions/removals. These helpers never install optional dependencies or create exporter runtime state.
+
 ## Queries
 
 Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
