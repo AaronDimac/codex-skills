@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is an opt-in marketplace of independently installable plugins. See [AGENTS.md](AGENTS.md) for repository rules and the [Unity Scene Context guide](plugins/unity-scene-context/README.md) for user setup.
+This repository is an opt-in marketplace of independently installable plugins. See the [Unity Scene Context guide](plugins/unity-scene-context/README.md) for user setup; repository structure and verification requirements are documented below.
 
 ## Repository structure
 

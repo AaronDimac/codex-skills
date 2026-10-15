@@ -1,4 +1,5 @@
 # Generated or local-only data
+/AGENTS.md
 /AgentContext/
 *.tmp
 .DS_Store
