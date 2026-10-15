@@ -16,6 +16,20 @@ for directory in (root / 'plugins').iterdir():
     assert directory.name in published, f'{directory.name} absent from marketplace'
     assert published[directory.name]['source']['path'] == f'./plugins/{directory.name}'
     assert manifest['interface']['capabilities'] == ['Read']
+    descriptor_path = directory / 'installation.json'
+    if descriptor_path.exists():
+        descriptor = json.loads(descriptor_path.read_text(encoding='utf-8'))
+        assert descriptor['schemaVersion'] == 1
+        assert descriptor['platforms'] == ['windows-x64']
+        assert re.fullmatch(r'\d+\.\d+(?:\.\d+)?', descriptor['minimumPowerShellVersion'])
+        setup = descriptor.get('projectSetup')
+        if setup:
+            assert setup['kind'] == 'unity'
+            for key in ('script', 'exporterSource', 'dependencyContract'):
+                target = (directory / setup[key]).resolve()
+                assert target.is_relative_to(directory.resolve()), f'{key} escapes plugin'
+                assert target.exists(), target
+            assert (directory / 'skills' / setup['skill'] / 'SKILL.md').is_file()
     skills = directory / manifest['skills']
     assert skills.is_dir()
     for skill in skills.iterdir():

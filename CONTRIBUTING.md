@@ -36,6 +36,8 @@ The runner checks the toolchain and runs every automated suite in a fresh proces
 
 ## Unity Scene Context development
 
+The [desktop installer guide](tools/installer/README.md) covers building, fixture tests, release assets, and manual release acceptance. Installer changes must preserve customization protection and existing script entry points. Run its .NET core tests and WPF build in addition to the shared regression runner.
+
 The [skill](plugins/unity-scene-context/skills/unity-scene-context/SKILL.md) and its [bundled exporter](plugins/unity-scene-context/skills/unity-scene-context/assets/unity/Editor/AgentContext/) implement one request contract. Update both together when changing operation or field names. Provider manifests remain packaging adapters around that portable workflow.
 
 Use [unity-cli-release-review](.agents/skills/unity-cli-release-review/SKILL.md) for read-only comparisons of official CLI releases against the recorded baseline.

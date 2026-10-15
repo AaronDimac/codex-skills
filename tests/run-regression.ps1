@@ -17,6 +17,7 @@ python --version
 $suites = @('toolchain.regression.ps1', 'installers.regression.ps1', 'unity-scene-context.client.ps1',
     'unity-serialized-context.ps1', 'unity-dependency-free.ps1', 'unity-vcs-diff.ps1', 'unity-cli-installer.ps1', 'unity-cli-support.ps1', 'unity-pipeline-installer.ps1')
 $failed = @()
+$suites += 'installer-wizard.regression.ps1'
 Push-Location $root
 try {
     foreach ($suite in $suites) {

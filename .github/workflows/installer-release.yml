@@ -1,0 +1,85 @@
+name: Installer release draft
+on:
+  push:
+    tags: ['installer-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer version (X.Y.Z)'
+        required: true
+        default: '0.1.0'
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Bootstrap pinned PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw tests/toolchain.json | ConvertFrom-Json).powershellVersion
+          $asset = "PowerShell-$version-win-x64.zip"
+          $base = "https://github.com/PowerShell/PowerShell/releases/download/v$version"
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          Invoke-WebRequest "$base/$asset" -OutFile $archive
+          $hashes = (Invoke-WebRequest "$base/hashes.sha256").Content
+          $line = @($hashes -split '\r?\n' | Where-Object { $_ -match ('\s+\*?' + [regex]::Escape($asset) + '$') })
+          if ($line.Count -ne 1 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne ($line[0] -split '\s+')[0]) { throw 'PowerShell checksum mismatch.' }
+          $destination = Join-Path $env:RUNNER_TEMP "pwsh-$version"
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          "REGRESSION_PWSH=$(Join-Path $destination 'pwsh.exe')" >> $env:GITHUB_ENV
+          $destination >> $env:GITHUB_PATH
+      - name: Validate and test
+        shell: pwsh
+        run: |
+          & $env:REGRESSION_PWSH -NoProfile -File tests/run-regression.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
+          exit $LASTEXITCODE
+      - name: Build release assets
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:REQUESTED_VERSION) { $env:REQUESTED_VERSION } else { $env:GITHUB_REF_NAME -replace '^installer-v', '' }
+          & $env:REGRESSION_PWSH -NoProfile -File tools/installer/build-release.ps1 -Version $version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "INSTALLER_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Smoke test packaged desktop app
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'installer-smoke'
+          $env:AGENT_SKILLS_INSTALLER_DATA_ROOT = Join-Path $output 'data'
+          $executable = Join-Path (Get-Location) 'tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe'
+          $process = Start-Process -FilePath $executable -ArgumentList "--smoke-test=$output" -WindowStyle Hidden -PassThru
+          if (-not $process.WaitForExit(180000)) { Stop-Process -Id $process.Id -Force; throw 'Packaged smoke test timed out.' }
+          Get-Content (Join-Path $output 'result.txt')
+          if ($process.ExitCode) { throw 'Packaged smoke test failed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-windows-x64
+          path: |
+            tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe
+            tools/installer/artifacts/skill-bundle.zip
+            tools/installer/artifacts/catalog.json
+            tools/installer/artifacts/checksums.sha256
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = Join-Path $env:RUNNER_TEMP 'installer-release-notes.md'
+          @'
+          Download **AgentSkillsInstaller-win-x64.exe** and run it on Windows 11 x64.
+
+          Includes the matching skill bundle. No repository clone or .NET installation is required. The wizard offers PowerShell setup when needed. Review all installation changes before applying them.
+
+          Maintainer checklist: perform the clean-machine and desktop smoke checks in tools/installer/README.md before publishing this draft. Executables are unsigned unless a maintainer signs and regenerates checksums before publication.
+          '@ | Set-Content -LiteralPath $notes
+          gh release create "installer-v$env:INSTALLER_VERSION" --draft --target "$env:GITHUB_SHA" --title "Agent Skills Installer $env:INSTALLER_VERSION" --notes-file $notes tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe tools/installer/artifacts/skill-bundle.zip tools/installer/artifacts/catalog.json tools/installer/artifacts/checksums.sha256
+          exit $LASTEXITCODE

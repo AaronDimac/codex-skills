@@ -25,6 +25,7 @@ param(
     [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'agent-skill-installation.psm1') -Force
 
 function FullPath([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
 function IsUnityRoot([string]$Path) {
@@ -48,30 +49,15 @@ function Get-SkillSource([string]$SkillName) {
     [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
 }
 function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Workspace) {
-    if ($InstallScope -eq 'Workspace') {
-        if ([string]::IsNullOrWhiteSpace($Workspace)) { throw 'RepoRoot is required when Scope is Workspace.' }
-        $base = (Resolve-Path -LiteralPath $Workspace).Path
-        $workspaceRoot = switch ($ProviderName) {
-            'Claude' { Join-Path $base '.claude\skills' }; 'Gemini' { Join-Path $base '.gemini\skills' }
-            'Copilot' { Join-Path $base '.github\skills' }; 'Cursor' { Join-Path $base '.cursor\skills' }
-            'OpenCode' { Join-Path $base '.opencode\skills' }; { $_ -in @('Codex','Agents') } { Join-Path $base '.agents\skills' }
-            default { throw "Unsupported provider: $ProviderName" }
-        }
-        return $workspaceRoot
-    }
-    $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
-    if ([string]::IsNullOrWhiteSpace($profile)) { throw 'Could not resolve the current user profile directory.' }
-    $userRoot = switch ($ProviderName) {
-        'Codex' { Join-Path $profile '.agents\skills' }; 'Claude' { Join-Path $profile '.claude\skills' }
-        'Gemini' { Join-Path $profile '.gemini\skills' }; 'Copilot' { Join-Path $profile '.copilot\skills' }
-        'Cursor' { Join-Path $profile '.cursor\skills' }; 'OpenCode' { Join-Path $profile '.config\opencode\skills' }
-        'Agents' { Join-Path $profile '.agents\skills' }; default { throw "Unsupported provider: $ProviderName" }
-    }
-    return $userRoot
+    return Get-AgentSkillsRoot -Provider $ProviderName -Scope $InstallScope -Workspace $Workspace
 }
 function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
 function Get-WorkspaceExclude([string]$Workspace) {
     if ($Scope -ne 'Workspace') { return $null }
+    if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+        Write-Warning 'Git is not installed. Workspace skill files will be installed without local ignore entries.'
+        return $null
+    }
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { $top = (& git -C $Workspace rev-parse --show-toplevel 2>$null); $topExitCode = $LASTEXITCODE }

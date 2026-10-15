@@ -12,6 +12,8 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ## Install through the Codex marketplace
 
+For a guided Windows installation, see the [desktop installer](tools/installer/README.md). It supports all clients listed above, installation reviews, updates, and optional Unity project setup. Published installer downloads appear under [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases).
+
 Clone this repository, then register the local clone as a marketplace:
 
 ```powershell

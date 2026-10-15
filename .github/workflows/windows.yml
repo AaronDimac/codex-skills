@@ -13,6 +13,9 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Bootstrap pinned PowerShell
         shell: pwsh
         run: |
@@ -34,8 +37,16 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP "pwsh-$version"
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
           "REGRESSION_PWSH=$(Join-Path $destination 'pwsh.exe')" >> $env:GITHUB_ENV
+          $destination >> $env:GITHUB_PATH
       - name: Run shared regression entrypoint
         shell: pwsh
         run: |
           & $env:REGRESSION_PWSH -NoProfile -ExecutionPolicy Bypass -File ./tests/run-regression.ps1
+          exit $LASTEXITCODE
+      - name: Build and test desktop installer
+        shell: pwsh
+        run: |
+          dotnet build tools/installer/AgentSkills.Installer -c Release --nologo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
           exit $LASTEXITCODE
