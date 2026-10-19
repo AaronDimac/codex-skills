@@ -2,7 +2,11 @@
 
 An opt-in collection of portable [Agent Skills](https://agentskills.io/specification) maintained by AaronDimac. Each capability is independently installable, with a Codex plugin adapter and a self-contained skill for other compatible clients.
 
-The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. Other Agent Skills-compatible clients are best-effort. Individual plugins may have additional platform requirements.
+The portable installer provides destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. Other Agent Skills-compatible clients are best-effort. Repository installers currently require native Windows and PowerShell 7.6+; individual plugins may have additional runtime requirements.
+
+- **Install a capability:** use the [shared installation guide](docs/installation.md) for client destinations, verification, updates, and removal, then follow the plugin's own setup guide.
+- **Maintain the repository:** start with [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, development prerequisites, and checks.
+- **Add a capability:** follow [Add a plugin or skill](docs/adding-plugins.md) for a complete packaging example and an isolated installation check.
 
 ## Available plugins
 
@@ -12,39 +16,15 @@ The tested core tier is Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, 
 
 ## Install skills
 
-Choose the route that suits your setup:
-
-- **Download the wizard:** open [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release, and download `AgentSkillsInstaller-win-x64.exe`. Double-click it on Windows 11 x64; it includes the .NET runtime and matching skill bundle. Releases are built, tested, and uploaded manually by the maintainer.
-- **Build the wizard from source:** clone this repository and follow the [desktop installer build instructions](tools/installer/README.md#build-and-run-from-source).
-- **Install from a terminal:** clone this repository and use the portable installer below, or register the clone as a Codex marketplace.
-
-The wizard supports all clients listed above, installation reviews, updates, and optional Unity project setup. Client applications must be installed separately.
+Use the [installation route comparison](docs/installation.md#choose-an-installation-route) to choose the desktop wizard, portable copies, or Codex marketplace packaging. Each plugin's setup guide lists any additional project requirements.
 
 ### Terminal installation
 
-With Git and PowerShell 7.6+ installed on native Windows:
-
-```powershell
-git clone https://github.com/AaronDimac/codex-skills.git
-cd codex-skills
-pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope User
-```
-
-Replace `Codex` with your client from the [provider reference](plugins/unity-scene-context/README.md#provider-destinations). For workspace installation or live Unity project setup, follow the [installation guide](plugins/unity-scene-context/README.md#installation).
+Follow [Install a portable skill](docs/installation.md#install-a-portable-skill) for user or workspace commands and [provider destinations](docs/installation.md#provider-destinations).
 
 ### Install through the Codex marketplace
 
-Clone this repository, then register the local clone as a marketplace (replace the quoted placeholder with your clone's absolute path):
-
-```powershell
-git clone https://github.com/AaronDimac/codex-skills.git
-codex.cmd plugin marketplace add '<absolute-path-to-codex-skills>'
-codex.cmd plugin add unity-scene-context@codex-skills
-```
-
-Start a new Codex thread after installing or updating a plugin. Follow the plugin's guide for any additional project setup.
-
-For other clients, use the [portable installation routes](plugins/unity-scene-context/README.md#installation). The Codex adapter and portable installation deliver the same skill workflow.
+Follow [Codex marketplace installation](docs/installation.md#install-through-the-codex-marketplace) for registration and plugin installation commands.
 
 ## Customize and contribute
 

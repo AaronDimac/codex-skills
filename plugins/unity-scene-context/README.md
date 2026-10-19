@@ -48,11 +48,13 @@ finally { Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContin
 
 The first call discovers saved objects; the focused follow-up reads selected authored references and events. Git is needed only when selecting staged or historical sources or using Git comparison, summary, and conflict helpers. For live Editor state, install the exporter and keep the intended project open; the exporter works without Unity CLI or Pipeline.
 
-Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode are the tested clients. `Agents` is the interoperable directory target. WSL, cloud-only agents, and remote agents without local Windows Editor access support skill-only installation at most, not Unity setup or queries.
+The portable installer supports destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. `Agents` is the interoperable directory target. These destination checks do not establish end-to-end behavior in every client version. WSL, cloud-only agents, and remote agents without local Windows Editor access support skill-only installation at most, not Unity setup or queries.
 
 ## Installation
 
 Choose one route below. All repository-relative commands assume your terminal is in the root of this cloned skills repository.
+
+For client selection, general installation checks, and setup troubleshooting shared by all skills, use the [repository installation guide](../../docs/installation.md). The instructions below cover Unity project setup and its additional effects.
 
 Two paths have different purposes:
 
@@ -63,7 +65,7 @@ Use absolute paths in the examples, replacing the illustrative `C:\src\...` valu
 
 ### Codex marketplace plus project setup
 
-Follow the [marketplace installation instructions](../../README.md#install-through-the-codex-marketplace), then install the exporter from this checkout:
+Follow the [marketplace installation instructions](../../docs/installation.md#install-through-the-codex-marketplace), then install the exporter from this checkout:
 
 ```powershell
 & '.\plugins\unity-scene-context\skills\unity-scene-context\scripts\install-project.ps1' `
@@ -114,19 +116,9 @@ Use `-Provider Agents` for the shared interoperable location. Workspace installs
 
 ### Provider destinations
 
-Paths below are skill parent directories; each installation adds `unity-scene-context/`.
+Provider destinations are skill parent directories; each installation adds `unity-scene-context/`.
 
-| Provider value | User | Workspace, relative to `RepoRoot` |
-| --- | --- | --- |
-| `Codex` | `~/.agents/skills/` | `.agents/skills/` |
-| `Claude` | `~/.claude/skills/` | `.claude/skills/` |
-| `Gemini` | `~/.gemini/skills/` | `.gemini/skills/` |
-| `Copilot` | `~/.copilot/skills/` | `.github/skills/` |
-| `Cursor` | `~/.cursor/skills/` | `.cursor/skills/` |
-| `OpenCode` | `~/.config/opencode/skills/` | `.opencode/skills/` |
-| `Agents` | `~/.agents/skills/` | `.agents/skills/` |
-
-`All` creates one shared `Agents` copy for Codex, Gemini, Copilot, Cursor, and OpenCode, plus one Claude copy. It does not create every branded directory. Use individual provider values when you want those directories.
+See the canonical [provider destination table](../../docs/installation.md#provider-destinations). `All` installs the shared `Agents` copy plus a Claude copy; it does not create every branded directory.
 
 ### Optional Unity CLI and Pipeline
 
@@ -167,25 +159,26 @@ Runtime parameters and examples live in the [skill instructions](skills/unity-sc
 
 ## Update, customization, and removal
 
-Update portable copies and the exporter by rerunning the same installation command against your updated checkout. The skill installer copies the complete skill directory and records managed paths and SHA-256 hashes. Differing destination files require `-Force`; unknown files and local additions are preserved. Use `-Force` only when intentionally replacing customized managed files. Legacy installation metadata is handled conservatively.
+Follow the [shared update and customization workflow](../../docs/installation.md#update-and-preserve-customizations) for portable copies. Rerun project setup to update the exporter too; use `-Force` only when intentionally replacing differing exporter files. Legacy installation metadata is handled conservatively.
 
-Workspace installation locally excludes its installed skill directory. Project setup excludes the exporter, relevant Unity metadata, and `Library/AgentContext/`. Both use Git's resolved local exclude file, including worktrees and submodules, without editing shared `.gitignore` or hiding unrelated `.agents` content. Non-Git projects install with a warning that no local excludes were added. See [contributor guidance](../../CONTRIBUTING.md#local-customization) for sharing customizations.
+Project setup excludes the exporter, relevant Unity metadata, and `Library/AgentContext/` through Git's resolved local exclude file, including worktrees and submodules. It does not edit shared `.gitignore`; non-Git projects receive a warning that no local excludes were added. See [contributor guidance](../../CONTRIBUTING.md#local-customization) for sharing customizations.
 
-To remove portable workspace copies:
+For skill-only removal, use the [shared removal guide](../../docs/installation.md#remove-portable-skills). To also remove recorded exporter files, the workspace removal command is:
 
 ```powershell
 .\scripts\uninstall-agent-skill.ps1 `
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -RepoRoot 'C:\src\my-game'
+  -RepoRoot 'C:\src\my-game' `
+  -RemoveProjectSetup `
+  -UnityProjectRoot 'C:\src\my-game\UnityProject' `
+  -WhatIf
 ```
 
-Use the provider and scope used during installation; `All` does not remove individually installed branded copies. This script manages portable copies, not the Codex marketplace plugin registration.
+Review the preview and rerun without `-WhatIf` to apply. Add `-RemoveGeneratedContext` only when you intend to recursively delete **all** of `Library/AgentContext/`, including unknown or customized content there. Remove the exporter before deleting that directory if you want to use its installation metadata for cleanup.
 
-Add `-RemoveProjectSetup -UnityProjectRoot 'C:\src\my-game\UnityProject'` to remove recorded exporter files. Add `-RemoveGeneratedContext` only when you intend to recursively delete **all** of `Library/AgentContext/`, including unknown or customized content there. Remove the exporter before deleting that directory if you want to use its installation metadata for cleanup.
-
-Without generated-context removal, uninstall preserves unrecorded files and customized managed files; `-Force` permits removal of customized recorded files, not arbitrary unrecorded files. It removes installation metadata and only Git exclusions recorded as installer-added in that metadata. Missing metadata means managed files are not removed. Preview removal with `-WhatIf` and supply project selection up front: skill removal runs before project cleanup validation. Project cleanup does not uninstall the global CLI or Pipeline package.
+Exporter cleanup uses the same recorded-file preservation rules as skill removal, including explicit `-Force` for customized recorded files. Supply project selection up front: skill removal runs before project cleanup validation. Project cleanup does not uninstall the global CLI or Pipeline package.
 
 ## Parameter reference
 

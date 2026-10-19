@@ -2,11 +2,13 @@
 
 A Windows desktop wizard for installing and updating this repository's skills, with optional Unity project setup. Built with C# / WPF and .NET 10. Windows 11 x64 is the supported first-release target.
 
+For provider destinations and the lifecycle of portable skills, see the [shared installation guide](../../docs/installation.md). Maintainers can start with [CONTRIBUTING.md](../../CONTRIBUTING.md); capability authors should follow [Add a plugin or skill](../../docs/adding-plugins.md). This page covers wizard-specific operation, building, and release acceptance.
+
 ## Download and use
 
 From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release and download **AgentSkillsInstaller-win-x64.exe** from its **Assets**. Double-click it in File Explorer. Published executables include a matching skill bundle and the .NET runtime; no clone or .NET installation is needed. GitHub's automatic **Source code** archives are source snapshots, not the built wizard. Releases are built, tested, and uploaded manually by the maintainer.
 
-If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../README.md#terminal-installation).
+If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
 1. Select capabilities from the included bundle, download the latest stable release, or choose a trusted local checkout.
 2. Select clients and user or workspace installation. Codex recommends marketplace installation for user scope; portable copies are available for every supported client.
@@ -18,17 +20,9 @@ Selecting a local source permits execution of its installation scripts. Review u
 
 ### Client prerequisites
 
-Install and sign in to your chosen client separately. The wizard installs capabilities, not these applications:
+Use the [shared client prerequisites and destination table](../../docs/installation.md#choose-an-installation-route) to choose your installation target. The wizard does not install or sign in to client applications.
 
-- [Codex](https://developers.openai.com/codex/)
-- [Claude Code](https://code.claude.com/docs/)
-- [Gemini CLI](https://github.com/google-gemini/gemini-cli)
-- [GitHub Copilot](https://docs.github.com/en/copilot)
-- [Cursor](https://cursor.com/)
-- [OpenCode](https://opencode.ai/)
-- **Agents** installs to the generic Agent Skills directory for compatible clients.
-
-PowerShell 7.6+ must resolve as `pwsh.exe` for the installed runtime helpers. If missing, the wizard offers the official pinned PowerShell ZIP installation for the current user and discloses the user PATH change. Restart existing AI clients afterward. If an older system PATH entry takes precedence, correct that entry and recheck. Git is optional for working-tree asset inspection; it is needed for staged/historical workflows and local Git excludes. The wizard does not install Git or Unity.
+PowerShell must resolve as `pwsh.exe` for the installed runtime helpers. If missing, the wizard offers the official pinned PowerShell ZIP installation for the current user and discloses the user PATH change. Restart existing AI clients afterward. If an older system PATH entry takes precedence, correct that entry and recheck. Check the selected plugin's README for runtime dependencies; the wizard does not install Git or Unity.
 
 ## Updates, customization, and recovery
 
@@ -42,7 +36,7 @@ Settings, remembered workspaces/projects, request files, logs, backups, and a pr
 
 Stopping installation takes effect between operations. A running installer or package operation is allowed to finish. A failed operation can leave completed steps installed; results and backup logs identify completed work. Retry always generates a fresh plan. External dependency installation and Unity package resolution are not automatically rolled back. Unity setup requires exclusive access to the selected project; finish other agents' Editor operations first.
 
-Removal remains available through the existing repository scripts. Application signing is not configured in the repository; release notes should identify unsigned builds.
+For removal and its known limitations, use the [shared removal guide](../../docs/installation.md#remove-portable-skills). Application signing is not configured in the repository; release notes should identify unsigned builds.
 
 ## Build and run from source
 
@@ -55,6 +49,13 @@ dotnet run --project tools/installer/AgentSkills.Installer
 ```
 
 Select this checkout's root with **Select local checkout…** to install its current skills. Development builds without an embedded bundle start with the source picker.
+
+For desktop installer changes, run these checks in addition to the [shared regressions](../../CONTRIBUTING.md#verification):
+
+```powershell
+dotnet build tools/installer/AgentSkills.Installer -c Release --nologo
+dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
+```
 
 To build a standalone EXE with an embedded skill bundle, also install Python 3 for plugin validation, then run from the repository root (replace `0.1.0` with your intended version):
 
@@ -126,4 +127,4 @@ Requests include `schemaVersion: 1`, arrays `skills` and `providers`, `scope` (`
 
 `plan` returns operations, file states (`new`, `same`, `update`, `obsolete`, `conflict`, `blocked`), warnings, and a `planId`. `apply` requires that `planId`, an optional explicit `replaceFiles` path list, a separate `replaceMarketplace` boolean, and an optional `cancelPath` marker location. Plans are revalidated before apply and file hashes rechecked before each operation. `verify` checks installed managed files, Codex registration results, and the Unity exporter status without reinstalling.
 
-Published plugins can provide `installation.json` schema 1 describing supported platforms, minimum PowerShell version, and an optional skill-owned Unity setup script, exporter source, and dependency contract. Catalog generation uses marketplace entries and plugin manifests, not a hardcoded skill list. Adding a new setup kind requires implementing and validating its adapter; arbitrary descriptors do not silently execute unknown setup kinds.
+For the optional `installation.json` descriptor and supported project adapters, see [project setup authoring](../../docs/adding-plugins.md#decide-whether-project-setup-is-needed).

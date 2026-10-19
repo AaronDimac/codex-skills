@@ -1,51 +1,98 @@
 # Contributing
 
-This repository is an opt-in marketplace of independently installable plugins. See the [Unity Scene Context guide](plugins/unity-scene-context/README.md) for user setup; repository structure and verification requirements are documented below.
+This is the maintainer entry point for development setup, repository architecture, and verification. For a worked packaging example, follow [Add a plugin or skill](docs/adding-plugins.md). User setup belongs in the [shared installation guide](docs/installation.md) and each plugin's README.
+
+## Set up a development checkout
+
+Use native Windows with Git, Python 3, and the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json). Regression fixtures also need the Windows .NET Framework C# compiler; [tests/fixture-compiler.psm1](tests/fixture-compiler.psm1) defaults to `%WINDIR%/Microsoft.NET/Framework64/v4.0.30319/csc.exe`. Runtime helpers do not require that compiler. Desktop installer and Unity Editor prerequisites belong to their [component-specific checks](#verification).
+
+```powershell
+git clone https://github.com/AaronDimac/codex-skills.git
+cd codex-skills
+git switch -c my-first-change
+```
+
+Run the [shared regression runner](#verification) from this checkout's root. Successful setup ends with `All regression suites and repository checks passed.` Use disposable workspaces for manual installation checks so your installed skills and real projects remain independent of development fixtures.
 
 ## Repository structure
 
-- Put each plugin under `plugins/<plugin-name>/`, with a required `.codex-plugin/plugin.json` manifest.
-- Put skills under `plugins/<plugin-name>/skills/<skill-name>/`. Keep provider-neutral instructions, references, scripts, and runtime payloads together inside the skill directory.
-- Reserve plugin-root `scripts/` and `assets/` for packaging or thin compatibility adapters.
-- Add every published plugin to `.agents/plugins/marketplace.json`. Use lower-case, hyphenated plugin names and version each plugin independently.
+| Location | Responsibility |
+| --- | --- |
+| [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) | Published plugin names and local source paths; input to wizard discovery and release packaging |
+| `plugins/<plugin>/.codex-plugin/plugin.json` | Codex metadata, independent plugin version, and skills directory |
+| `plugins/<plugin>/skills/<skill>/SKILL.md` | Portable agent instructions and invocation guidance |
+| Skill `references/`, `scripts/`, `assets/` | Contracts, local helpers, and runtime payloads shipped with the skill |
+| Skill `agents/openai.yaml` | Codex presentation and implicit invocation policy |
+| Plugin `installation.json` | Optional wizard descriptor; see [project setup authoring](docs/adding-plugins.md#decide-whether-project-setup-is-needed) |
+| Plugin-root `scripts/`, `assets/` | Packaging or thin compatibility adapters |
+| [`scripts/`](scripts/) | Portable install/uninstall, shared file planning, and structured wizard adapter |
+| [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
+| [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
+| [`.github/workflows/windows.yml`](.github/workflows/windows.yml) | Pinned Windows regressions plus desktop installer build and core tests |
+| [`.agents/skills/unity-cli-release-review/`](.agents/skills/unity-cli-release-review/SKILL.md) | Maintainer-only CLI review workflow; excluded from published skills |
 
-Prefer one plugin per independently installable capability. Use the `skill-creator` skill to scaffold and validate skills, and a plugin creation tool when available. Do not commit generated project context, credentials, caches, developer-specific installation paths, or project-specific outputs.
+Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
+
+The wizard discovers catalog entries, reads manifests and optional descriptors, then calls the [structured installer interface](tools/installer/README.md#structured-installer-interface). Keep provider-neutral runtime dependencies inside the skill directory: portable installation does not copy neighboring plugins or repository-root files. Release bundles contain published plugins, installer scripts, and selected root files; maintainer-only skills and test suites other than the toolchain pin are excluded.
 
 ## Local customization
 
-Edit your cloned plugin and rerun its installer. Keep personal changes on a local branch or fork; installers must refuse to overwrite differing files unless the caller explicitly passes a force option.
+Keep personal changes on a local branch or fork, and follow the [shared update and customization workflow](docs/installation.md#update-and-preserve-customizations) to refresh installed copies.
 
-If a customization should benefit the shared baseline, submit it as a pull request. Unity exporter files are locally excluded by default: remove the intended exporter exclusion from Git's resolved local exclude file before committing those files. Keep generated `Library/AgentContext/` data local.
-
-Reinstall the Codex plugin and start a new thread after changing skill instructions.
+If a customization should benefit the shared baseline, submit it as a pull request. In a target Unity project, installed exporter files are locally excluded by default: remove the intended exporter exclusion from Git's resolved local exclude file before committing those files. The bundled exporter source in this repository is tracked normally. Keep generated `Library/AgentContext/` data local.
 
 ## Verification
 
-- Run the skill validator for every changed `SKILL.md`.
-- Run `python tests/validate-plugins.py` for every changed plugin.
-- Test installation script changes against an isolated fixture before publishing.
-- For Unity Editor code changes, perform a Unity-generated C# project build or an Editor compilation check.
+| Change | Required checks |
+| --- | --- |
+| Documentation | Check claims against source, local links and anchors, fenced examples, and `git diff --check`; validate changed plugin packaging |
+| Plugin packaging | Run `python tests/validate-plugins.py`; it checks manifests, catalog paths, skill frontmatter/reference paths, invocation policy, and optional descriptors |
+| `SKILL.md` | Also run the [skill validator](#skill-validation) for every changed skill |
+| Installer scripts or runtime helpers | Run the shared regression runner below; test installation changes against isolated fixtures before publishing |
+| Desktop installer | Also run the [desktop development checks](tools/installer/README.md#build-and-run-from-source) |
+| Unity Editor C# | Also perform a Unity-generated project build or real Editor compilation check; see [Unity development](#unity-scene-context-development) |
+| Release assets | Follow the [manual build and acceptance workflow](tools/installer/README.md#verify-and-publish-a-release-manually) |
 
-Local regression testing and CI use the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json), currently **7.6.6**. Install the [Windows x64 MSI for that version](https://github.com/PowerShell/PowerShell/releases/download/v7.6.6/PowerShell-7.6.6-win-x64.msi), restart your terminal, and run:
+The shared runner uses the exact pinned PowerShell version and launches each suite in a fresh process under the same executable:
 
 ```powershell
 pwsh -NoProfile -File ./tests/run-regression.ps1
 ```
 
-The runner checks the toolchain and runs every automated suite in a fresh process under the same executable. Tests require Git, Python 3, and the Windows .NET Framework C# compiler for disposable CLI fixtures; runtime helpers do not require that compiler. CI downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. Toolchain updates must change the pin and pass this runner locally and in CI.
+It also runs `git diff --check` and plugin validation. It does not run a real Unity Editor or the manual CLI transport benchmark. CI downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. Toolchain updates must change the pin and pass the runner locally and in CI.
+
+### Skill validation
+
+Run the installed `skill-creator` skill's `scripts/quick_validate.py` against each changed skill directory. The repository does not vendor this validator; it needs Python and PyYAML in your configured environment. Replace the validator path and, for other skills, the example skill path:
+
+```powershell
+$skillValidator = '<absolute-path-to-skill-creator>/scripts/quick_validate.py'
+python $skillValidator ./plugins/unity-scene-context/skills/unity-scene-context
+```
+
+Plugin and skill validation do not test agent behavior. Verify invocation and expected results in the intended client separately.
 
 ## Unity Scene Context development
 
-The [desktop installer guide](tools/installer/README.md) covers building, fixture tests, release assets, and manual release acceptance. Installer changes must preserve customization protection and existing script entry points. Run its .NET core tests and WPF build in addition to the shared regression runner.
+Start with the [plugin README](plugins/unity-scene-context/README.md), follow its named script into the skill's `scripts/`, and inspect matching tests before changing behavior. The [request contract](plugins/unity-scene-context/skills/unity-scene-context/references/request-contract.md) defines live inspection; the [serialized analysis contract](plugins/unity-scene-context/skills/unity-scene-context/references/serialized-analysis-contract.md) defines saved analysis. Plugin, live schema, saved-analysis, and CLI dependency contract versions are separate values.
 
 The [skill](plugins/unity-scene-context/skills/unity-scene-context/SKILL.md) and its [bundled exporter](plugins/unity-scene-context/skills/unity-scene-context/assets/unity/Editor/AgentContext/) implement one request contract. Update both together when changing operation or field names. Provider manifests remain packaging adapters around that portable workflow.
+
+Extend Editor projections using the [projection provider example](plugins/unity-scene-context/skills/unity-scene-context/references/projection-provider-example.md). For a disposable bridge integration and compilation check, use an installed, licensed Editor:
+
+```powershell
+pwsh -NoProfile -File ./tests/unity-scene-context.editor.ps1 `
+  -EditorPath '<absolute-path-to-Unity.exe>' -EditorVersion '<installed-editor-version>'
+```
+
+This launches the Editor against its own temporary project. PowerShell fixture tests alone do not establish Unity API compatibility. Do not aim batch mode at an already-open project.
 
 Use [unity-cli-release-review](.agents/skills/unity-cli-release-review/SKILL.md) for read-only comparisons of official CLI releases against the recorded baseline.
 
 The manual transport benchmark compares separate launches with `unity shell --protocol ndjson`, using five warm-ups and twenty measured sequences including startup/shutdown:
 
 ```powershell
-python tests/unity-cli-benchmark.py --cli <absolute-executable>
+python tests/unity-cli-benchmark.py --cli '<absolute-executable>'
 ```
 
 Add `--project <absolute-project> --editor` only for an existing connected Editor. The benchmark never opens an Editor or installs Pipeline. Run its isolated transport cleanup checks with:
@@ -55,3 +102,9 @@ pwsh -NoProfile -File tests/unity-cli-benchmark.tests.ps1
 ```
 
 The release-review skill and benchmark are excluded from installation; the benchmark is also excluded from ordinary regression execution.
+
+## Prepare a pull request
+
+Review `git diff` and `git status` for unintended files. Keep generated project context, credentials, caches, build outputs, and machine-specific paths out of commits. Update the documentation nearest the changed contract and link to it instead of duplicating it. Report checks actually run, their results, and unavailable Editor/client verification.
+
+Plugins are versioned independently in their manifests. The desktop installer has its own release version and workflow; use the [release guide](tools/installer/README.md#verify-and-publish-a-release-manually) for packaging and publication. Do not hand-edit generated catalogs or bundles.
