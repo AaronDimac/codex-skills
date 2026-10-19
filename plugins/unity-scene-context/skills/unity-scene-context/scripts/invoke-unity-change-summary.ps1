@@ -8,6 +8,7 @@ param(
  [ValidateRange(1,500)][int]$MaxFiles=50,
  [ValidateRange(2048,1048576)][int]$MaxOutputBytes=16384
 )
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 try {
@@ -16,11 +17,11 @@ try {
  $from=Resolve-ContextRevision $ctx $FromRef -AllowUnborn;$to=if($Source -eq 'Revision'){Resolve-ContextRevision $ctx $ToRef}else{$null}
  if($Source -eq 'Auto'){$staged=@(Get-ChangedAssetPaths $ctx 'Index' $FromRef);$Source=if($staged.Count){'Index'}else{'Worktree'}}
  $files=@(Get-ChangedAssetPaths $ctx $Source $FromRef $ToRef)
- if($AssetPaths){$paths=@($AssetPaths|ForEach-Object{(New-SerializedContext $UnityProjectRoot $_).Asset});$files=@($files|Where-Object { $_.path -in $paths -or $_.previousPath -in $paths })}
+ if($AssetPaths){$paths=[Collections.Generic.HashSet[string]]::new((Get-AgentPathComparer));foreach($path in $AssetPaths){[void]$paths.Add((New-SerializedContext $UnityProjectRoot $path).Asset)};$files=@($files|Where-Object { $paths.Contains($_.path) -or ($_.previousPath -and $paths.Contains($_.previousPath)) })}
  $r=New-SerializedResult $ctx 'change-summary';$r.Remove('groups');$r.source=$Source.ToLowerInvariant();$r.fromRevision=$from;$r.toRevision=$to;$r.totalFiles=$files.Count;$r.files=@();$r.omissions.files=[Math]::Max(0,$files.Count-$MaxFiles)
  foreach($file in @($files|Select-Object -First $MaxFiles)){
    $fact=[ordered]@{path=$file.path;status=$file.status;previousPath=$file.previousPath}
-   $fact.metaPair=if($file.path.EndsWith('.meta')){$file.path.Substring(0,$file.path.Length-5)}else{$file.path+'.meta'};$fact.pairChanged=$fact.metaPair -in @($files|ForEach-Object {$_.path})
+   $fact.metaPair=if($file.path.EndsWith('.meta')){$file.path.Substring(0,$file.path.Length-5)}else{$file.path+'.meta'};$fact.pairChanged=(@($files|Where-Object {(Get-AgentPathComparer).Equals($_.path,$fact.metaPair)}).Count -gt 0)
    # Other project files are file-level evidence; only Assets supports semantic inspection.
    $selected=New-SerializedContext $UnityProjectRoot -RequireGit
    $selected.Asset=$file.path;$selected.FullPath=Join-Path $ctx.Project $file.path;$selected.RepoPath=$ctx.Prefix+$file.path

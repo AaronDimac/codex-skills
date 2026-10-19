@@ -1,5 +1,6 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 if (-not ('AgentCli.ProcessRunner' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -21,8 +22,9 @@ namespace AgentCli {
     return Encoding.UTF8.GetString(output.ToArray());
    }
   }
-  public static ProcessResult Run(string file, string arguments, string directory, int timeout, int budget, System.Collections.IDictionary environment) {
-   var start = new ProcessStartInfo(file, arguments) { WorkingDirectory=directory, UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
+  public static ProcessResult Run(string file, string[] arguments, string directory, int timeout, int budget, System.Collections.IDictionary environment) {
+   var start = new ProcessStartInfo(file) { WorkingDirectory=directory, UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
+   foreach (string argument in arguments) start.ArgumentList.Add(argument);
    System.Collections.Specialized.StringDictionary vars;
    try { vars=start.EnvironmentVariables; } catch(ArgumentException) {
     vars=start.EnvironmentVariables; vars.Clear();
@@ -49,12 +51,11 @@ namespace AgentCli {
 }
 function Invoke-SceneCliProcess {
     param([string]$Path,[string[]]$Arguments,[string]$Root,[int]$TimeoutMilliseconds=10000,[int]$MaxBytes=1048576,[hashtable]$Environment=@{})
-    $quoted=($Arguments | ForEach-Object { '"'+($_ -replace '(\\*)"','$1$1\"' -replace '(\\+)$','$1$1')+'"' }) -join ' '
     $envs=@{ GIT_OPTIONAL_LOCKS='0'; UNITY_NO_CLI_INVOKED_TELEMETRY='1'; UNITY_NO_UPDATE_CHECK='1'; UNITY_NO_CRASH_REPORT='1' }
     foreach($key in $Environment.Keys){$envs[$key]=$Environment[$key]}
-    [AgentCli.ProcessRunner]::Run($Path,$quoted,$Root,[Math]::Max(1,$TimeoutMilliseconds),$MaxBytes,$envs)
+    [AgentCli.ProcessRunner]::Run($Path,$Arguments,$Root,[Math]::Max(1,$TimeoutMilliseconds),$MaxBytes,$envs)
 }
-function Get-SceneCliContract { Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\references\unity-cli-dependency.json') | ConvertFrom-Json }
+function Get-SceneCliContract { Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../references/unity-cli-dependency.json') | ConvertFrom-Json }
 function Compare-SceneCliVersion {
     param([string]$Left,[string]$Right)
     $pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
@@ -85,7 +86,7 @@ function New-SceneCliState {
     $r=[pscustomobject]@{Path=$null;Version=$null;Classification='unavailable';Operations=@{};OperationStates=@{};Warnings=@();Notifications=@();ManifestPaths=$null}
     try {
         if($UnityCliPath){$path=$UnityCliPath}else{
-            $paths=@(Get-Command unity.exe -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
+            $paths=@(Get-Command $(if ($IsWindows) { 'unity.exe' } else { 'unity' }) -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
             if($paths.Count -gt 1){throw 'Multiple Unity CLI executables; pass UnityCliPath'}
             $path=if($paths.Count){$paths[0]}else{$null}
         }
@@ -238,9 +239,9 @@ function Invoke-SceneCliDiagnostics {
         $r.warnings+=@($p.warnings | Where-Object {$null -ne $_});$r.notifications+=@($p.notifications | Where-Object {$null -ne $_})
         # No-instances and load-pending results may contain useful instances; never treat them as success.
         if($p.success -isnot [bool] -or $p.data.instances -isnot [array]){throw 'Incompatible CLI status response'}
-        $normalized=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+        $normalized=ConvertTo-AgentFullPath $Root
         $instances=@($p.data.instances | Where-Object {
-            $_.project -and ([IO.Path]::GetFullPath([string]$_.project).TrimEnd('\','/') -eq $normalized) -and
+            $_.project -and (Test-AgentPathEqual ([string]$_.project) $normalized) -and
             (-not $_.role -or $_.role -notmatch 'virtual|player') -and -not $_.vpId
         })
         if($instances.Count -ne 1){throw 'No unique exact-project main Editor visible through Pipeline'}
@@ -259,7 +260,7 @@ function Invoke-SceneCliDiagnostics {
             Record-StatusErrors $waitStatus
             $r.warnings+=@($waitStatus.warnings | Where-Object {$null -ne $_});$r.notifications+=@($waitStatus.notifications | Where-Object {$null -ne $_})
             if($waitStatus.success -isnot [bool] -or $waitStatus.data.instances -isnot [array]){throw 'Incompatible CLI wait response'}
-            $matching=@($waitStatus.data.instances | Where-Object {$_.project -and ([IO.Path]::GetFullPath([string]$_.project).TrimEnd('\','/') -eq $normalized) -and -not $_.vpId -and (-not $_.role -or $_.role -notmatch 'virtual|player')})
+            $matching=@($waitStatus.data.instances | Where-Object {$_.project -and (Test-AgentPathEqual ([string]$_.project) $normalized) -and -not $_.vpId -and (-not $_.role -or $_.role -notmatch 'virtual|player')})
             if($matching.Count -ne 1 -or $matching[0].pid -ne $editor.pid){throw 'Wait returned a different Editor'}
             $editor=$matching[0];$r.editor=$editor
             $waitFailed=$waitRun.ExitCode -ne 0 -or -not $waitStatus.success -or @($waitStatus.errors | Where-Object {$null -ne $_}).Count -gt 0

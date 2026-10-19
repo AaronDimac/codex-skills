@@ -17,6 +17,7 @@ param(
  [ValidateRange(1,64)][int]$MaxDepth=64,
  [ValidateRange(1,1000000)][int]$MaxNodes=1000000
 )
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 try {
@@ -28,7 +29,7 @@ try {
  $limits=Get-QueryLimits $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters $MaxOutputBytes
  $MaxGroups=$limits.MaxGroups;$MaxPropertiesPerGroup=$limits.MaxPropertiesPerGroup;$MaxValueCharacters=$limits.MaxValueCharacters;$MaxOutputBytes=$limits.MaxOutputBytes
  $oldCtx=$ctx
- $renamed=@(Get-ChangedAssetPaths $ctx $Source $FromRef $ToRef|Where-Object { $_.path -eq $ctx.Asset -and $_.previousPath })
+ $renamed=@(Get-ChangedAssetPaths $ctx $Source $FromRef $ToRef|Where-Object { (Get-AgentPathComparer).Equals($_.path,$ctx.Asset) -and $_.previousPath })
  if($renamed.Count){$oldCtx=New-SerializedContext $UnityProjectRoot $renamed[0].previousPath -RequireGit}
  $before=Read-AssetSnapshot (Get-AssetSnapshot $oldCtx 'Revision' $from $MaxInputBytes) $MaxInputBytes $MaxDepth $MaxNodes
  $after=Read-AssetSnapshot (Get-AssetSnapshot $ctx $Source $to $MaxInputBytes) $MaxInputBytes $MaxDepth $MaxNodes

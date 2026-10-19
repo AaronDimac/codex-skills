@@ -10,7 +10,7 @@ Use this guide for any skill packaged in this repository, including skills you a
 | [Portable terminal installer](#install-a-portable-skill) | You want a scriptable user or workspace installation | One complete skill directory per selected destination |
 | [Codex marketplace](#install-through-the-codex-marketplace) | You use Codex and want plugin packaging | The selected plugin, which can contain several skills |
 
-Install and sign in to the client application separately. Repository installers and runtime scripts require native Windows and PowerShell **7.6+ Core**; Windows PowerShell 5.1 is unsupported. The desktop wizard targets Windows 11 x64 and can offer a PowerShell installation. Terminal installation from source also needs Git to clone the repository. Individual skills may need other tools; installing instructions alone does not install those dependencies.
+Install and sign in to the client application separately. Terminal installers require PowerShell **7.6+ Core** on Windows x64, Linux x64, or macOS ARM64; install PowerShell separately on macOS/Linux. Windows PowerShell 5.1 is unsupported. Unity Scene Context supports saved workflows on these platforms; macOS/Linux project setup and live queries are experimental. Automatic Unity CLI installation remains Windows-only; elsewhere supply an existing CLI through PATH or `-UnityCliPath`. The desktop wizard targets Windows 11 x64 and can offer a PowerShell installation. Terminal installation from source also needs Git to clone the repository. Individual skills may need other tools; installing instructions alone does not install those dependencies.
 
 ## Prepare a source checkout
 
@@ -32,12 +32,12 @@ pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-contex
 
 For a skill added to your checkout, substitute its skill name. The terminal installer requires a matching `SKILL.md` under exactly one plugin and that plugin's manifest. The wizard and release bundle additionally discover entries through the marketplace catalog; follow [Add a plugin or skill](adding-plugins.md) to make a new capability available through every route.
 
-To install only for one existing workspace, replace `C:\src\my-project` with the target repository's absolute path:
+To install only for one existing workspace, replace `<absolute-workspace-path>` with the target repository's absolute path:
 
 ```powershell
 pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 `
   -Name unity-scene-context -Provider Claude -Scope Workspace `
-  -RepoRoot 'C:\src\my-project' -WhatIf
+  -RepoRoot '<absolute-workspace-path>' -WhatIf
 ```
 
 Review the destination and rerun without `-WhatIf` to install. `RepoRoot` is the client's target workspace, not this skills checkout. Workspace installs add a local Git exclusion when a Git worktree is detected; they do not edit the target's shared `.gitignore`. Without Git, installation proceeds with a warning and no exclusion.
@@ -46,18 +46,20 @@ Project setup is a separate step. For Unity Scene Context, choose [saved inspect
 
 ## Install through the Codex marketplace
 
+On Windows, use `codex.cmd` if execution policy blocks the npm PowerShell shim.
+
 With Codex CLI installed, register the [source checkout](#prepare-a-source-checkout) as a marketplace. Replace the quoted placeholder with the clone's absolute path:
 
 ```powershell
-codex.cmd plugin marketplace add '<absolute-path-to-codex-skills>'
-codex.cmd plugin add unity-scene-context@codex-skills
+codex plugin marketplace add '<absolute-path-to-codex-skills>'
+codex plugin add unity-scene-context@codex-skills
 ```
 
 Marketplace commands select the plugin name, which can differ from its skill names. Start a new Codex thread after installing or updating a plugin, and follow its README for any additional project setup. The Codex adapter and portable installation deliver the same skill workflow.
 
 ## Provider destinations
 
-These are the paths implemented by the repository installer. `~` means the current Windows user's profile directory. Each installation adds a directory named after the skill.
+These are the paths implemented by the repository installer. `~` means the current user's home/profile directory. Each installation adds a directory named after the skill.
 
 | Client (`-Provider`) | `-Scope User` | `-Scope Workspace`, relative to `RepoRoot` |
 | --- | --- | --- |
@@ -107,7 +109,7 @@ Rerun without `-WhatIf` to remove the recorded files. Customized managed files a
 `All` removes only the shared and Claude copies. To remove a Codex marketplace plugin instead, use its plugin name and marketplace name:
 
 ```powershell
-codex.cmd plugin remove unity-scene-context@codex-skills
+codex plugin remove unity-scene-context@codex-skills
 ```
 
 The portable uninstaller does not remove marketplace registrations. Unity exporter and generated-context cleanup have separate switches and effects; read the [Unity removal guide](../plugins/unity-scene-context/README.md#update-customization-and-removal) before using them. Removing agent instructions does not remove project setup or optional dependencies.

@@ -93,7 +93,7 @@ An instruction-only plugin can omit `installation.json`. The wizard can discover
 }
 ```
 
-The current descriptor validator accepts `windows-x64` and, for project setup, only `kind: "unity"`. The Unity descriptor names a skill-owned installer script, exporter source, and dependency contract; see the [existing descriptor](../plugins/unity-scene-context/installation.json). Its paths are relative to the plugin root and must stay inside it.
+The descriptor validator accepts a nonempty, unique subset of `windows-x64`, `linux-x64`, and `osx-arm64`; declare only platforms supported by the plugin. Project setup currently accepts only `kind: "unity"`. The desktop wizard still requires `windows-x64`. The Unity descriptor names a skill-owned installer script, exporter source, and dependency contract; see the [existing descriptor](../plugins/unity-scene-context/installation.json). Its paths are relative to the plugin root and must stay inside it.
 
 Other project setup kinds need implementation and tests in the adapter and wizard before they can be declared. The direct terminal installer's combined Unity options are specifically wired to `unity-scene-context`; adding a descriptor alone does not extend those options. Document a separate manual setup path for a new skill until its adapter exists. Do not copy Unity hooks into an unrelated skill.
 

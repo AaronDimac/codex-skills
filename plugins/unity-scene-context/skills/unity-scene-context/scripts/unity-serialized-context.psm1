@@ -1,15 +1,16 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 $ErrorActionPreference='Stop'
-if(-not ('UnitySerialized.Reader' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '..\assets\serialized\UnitySerializedReader.cs') }
+if(-not ('UnitySerialized.Reader' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot '../assets/serialized/UnitySerializedReader.cs') }
 
 function Invoke-LocalProcess {
     param([string]$File,[string[]]$Arguments,[string]$Directory,[hashtable]$Environment=@{},[byte[]]$InputBytes,[int]$MaxBytes=67108864)
     $start=New-Object Diagnostics.ProcessStartInfo
     $start.FileName=$File;$start.WorkingDirectory=$Directory;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    $start.Arguments=($Arguments|ForEach-Object{'"'+($_ -replace '(\\*)"','$1$1\"' -replace '(\\+)$','$1$1')+'"'}) -join ' '
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     # Some launchers provide both Path and PATH; .NET Framework's lazy getter throws.
     try {$processEnvironment=$start.get_EnvironmentVariables()}catch{$processEnvironment=$start.get_EnvironmentVariables();$processEnvironment.Clear();foreach($entry in [Environment]::GetEnvironmentVariables().GetEnumerator()){$processEnvironment[$entry.Key]=[string]$entry.Value}}
     foreach($key in $Environment.Keys){$processEnvironment[$key]=[string]$Environment[$key]}
@@ -43,19 +44,19 @@ function Invoke-ContextGit {param($Context,[string[]]$Arguments,[hashtable]$Envi
     if($run.ExitCode -ne 0 -and -not $AllowFailure){throw "Git operation failed ($($run.ExitCode)): $($run.Error)"};return $run
 }
 function New-SerializedContext {param([string]$UnityProjectRoot,[string]$AssetPath,[switch]$RequireGit)
-    $project=[IO.Path]::GetFullPath((Resolve-Path -LiteralPath $UnityProjectRoot).Path).TrimEnd('\','/')
+    $project=ConvertTo-AgentFullPath ((Resolve-Path -LiteralPath $UnityProjectRoot).Path)
     foreach($name in @('Assets','Packages','ProjectSettings')){if(-not(Test-Path -LiteralPath (Join-Path $project $name) -PathType Container)){throw "Unity project missing $name"}}
     $ctx=[pscustomobject]@{Project=$project;Asset=$null;FullPath=$null;Git=$null;Repo=$null;RepoPath=$null;Prefix=$null}
     if($AssetPath){
         $full=if([IO.Path]::IsPathRooted($AssetPath)){[IO.Path]::GetFullPath($AssetPath)}else{[IO.Path]::GetFullPath((Join-Path $project $AssetPath))}
         $assets=[IO.Path]::GetFullPath((Join-Path $project 'Assets'))+[IO.Path]::DirectorySeparatorChar
-        if(-not $full.StartsWith($assets,[StringComparison]::OrdinalIgnoreCase)){throw 'AssetPath must remain under project Assets/'}
+        $full=Assert-AgentPathWithinRoot -Root (Join-Path $project 'Assets') -Path $full
         # Refuse reparse-point traversal so an Assets junction cannot escape the project.
         $cursor=$full;while($cursor.Length -gt $project.Length){if(Test-Path -LiteralPath $cursor){if((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse-point asset paths are unsupported'}};$cursor=Split-Path $cursor -Parent}
         $ctx.FullPath=$full;$ctx.Asset=$full.Substring($project.Length+1).Replace('\','/')
     }
-    $git=Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
-    if($git){$ctx.Git=$git.Source;$run=Invoke-ContextGit $ctx @('rev-parse','--show-toplevel') -AllowFailure;if($run.ExitCode -eq 0){$ctx.Repo=[IO.Path]::GetFullPath($run.Text.Trim()).TrimEnd('\','/');$ctx.Prefix=if($project.Length -eq $ctx.Repo.Length){''}else{$project.Substring($ctx.Repo.Length+1).Replace('\','/')+'/'};if($ctx.Asset){$ctx.RepoPath=$ctx.Prefix+$ctx.Asset}}}
+    $git=Get-Command git -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
+    if($git){$ctx.Git=$git.Source;$run=Invoke-ContextGit $ctx @('rev-parse','--show-toplevel') -AllowFailure;if($run.ExitCode -eq 0){$ctx.Repo=ConvertTo-AgentFullPath ($run.Text.Trim());$ctx.Prefix=if($project.Length -eq $ctx.Repo.Length){''}else{$project.Substring($ctx.Repo.Length+1).Replace('\','/')+'/'};if($ctx.Asset){$ctx.RepoPath=$ctx.Prefix+$ctx.Asset}}}
     if($RequireGit -and -not $ctx.Repo){throw 'This workflow requires a Git worktree'};return $ctx
 }
 function Resolve-ContextRevision {param($Context,[string]$Revision,[switch]$AllowUnborn)
@@ -221,7 +222,7 @@ function Get-ChangedAssetPaths {param($Context,[string]$Source,[string]$FromRef=
         if($path.StartsWith($Context.Prefix,[StringComparison]::Ordinal)){$files+=,[ordered]@{path=$path.Substring($Context.Prefix.Length);status=$status;previousPath=if($old){$old.Substring($Context.Prefix.Length)}else{$null}}}
     }
     if($Source -eq 'Worktree'){$untracked=(Invoke-ContextGit $Context @('ls-files','--full-name','--others','--exclude-standard','-z','--',$scope)).Text.Split([char]0);foreach($path in $untracked){if($path){$files+=,[ordered]@{path=$path.Substring($Context.Prefix.Length);status='?';previousPath=$null}}}}
-    return @($files|Sort-Object {$_.path} -Unique)
+    return @($files|Sort-Object {$_.path} -Unique -CaseSensitive)
 }
 function Get-ContextQuery {param([string]$QueryJson,[string]$QueryJsonPath)
     if($QueryJson -and $QueryJsonPath){throw 'Use QueryJson or QueryJsonPath, not both'}
@@ -291,7 +292,7 @@ function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
         if($data.uncertainMatches){$r.Warnings+='CLI reported uncertain identity matches; exact anchors or uniquely nominated likely matches are used.'}
         $r.Used=$true
     }catch{$r.Matches=@{};$r.Labels=@{};$r.Used=$false;if($Cli.OperationStates['diff'] -ne 'failed'){$Cli.OperationStates['diff']='incompatible'};$r.Warnings+='CLI snapshot comparison unavailable or incompatible; exact identity comparison used. '+$_.Exception.Message}
-    finally{if($temp -and (Test-Path -LiteralPath $temp)){$root=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;$full=[IO.Path]::GetFullPath($temp);if($full.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $full -Recurse -Force}}}
+    finally{if($temp -and (Test-Path -LiteralPath $temp)){$root=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;$full=[IO.Path]::GetFullPath($temp);if($full.StartsWith($root,(Get-AgentPathComparison))){Remove-Item -LiteralPath $full -Recurse -Force}}}
     return $r
 }
 function Add-CliConflictContext {param($Context,$Cli,$Result)

@@ -221,7 +221,7 @@ namespace AgentContext.Editor
                 throw new AgentRequestException("invalid_asset_filter", "assetFilters contains no usable filters.");
             }
 
-            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var paths = new HashSet<string>(FilePathComparer);
             foreach (string filter in filters)
             {
                 foreach (string guid in AssetDatabase.FindAssets(filter, roots))

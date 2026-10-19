@@ -6,6 +6,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 marketplace = json.loads((root / '.agents/plugins/marketplace.json').read_text(encoding='utf-8'))
 published = {p['name']: p for p in marketplace['plugins']}
+assert (root / 'scripts/agent-platform.psm1').read_bytes() == (root / 'plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1').read_bytes(), 'Platform payload copies have diverged'
 for directory in (root / 'plugins').iterdir():
     if not directory.is_dir():
         continue
@@ -20,7 +21,10 @@ for directory in (root / 'plugins').iterdir():
     if descriptor_path.exists():
         descriptor = json.loads(descriptor_path.read_text(encoding='utf-8'))
         assert descriptor['schemaVersion'] == 1
-        assert descriptor['platforms'] == ['windows-x64']
+        platforms = descriptor['platforms']
+        assert isinstance(platforms, list) and platforms
+        assert len(platforms) == len(set(platforms))
+        assert set(platforms) <= {'windows-x64', 'linux-x64', 'osx-arm64'}
         assert re.fullmatch(r'\d+\.\d+(?:\.\d+)?', descriptor['minimumPowerShellVersion'])
         setup = descriptor.get('projectSetup')
         if setup:

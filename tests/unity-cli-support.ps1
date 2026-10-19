@@ -3,8 +3,9 @@
 [CmdletBinding()]
 param()
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
-$scripts=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
+$scripts=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
 Import-Module (Join-Path $scripts 'unity-cli-support.psm1') -Force -DisableNameChecking
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('scene-cli-tests-'+[guid]::NewGuid().ToString('N'))
 $assertions=0
@@ -157,6 +158,6 @@ public class SceneCliFixture {
  Write-Output "CLI support assertions: $assertions"
 } finally {
  Remove-Item Env:SCENE_CLI_ROOT,Env:SCENE_CLI_LOG,Env:SCENE_CLI_MODE,Env:SCENE_CLI_VERSION -ErrorAction SilentlyContinue
- $full=[IO.Path]::GetFullPath($fixture);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\'
- if($full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $full -Recurse -Force}
+ $full=[IO.Path]::GetFullPath($fixture);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+ if($full.StartsWith($temp,(Get-AgentPathComparison))){Remove-Item -LiteralPath $full -Recurse -Force}
 }

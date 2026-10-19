@@ -3,8 +3,9 @@
 [CmdletBinding()]
 param()
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
-$helper=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-unity-vcs-diff.ps1'
+$helper=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/invoke-unity-vcs-diff.ps1'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-adapter-tests-'+[guid]::NewGuid().ToString('N'))
 $assertions=0
 function Check($condition,$message){$script:assertions++;if(-not $condition){throw $message}}
@@ -57,5 +58,5 @@ public class AdapterFixture {
  Write-Output "CLI adapter assertions: $assertions (tested and future releases)"
 }finally{
  Remove-Item Env:ADAPTER_LOG,Env:ADAPTER_VERSION,Env:ADAPTER_MODE -ErrorAction SilentlyContinue
- $full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\';if($full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $full)){Remove-Item -LiteralPath $full -Recurse -Force}
+ $full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;if($full.StartsWith($temp,(Get-AgentPathComparison)) -and (Test-Path -LiteralPath $full)){Remove-Item -LiteralPath $full -Recurse -Force}
 }

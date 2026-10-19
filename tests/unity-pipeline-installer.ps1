@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 [CmdletBinding()]
 param()
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $repo = Split-Path $PSScriptRoot
@@ -9,7 +10,7 @@ $skill = Join-Path $repo 'plugins/unity-scene-context/skills/unity-scene-context
 $canonical = Join-Path $skill 'scripts/install-project.ps1'
 $wrapper = Join-Path $repo 'plugins/unity-scene-context/scripts/install-project.ps1'
 $portable = Join-Path $repo 'scripts/install-agent-skill.ps1'
-$shell = Join-Path $PSHOME 'pwsh.exe'
+$shell = Get-AgentPowerShellPath
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('pipeline installer ' + [guid]::NewGuid().ToString('N'))
 $assertions = 0
 function Check($Condition, [string]$Message) { $script:assertions++; if (-not $Condition) { throw $Message } }
@@ -204,7 +205,7 @@ class PipelineFixture {
     # Use a copied, isolated contract to shorten the process budget; production remains 120 seconds.
     $sandbox = Join-Path $fixture 'bounded helper'
     New-Item -ItemType Directory -Path "$sandbox/scripts", "$sandbox/references" | Out-Null
-    Copy-Item "$skill/scripts/unity-pipeline-install.psm1", "$skill/scripts/unity-cli-support.psm1" "$sandbox/scripts"
+    Copy-Item "$skill/scripts/agent-platform.psm1", "$skill/scripts/unity-pipeline-install.psm1", "$skill/scripts/unity-cli-support.psm1" "$sandbox/scripts"
     $contract = Get-Content -Raw "$skill/references/unity-cli-dependency.json" | ConvertFrom-Json
     Check ($contract.pipelineInstallation.timeoutMilliseconds -eq 120000) 'Production install deadline is 120 seconds'
     $contract.pipelineInstallation.timeoutMilliseconds = 300
@@ -239,6 +240,6 @@ class PipelineFixture {
 } finally {
     foreach ($key in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $savedEnvironment[$key]) }
     $full = [IO.Path]::GetFullPath($fixture)
-    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + '\'
-    if ($full.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $full -Recurse -Force }
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($full.StartsWith($temp, (Get-AgentPathComparison))) { Remove-Item -LiteralPath $full -Recurse -Force }
 }

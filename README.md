@@ -2,7 +2,7 @@
 
 An opt-in collection of portable [Agent Skills](https://agentskills.io/specification) maintained by AaronDimac. Each capability is independently installable, with a Codex plugin adapter and a self-contained skill for other compatible clients.
 
-The portable installer provides destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. Other Agent Skills-compatible clients are best-effort. Repository installers currently require native Windows and PowerShell 7.6+; individual plugins may have additional runtime requirements.
+The portable installer provides destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. Other Agent Skills-compatible clients are best-effort. Terminal installers require PowerShell 7.6+ and support Windows x64, Linux x64, and macOS ARM64. The desktop wizard and automatic Unity CLI installation remain Windows-only; individual plugins define runtime support.
 
 - **Install a capability:** use the [shared installation guide](docs/installation.md) for client destinations, verification, updates, and removal, then follow the plugin's own setup guide.
 - **Maintain the repository:** start with [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, development prerequisites, and checks.

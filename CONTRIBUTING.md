@@ -4,7 +4,7 @@ This is the maintainer entry point for development setup, repository architectur
 
 ## Set up a development checkout
 
-Use native Windows with Git, Python 3, and the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json). Regression fixtures also need the Windows .NET Framework C# compiler; [tests/fixture-compiler.psm1](tests/fixture-compiler.psm1) defaults to `%WINDIR%/Microsoft.NET/Framework64/v4.0.30319/csc.exe`. Runtime helpers do not require that compiler. Desktop installer and Unity Editor prerequisites belong to their [component-specific checks](#verification).
+Use Windows x64, Linux x64, or macOS ARM64 with Git, Python 3, the .NET 10 SDK, and the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json). Regression fixtures compile temporary native apphosts using [tests/fixture-compiler.psm1](tests/fixture-compiler.psm1); runtime helpers need no additional SDK. Desktop installer and Unity Editor prerequisites belong to their [component-specific checks](#verification).
 
 ```powershell
 git clone https://github.com/AaronDimac/codex-skills.git
@@ -29,6 +29,7 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
 | [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
 | [`.github/workflows/windows.yml`](.github/workflows/windows.yml) | Pinned Windows regressions plus desktop installer build and core tests |
+| [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | Pinned Linux x64/macOS ARM64 regressions; macOS case-sensitive volume checks |
 | [`.agents/skills/unity-cli-release-review/`](.agents/skills/unity-cli-release-review/SKILL.md) | Maintainer-only CLI review workflow; excluded from published skills |
 
 Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
@@ -82,10 +83,14 @@ Extend Editor projections using the [projection provider example](plugins/unity-
 
 ```powershell
 pwsh -NoProfile -File ./tests/unity-scene-context.editor.ps1 `
-  -EditorPath '<absolute-path-to-Unity.exe>' -EditorVersion '<installed-editor-version>'
+  -EditorPath '<absolute-path-to-Editor-executable>' -EditorVersion '<installed-editor-version>'
 ```
 
-This launches the Editor against its own temporary project. PowerShell fixture tests alone do not establish Unity API compatibility. Do not aim batch mode at an already-open project.
+This launches the Editor against its own temporary project. Windows Editor verification is required for exporter changes. Native macOS/Linux verification remains a follow-up gate for promoting live workflows from experimental: check project installation, domain reload/readiness recovery, discovery/details, related sessions, and artifact cleanup.
+
+CI sets `USC_CASE_SENSITIVE_ROOT` to a temporary Linux directory or a mounted case-sensitive macOS volume. Set it locally to exercise case-distinct project discovery; otherwise that volume-specific check is reported as skipped.
+
+PowerShell fixture tests alone do not establish Unity API compatibility. Do not aim batch mode at an already-open project.
 
 Use [unity-cli-release-review](.agents/skills/unity-cli-release-review/SKILL.md) for read-only comparisons of official CLI releases against the recorded baseline.
 

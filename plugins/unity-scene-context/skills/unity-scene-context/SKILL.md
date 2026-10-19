@@ -1,13 +1,15 @@
 ---
 name: unity-scene-context
-description: Use on native Windows when local Unity Editor context from authored scenes, prefabs, Inspector data, UnityEvents, references, or serialized assets is required. Exclude source-only C# questions, WSL, cloud agents, and remote Editors that are not locally accessible.
+description: Inspect saved, staged, and historical Unity scenes, prefabs, and serialized assets on Windows, Linux, or macOS, or query a local Unity Editor (experimental on macOS/Linux). Exclude source-only C# questions and cross-host Editor access.
 ---
 
 # Unity Scene Context
 
 This skill provides compact semantic context from a local Unity Editor and saved, staged, or historical Unity assets. It never saves or mutates authored scenes, prefabs, or assets. Installation may write the exporter and Unity import metadata; runtime transport and cache data are disposable files under `Library/AgentContext`.
 
-Requires PowerShell **7.6 or newer** on native Windows (`pwsh.exe`). Windows PowerShell 5.1 is unsupported.
+Requires PowerShell **7.6 or newer (Core)**, invoked with `pwsh`. Saved workflows support Windows x64, Linux x64, and macOS ARM64. Project setup and live queries are experimental on macOS/Linux pending native Editor validation; other architectures are unverified. Windows PowerShell 5.1 is unsupported.
+
+Use an existing local Unity CLI when needed; automatic CLI installation is Windows-only. WSL-to-Windows and remote Editor bridges are unsupported. Saved workflows require only access to the selected project bytes and Git when applicable.
 
 Choose the source before querying:
 
@@ -21,20 +23,20 @@ Keep these sources distinct: a live Editor result cannot establish what is saved
 Use the bundled helper for one focused operation:
 
 ```powershell
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context.ps1" -Operation editorStatus -UnityProjectRoot "<project-root>"
+pwsh -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>/scripts/invoke-agent-context.ps1" -Operation editorStatus -UnityProjectRoot "<project-root>"
 ```
 
-It resolves the project, checks the four exporter files with literal `Test-Path`, requires a fresh schema `3.0` readiness record and a running Editor, negotiates `editorStatus`, writes a unique atomic request, and returns bounded output metadata. Runtime locations are `$project\Library\AgentContext\Requests`, `Responses`, and `Results`. The old project-root `AgentContext` directory is not read or migrated; leave it untouched.
+It resolves the project, checks the four exporter files with literal `Test-Path`, requires a fresh schema `3.0` readiness record and a running Editor, negotiates `editorStatus`, writes a unique atomic request, and returns bounded output metadata. Runtime locations are `$project/Library/AgentContext/Requests`, `Responses`, and `Results`. The old project-root `AgentContext` directory is not read or migrated; leave it untouched.
 
 The project root must contain `Assets`, `Packages`, and `ProjectSettings`. For an explicitly supported legacy project only, pass `-AllowLegacyProjectRoot`; never use that switch to hide an ambiguous root.
 
-If setup is missing, give the user the absolute installer command from `scripts\install-project.ps1` and run it only when installation was requested. Check each source with `Test-Path -LiteralPath`; do not use `rg`, `rg --files`, or Git status for this check because the exporter is intentionally locally excluded.
+If setup is missing, give the user the absolute installer command from `scripts/install-project.ps1` and run it only when installation was requested. Check each source with `Test-Path -LiteralPath`; do not use `rg`, `rg --files`, or Git status for this check because the exporter is intentionally locally excluded.
 
 Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity returned by discovery. Reuse a returned `statusToken` only within its freshness window. `-AllowCached` explicitly labels results `staleCached`; cached context is never proof of current Editor state.
 
 ## Query workflows
 
-After an idle-period connection failure, run `scripts\get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
+After an idle-period connection failure, run `scripts/get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
 
 ### Token-efficient saved workflows
 
@@ -49,7 +51,7 @@ Saved analysis contract `1.0` is separate from unchanged Editor schema `3.0`. Ea
 
 Discover compactly, inspect narrowly, consume semantic summaries, and retry only for identified omissions. Defaults: 50 groups, 20 properties/group, 1,000 characters/value, global 16 KiB valid JSON; summaries default to 50 files. Filters apply before budgets. Coverage distinguishes complete analysis, partial output, and incomplete parsing. Input defaults: 64 MiB, depth 64, one million nodes. Unsupported syntax, conflict markers, or exhausted budgets never prove no changes. Narrow a follow-up before raising limits.
 
-CLI dependency contract `3` tests beta.9, beta.11, beta.12, and beta.13 and probes declared operations on newer valid releases. Availability does not prove response compatibility: invalid output falls back to exact saved identities. CLI truncations are supplemented from exact snapshots. Comparisons use only disposable Git objects/indexes; refs, permanent objects, authored files, and merge configuration remain unchanged. Installation is opt-in through `install-agent-skill.ps1 -InstallUnityCli`, targeting beta.13. Tested or probe-eligible installations remain unless `-InstallUnityCli -ReplaceUnityCli` explicitly requests replacement. Version 4.2.1 updates exporter readiness handling while keeping Editor schema `3.0`; rerun `<skill-directory>\scripts\install-project.ps1 -UnityProjectRoot "<project-root>"` to install the exporter update. Differing customized managed files remain protected unless `-Force` is explicitly supplied. Reinstall the portable skill to update its helpers.
+CLI dependency contract `3` tests beta.9, beta.11, beta.12, and beta.13 and probes declared operations on newer valid releases. Availability does not prove response compatibility: invalid output falls back to exact saved identities. CLI truncations are supplemented from exact snapshots. Comparisons use only disposable Git objects/indexes; refs, permanent objects, authored files, and merge configuration remain unchanged. Installation is opt-in through `install-agent-skill.ps1 -InstallUnityCli`, targeting beta.13. Tested or probe-eligible installations remain unless `-InstallUnityCli -ReplaceUnityCli` explicitly requests replacement. Version 4.3.0 adds portable helpers and filesystem handling while keeping Editor schema `3.0`; rerun `<skill-directory>/scripts/install-project.ps1 -UnityProjectRoot "<project-root>"` to install the exporter update. Differing customized managed files remain protected unless `-Force` is explicitly supplied. Reinstall the portable skill to update its helpers.
 
 Live exporter queries do not require Unity CLI or Pipeline. When available, live helpers use optional CLI diagnostics after transient bridge failures, with one recovery allowance and a 30-second CLI budget. Without the CLI, recovery remains bridge-only. CLI readiness never replaces fresh exporter status. Timed-out non-status queries are never resubmitted. Diagnostics never install Pipeline. Pipeline adds optional readiness and console diagnostics. When installation is explicitly requested, `scripts/install-project.ps1 -InstallUnityPipeline` can add the latest package to a Unity 6+ project; existing dependencies remain unless `-ReplaceUnityPipeline` is also supplied. An optional `-UnityPipelineVersion` pins an exact version, and `-UnityCliPath` selects the executable. Package failures warn while preserving core setup. Read [references/cli-compatibility.md](references/cli-compatibility.md) for installation effects, version rules, reliability switches, command search, and explicit console diagnostics. Surface returned CLI notifications without automatically running remediation.
 
@@ -66,7 +68,7 @@ Use one direct helper call when only one operation is needed. It performs its ow
 For discovery followed by inspection or verification, use the session wrapper. It resolves the root once, performs one fresh status barrier, carries the token internally, and returns all sub-results together:
 
 ```powershell
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>\scripts\invoke-agent-context-session.ps1" `
+pwsh -NoProfile -ExecutionPolicy Bypass -File "<skill-directory>/scripts/invoke-agent-context-session.ps1" `
     -UnityProjectRoot "<unity-project-root>" -QueriesJsonPath "<session-queries.json>" -FinalStatusCheck
 ```
 

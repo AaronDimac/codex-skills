@@ -9,6 +9,7 @@ param(
  [ValidateRange(2048,1048576)][int]$MaxOutputBytes=16384,
  [string]$UnityCliPath,[string]$QueryJson,[string]$QueryJsonPath
 )
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 try {
@@ -17,7 +18,7 @@ try {
  $limits=Get-QueryLimits $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters $MaxOutputBytes
  $MaxGroups=$limits.MaxGroups;$MaxPropertiesPerGroup=$limits.MaxPropertiesPerGroup;$MaxValueCharacters=$limits.MaxValueCharacters;$MaxOutputBytes=$limits.MaxOutputBytes
  $stages=(Invoke-ContextGit $ctx @('ls-files','--full-name','--unmerged','-z')).Text.Split([char]0)
- $inventory=@{};foreach($stage in $stages){if($stage -match '^\d+ ([a-f0-9]+) ([123])\t(.+)$'){$path=$matches[3];if($path.StartsWith($ctx.Prefix,[StringComparison]::Ordinal)){$path=$path.Substring($ctx.Prefix.Length);if(-not $inventory.ContainsKey($path)){$inventory[$path]=@()};$inventory[$path]+=,[ordered]@{stage=[int]$matches[2];blobSha=$matches[1]}}}}
+ $inventory=[Collections.Hashtable]::new((Get-AgentPathComparer));foreach($stage in $stages){if($stage -match '^\d+ ([a-f0-9]+) ([123])\t(.+)$'){$path=$matches[3];if($path.StartsWith($ctx.Prefix,[StringComparison]::Ordinal)){$path=$path.Substring($ctx.Prefix.Length);if(-not $inventory.ContainsKey($path)){$inventory[$path]=@()};$inventory[$path]+=,[ordered]@{stage=[int]$matches[2];blobSha=$matches[1]}}}}
  $cli=Get-SerializedCli $ctx $UnityCliPath;$r.cliCompatibility=$cli.Classification;$r.cliOperationStates=$cli.OperationStates;$r.cliNotifications=$cli.Notifications;$r.cliVersion=$cli.Version;$r.warnings+=@($cli.Warnings)
  if(-not $AssetPath){$r.Remove('groups');$r.totalFiles=$inventory.Count;$r.files=@();foreach($path in @($inventory.Keys|Sort-Object)){if($r.files.Count -ge $MaxGroups){$r.omissions.files++;continue};$r.files+=,[ordered]@{path=$path;stages=$inventory[$path];semantic=([IO.Path]::GetExtension($path) -in @('.unity','.prefab','.asset'))}};Add-CliConflictContext $ctx $cli $r;Write-SerializedResult $r $MaxOutputBytes;return}
  if(-not $inventory.ContainsKey($ctx.Asset)){throw 'Selected asset has no unmerged Git stages'}

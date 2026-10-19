@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'agent-skill-installation.psm1') -Force
 
-function FullPath([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
+function FullPath([string]$Path) { (ConvertTo-AgentFullPath $Path) }
 function IsUnityRoot([string]$Path) {
     $required = @('Assets','ProjectSettings')
     if (-not $AllowLegacyProjectRoot) { $required += 'Packages' }
@@ -37,13 +37,13 @@ function IsUnityRoot([string]$Path) {
 function Get-SkillSource([string]$SkillName) {
     $repo = FullPath (Join-Path $PSScriptRoot '..')
     $matches = @(Get-ChildItem -LiteralPath (Join-Path $repo 'plugins') -Directory | ForEach-Object {
-        $candidate = Join-Path $_.FullName "skills\$SkillName"
+        $candidate = Join-Path $_.FullName "skills/$SkillName"
         if (Test-Path -LiteralPath (Join-Path $candidate 'SKILL.md') -PathType Leaf) { $candidate }
     })
     if ($matches.Count -eq 0) { throw "No published skill named '$SkillName' was found under plugins/*/skills/." }
     if ($matches.Count -gt 1) { throw "More than one published skill is named '$SkillName'; installation is ambiguous." }
     $source = FullPath $matches[0]; $pluginRoot = Split-Path (Split-Path $source -Parent) -Parent
-    $manifestPath = Join-Path $pluginRoot '.codex-plugin\plugin.json'
+    $manifestPath = Join-Path $pluginRoot '.codex-plugin/plugin.json'
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "The skill's source plugin has no manifest: $pluginRoot" }
     $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
     [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
@@ -51,7 +51,7 @@ function Get-SkillSource([string]$SkillName) {
 function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Workspace) {
     return Get-AgentSkillsRoot -Provider $ProviderName -Scope $InstallScope -Workspace $Workspace
 }
-function Get-Relative([string]$Base,[string]$Path) { $Path.Substring($Base.Length).TrimStart('\','/') }
+function Get-Relative([string]$Base,[string]$Path) { [IO.Path]::GetRelativePath($Base,$Path).Replace('\','/') }
 function Get-WorkspaceExclude([string]$Workspace) {
     if ($Scope -ne 'Workspace') { return $null }
     if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -82,13 +82,13 @@ function Resolve-UnityCli([string]$ExplicitPath) {
         if (-not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) { throw "UnityCliPath does not identify a file: $ExplicitPath" }
         return FullPath ((Resolve-Path -LiteralPath $ExplicitPath).Path)
     }
-    $matches = @(Get-Command unity.exe -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
-    if ($matches.Count -gt 1) { throw "More than one unity.exe is on PATH. Pass -UnityCliPath explicitly. Candidates: $($matches -join ', ')" }
+    $matches = @(Get-Command $(if ($IsWindows) { 'unity.exe' } else { 'unity' }) -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
+    if ($matches.Count -gt 1) { throw "More than one Unity CLI executable is on PATH. Pass -UnityCliPath explicitly. Candidates: $($matches -join ', ')" }
     if ($matches.Count -eq 1) { return FullPath $matches[0] }
     return $null
 }
 function Get-UnityCliState($Package) {
-    $contractPath = Join-Path $Package.Source 'references\unity-cli-dependency.json'
+    $contractPath = Join-Path $Package.Source 'references/unity-cli-dependency.json'
     if (-not (Test-Path -LiteralPath $contractPath -PathType Leaf)) { return $null }
     $contract = Read-Json $contractPath
     $path = $null
@@ -98,7 +98,7 @@ function Get-UnityCliState($Package) {
     catch { $detectionError = $_.Exception.Message }
     if ($path) {
         try {
-            Import-Module (Join-Path $Package.Source 'scripts\unity-cli-support.psm1') -Force -DisableNameChecking
+            Import-Module (Join-Path $Package.Source 'scripts/unity-cli-support.psm1') -Force -DisableNameChecking
             $versionRun=Invoke-SceneCliProcess $path @('--version') (Get-Location).Path
             $output=$versionRun.Text.Trim()
             if ($versionRun.ExitCode -ne 0 -or -not $output) { throw "version command exited with code $($versionRun.ExitCode)" }
@@ -106,7 +106,7 @@ function Get-UnityCliState($Package) {
         }
         catch { $detectionError = "Could not run Unity CLI at $path. Check access permissions, elevation policy, PATH, and executable conflicts. $($_.Exception.Message)" }
     }
-    Import-Module (Join-Path $Package.Source 'scripts\unity-cli-support.psm1') -Force -DisableNameChecking
+    Import-Module (Join-Path $Package.Source 'scripts/unity-cli-support.psm1') -Force -DisableNameChecking
     $classification = Get-SceneCliVersionClass $detected $contract
     $compatible = $classification -in @('tested','newerUntested')
     [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible; Classification=$classification }
@@ -114,7 +114,8 @@ function Get-UnityCliState($Package) {
 function Install-RequiredUnityCli($State,$Package) {
     $required = [string]$State.Contract.requiredVersion
     $detected = if ($State.DetectedVersion) { [string]$State.DetectedVersion } elseif ($State.DetectionError) { "<unavailable: $($State.DetectionError)>" } else { '<not installed>' }
-    Write-Warning "Unity Scene Context $($Package.PluginVersion) recommends Unity CLI $required as the installation target.`nThe installed Unity CLI is $detected.`nUntested newer versions are probed at runtime. Use -InstallUnityCli for unavailable/unsupported versions, or -InstallUnityCli -ReplaceUnityCli for explicit replacement."
+    $installAdvice = if ($IsWindows) { 'Use -InstallUnityCli for unavailable/unsupported versions, or -InstallUnityCli -ReplaceUnityCli for explicit replacement.' } else { 'Install Unity CLI separately and use PATH or -UnityCliPath; automatic CLI installation is Windows-only.' }
+    Write-Warning "Unity Scene Context $($Package.PluginVersion) recommends Unity CLI $required as the installation target.`nThe installed Unity CLI is $detected.`nUntested newer versions are probed at runtime. $installAdvice"
     if (-not $InstallUnityCli) { return $State }
     $installerUrl = [string]$State.Contract.officialInstallerUrl
     if (-not $PSCmdlet.ShouldProcess("user-global Unity CLI ($required)", "Download the official SHA-256-verifying installer and install or replace unity.exe")) { return $State }
@@ -123,7 +124,7 @@ function Install-RequiredUnityCli($State,$Package) {
     try {
         try { Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $temporary }
         catch { throw "Could not download the official Unity CLI installer. Check network/proxy access: $($_.Exception.Message)" }
-        & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
+        & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
         if ($LASTEXITCODE -ne 0) { throw "Unity CLI installer exited with code $LASTEXITCODE. Check permission/access-denied output; elevation is not assumed." }
     }
     finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
@@ -142,7 +143,7 @@ function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOv
     $metadataPath = Join-Path $Destination '.agent-skill-installation.json'
     $old = if (Test-Path -LiteralPath $metadataPath -PathType Leaf) { Read-Json $metadataPath } else { $null }
     foreach ($file in Get-SourceFiles $Source) {
-        $relative = Get-Relative $Source $file.FullName; $target = Join-Path $Destination $relative
+        $relative = Get-Relative $Source $file.FullName; $target = Get-AgentContainedPath $Destination $relative
         if (Test-Path -LiteralPath $target -PathType Container) { throw "The destination is a directory, not a skill file: $target" }
         if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
             $same = (Get-FileHash $file.FullName -Algorithm SHA256).Hash -eq (Get-FileHash $target -Algorithm SHA256).Hash
@@ -151,10 +152,10 @@ function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOv
     }
     if ($old -and $old.managedFiles) {
         foreach ($entry in @($old.managedFiles)) {
-            $target = Join-Path $Destination ([string]$entry.path)
+            $target = Get-AgentContainedPath $Destination ([string]$entry.path)
             if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
                 $actual = (Get-FileHash $target -Algorithm SHA256).Hash
-                if ([string]$entry.sha256 -ne $actual -and -not (Get-SourceFiles $Source | Where-Object { (Get-Relative $Source $_.FullName) -eq [string]$entry.path })) {
+                if ([string]$entry.sha256 -ne $actual -and -not (Get-SourceFiles $Source | Where-Object { (Get-AgentPathComparer).Equals((Get-Relative $Source $_.FullName), [string]$entry.path) })) {
                     throw "$target has local changes and is obsolete. Re-run with -Force only if you intend to remove it."
                 }
             }
@@ -166,7 +167,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     $managed = @()
     foreach ($file in Get-SourceFiles $Source) {
-        $relative = Get-Relative $Source $file.FullName; $target = Join-Path $Destination $relative
+        $relative = Get-Relative $Source $file.FullName; $target = Get-AgentContainedPath $Destination $relative
         New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
         Copy-Item -LiteralPath $file.FullName -Destination $target -Force
         $managed += [pscustomobject]@{ path=$relative.Replace('\','/'); sha256=(Get-FileHash $target -Algorithm SHA256).Hash }
@@ -174,10 +175,10 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
     $oldMetadataPath = Join-Path $Destination '.agent-skill-installation.json'
     if (Test-Path -LiteralPath $oldMetadataPath -PathType Leaf) {
         $old = Read-Json $oldMetadataPath
-        $newPaths = @($managed | ForEach-Object { [string]$_.path })
+        $newPaths = [Collections.Generic.HashSet[string]]::new([string[]]@($managed | ForEach-Object { [string]$_.path }), (Get-AgentPathComparer))
         foreach ($entry in @($old.managedFiles)) {
-            if ([string]$entry.path -in $newPaths) { continue }
-            $obsolete = Join-Path $Destination ([string]$entry.path)
+            if ($newPaths.Contains([string]$entry.path)) { continue }
+            $obsolete = Get-AgentContainedPath $Destination ([string]$entry.path)
             if ((Test-Path -LiteralPath $obsolete -PathType Leaf) -and ($Force -or (Get-FileHash $obsolete -Algorithm SHA256).Hash -eq [string]$entry.sha256)) {
                 if ($PSCmdlet.ShouldProcess($obsolete,'Remove obsolete managed skill file')) { Remove-Item -LiteralPath $obsolete -Force }
             }
@@ -210,7 +211,7 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
     }
     $base = if ($Start) { FullPath ((Resolve-Path -LiteralPath $Start).Path) } elseif ($Scope -eq 'Workspace' -and $Repo) { FullPath ((Resolve-Path -LiteralPath $Repo).Path) } else { FullPath (Get-Location).Path }
     if (Test-Path -LiteralPath $base -PathType Leaf) { $base = Split-Path $base -Parent }
-    $found = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $found = New-Object 'System.Collections.Generic.HashSet[string]' ((Get-AgentPathComparer))
     $cursor=$base; while ($true) { if (IsUnityRoot $cursor) { [void]$found.Add($cursor) }; $parent=Split-Path $cursor -Parent; if (-not $parent -or $parent -eq $cursor) { break }; $cursor=$parent }
     $skip = @('Library','Temp','Logs','Obj','Build','Builds','Packages','.git','.vs','node_modules')
     $queue = New-Object System.Collections.Queue; $queue.Enqueue([pscustomobject]@{ Path=$base; Level=0 })
@@ -225,6 +226,7 @@ function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$De
     $result=@($found | Sort-Object); if ($result.Count -eq 0) { throw "Could not find a Unity project below or above $base within SearchDepth $Depth." }; if ($result.Count -gt 1) { throw "Multiple Unity projects found; pass -UnityProjectRoot explicitly. Candidates: $($result -join ', ')" }; $result[0]
 }
 
+if (-not $IsWindows -and ($InstallUnityCli -or $ReplaceUnityCli)) { throw 'Automatic Unity CLI installation is Windows-only. Install the CLI separately and pass -UnityCliPath if needed.' }
 if($ReplaceUnityCli -and -not $InstallUnityCli){throw '-ReplaceUnityCli requires -InstallUnityCli.'}
 if ($InstallUnityPipeline -or $ReplaceUnityPipeline -or $PSBoundParameters.ContainsKey('UnityPipelineVersion')) {
     if ($Name -ne 'unity-scene-context' -or -not $SetupProject) { throw 'Pipeline options require -Name unity-scene-context and -SetupProject.' }
@@ -238,8 +240,13 @@ $script:unityCliState=Get-UnityCliState $package
 if($script:unityCliState -and $script:unityCliState.Classification -eq 'newerUntested'){Write-Warning 'Unity CLI is newer than tested releases. Declared operations will be probed and responses validated at runtime; installation does not validate responses.'}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
-$providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=@{}
-foreach($p in $providers){$d=FullPath (Join-Path (Get-SkillsRoot $p $Scope $RepoRoot) $Name);if(-not $destinations.ContainsKey($d)){$destinations[$d]=@()} ;$destinations[$d]+=$p}
+$providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=[Collections.Hashtable]::new((Get-AgentPathComparer))
+foreach ($providerName in $providers) {
+    $installRoot = if ($Scope -eq 'Workspace') { FullPath $RepoRoot } else { ConvertTo-AgentFullPath ([Environment]::GetFolderPath('UserProfile')) }
+    $destination = Assert-AgentPathWithinRoot -Root $installRoot -Path (Join-Path (Get-SkillsRoot $providerName $Scope $RepoRoot) $Name)
+    if (-not $destinations.ContainsKey($destination)) { $destinations[$destination] = @() }
+    $destinations[$destination] += $providerName
+}
 foreach($d in $destinations.Keys){Test-SkillPreflight $package.Source $d $Force}
 $workspaceExclude = Get-WorkspaceExclude $RepoRoot
 $project=$null
@@ -249,12 +256,12 @@ if ($ReplaceUnityPipeline) { $pipelineForward += '-ReplaceUnityPipeline' }
 if ($PSBoundParameters.ContainsKey('UnityPipelineVersion')) { $pipelineForward += @('-UnityPipelineVersion', $UnityPipelineVersion) }
 if($SetupProject){
     $project=Resolve-Project $UnityProjectRoot $StartPath $RepoRoot $SearchDepth
-    $projectInstaller=Join-Path $package.Source 'scripts\install-project.ps1'
+    $projectInstaller=Join-Path $package.Source 'scripts/install-project.ps1'
     if(-not(Test-Path -LiteralPath $projectInstaller -PathType Leaf)){throw "Project installer is missing: $projectInstaller"}
     $preflight=@('-UnityProjectRoot',$project,'-WhatIf') + $pipelineForward
     if($Force){$preflight += '-Force'}
     if($AllowLegacyProjectRoot){$preflight += '-AllowLegacyProjectRoot'}
-    $preview = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight
+    $preview = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @preflight
     if($LASTEXITCODE -ne 0){throw 'Unity exporter preflight failed; no skill or project files were changed.'}
     if ($WhatIfPreference) { $preview | Write-Host }
 }
@@ -268,7 +275,7 @@ if($SetupProject -and -not $WhatIfPreference){
         if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}
         $cliPath = if ($script:unityCliState -and $script:unityCliState.Path) { $script:unityCliState.Path } else { $UnityCliPath }
         if ($cliPath) { $projectArguments += @('-UnityCliPath', $cliPath) }
-        & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @projectArguments
+        & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $projectInstaller @projectArguments
         if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
     }
 }

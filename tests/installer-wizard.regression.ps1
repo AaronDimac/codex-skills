@@ -17,7 +17,7 @@ function Call-Backend([string]$Action,$Request){
 try{
     $source="$fixture/source";$workspace="$fixture/workspace with spaces & café"
     foreach($path in @("$source/scripts","$source/.agents/plugins","$source/plugins/sample/.codex-plugin","$source/plugins/sample/skills/sample",$workspace)){New-Item -ItemType Directory -Path $path -Force|Out-Null}
-    foreach($file in @('agent-skill-installation.psm1','invoke-skill-installer.ps1','invoke-installer-child.ps1','install-agent-skill.ps1')){Copy-Item -LiteralPath "$repository/scripts/$file" -Destination "$source/scripts"}
+    foreach($file in @('agent-platform.psm1','agent-skill-installation.psm1','invoke-skill-installer.ps1','invoke-installer-child.ps1','install-agent-skill.ps1')){Copy-Item -LiteralPath "$repository/scripts/$file" -Destination "$source/scripts"}
     '{"name":"fixture","plugins":[{"name":"sample"}]}'|Set-Content "$source/.agents/plugins/marketplace.json"
     '{"name":"sample","version":"1.0.0","skills":"./skills/","interface":{"displayName":"Sample"},"description":"Fixture"}'|Set-Content "$source/plugins/sample/.codex-plugin/plugin.json"
     'first version'|Set-Content "$source/plugins/sample/skills/sample/SKILL.md"

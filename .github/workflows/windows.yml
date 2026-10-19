@@ -38,6 +38,10 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $destination
           "REGRESSION_PWSH=$(Join-Path $destination 'pwsh.exe')" >> $env:GITHUB_ENV
           $destination >> $env:GITHUB_PATH
+      - name: Verify runner architecture
+        shell: pwsh
+        run: |
+          if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -cne 'X64') { throw 'Expected Windows x64' }
       - name: Run shared regression entrypoint
         shell: pwsh
         run: |

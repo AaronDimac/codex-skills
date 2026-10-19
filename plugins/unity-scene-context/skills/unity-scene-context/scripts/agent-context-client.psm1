@@ -1,5 +1,6 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 function Get-AgentContextBridgeDiagnostics {
     param([Parameter(Mandatory = $true)][string]$ContextRoot)
     $info = [ordered]@{ contextRoot = $ContextRoot; capturedAtUtc = [DateTime]::UtcNow.ToString('o'); readinessState = 'missing'; readinessMatchesProject = $false; readinessSchemaSupported = $false; recordedEditorProcessId = $null; recordedProcessVisible = $false; recordedProcessName = $null; processCheckError = $null; heartbeatState = 'unknown'; heartbeatAtUtc = $null; heartbeatAgeSeconds = $null; editorState = $null; visibleUnityProcessIds = @(); errors = @() }
@@ -10,7 +11,7 @@ function Get-AgentContextBridgeDiagnostics {
             $ready = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
             $info.readinessState = 'readable'
             $project = Split-Path (Split-Path $ContextRoot -Parent) -Parent
-            $info.readinessMatchesProject = (ConvertTo-AgentContextNormalizedPath $ready.projectPath) -eq (ConvertTo-AgentContextNormalizedPath $project)
+            $info.readinessMatchesProject = (Test-AgentPathEqual $ready.projectPath $project)
             $info.readinessSchemaSupported = $ready.schemaVersion -eq $script:RequiredSchemaVersion
             $info.recordedEditorProcessId = $ready.editorProcessId
             try {
@@ -37,7 +38,7 @@ $script:ClientSummaryVersion = '1'
 
 function ConvertTo-AgentContextNormalizedPath {
     param([Parameter(Mandatory = $true)][string]$Path)
-    [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    (ConvertTo-AgentFullPath $Path)
 }
 
 function New-AgentContextClientException {
@@ -88,7 +89,7 @@ function Resolve-AgentContextProjectRoot {
     $arguments = @('-StartPath', $StartPath)
     if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $arguments = @('-UnityProjectRoot', $UnityProjectRoot) + $arguments }
     if ($AllowLegacyProjectRoot) { $arguments += '-AllowLegacyProjectRoot' }
-    $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $resolver @arguments 2>&1
+    $output = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $resolver @arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
         Throw-AgentContextClientError -Category 'invalid_project_root' -Message (($output | Out-String).Trim())
     }
@@ -99,9 +100,10 @@ function Resolve-AgentContextProjectRoot {
 
 function Get-AgentContextDirectories {
     param([Parameter(Mandatory = $true)][string]$Root)
-    $context = Join-Path $Root 'Library\AgentContext'
+    $context = Assert-AgentPathWithinRoot -Root $Root -Path (Join-Path $Root 'Library/AgentContext')
     foreach ($name in @('Requests', 'Responses', 'Results')) {
-        New-Item -ItemType Directory -Path (Join-Path $context $name) -Force | Out-Null
+        $directory = Assert-AgentPathWithinRoot -Root $Root -Path (Join-Path $context $name)
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
     [pscustomobject]@{
         Root = $context
@@ -114,7 +116,7 @@ function Get-AgentContextDirectories {
 
 function Assert-AgentContextExporterReady {
     param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)]$Directories)
-    $sourceDirectory = Join-Path $Root 'Assets\Editor\AgentContext'
+    $sourceDirectory = Join-Path $Root 'Assets/Editor/AgentContext'
     foreach ($source in @('AgentSceneSnapshotExporter.cs', 'AgentSceneSnapshotExporter.Discovery.cs', 'AgentSceneSnapshotExporter.Artifacts.cs', 'AgentContextProjectionProvider.cs')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sourceDirectory $source) -PathType Leaf)) {
             Throw-AgentContextClientError -Category 'exporter_not_ready' -Message ("Unity exporter source is missing: {0}" -f (Join-Path $sourceDirectory $source))
@@ -126,7 +128,7 @@ function Assert-AgentContextExporterReady {
     }
     try { $ready = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json }
     catch { Throw-AgentContextClientError -Category 'exporter_not_ready' -Message ("Exporter readiness is malformed: {0}" -f $_.Exception.Message) }
-    if ((ConvertTo-AgentContextNormalizedPath ([string]$ready.projectPath)) -ne (ConvertTo-AgentContextNormalizedPath $Root)) {
+    if (-not (Test-AgentPathEqual ([string]$ready.projectPath) $Root)) {
         Throw-AgentContextClientError -Category 'exporter_not_ready' -Message ("Exporter readiness belongs to a different project: {0}" -f $ready.projectPath)
     }
     if ([string]$ready.schemaVersion -ne $script:RequiredSchemaVersion) {
@@ -157,10 +159,8 @@ function Write-AgentContextAtomicJson {
 function Get-AgentContextSafeResultPath {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Root)
     if (-not [IO.Path]::IsPathRooted($Path)) { Throw-AgentContextClientError -Category 'unsafe_output_path' -Message ("Exporter returned a non-absolute output path: {0}" -f $Path) }
-    $full = [IO.Path]::GetFullPath($Path)
-    $base = ([IO.Path]::GetFullPath((Join-Path $Root 'Library\AgentContext\Results'))).TrimEnd('\', '/') + '\'
-    if (-not $full.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { Throw-AgentContextClientError -Category 'unsafe_output_path' -Message ("Exporter returned an output outside Library/AgentContext/Results: {0}" -f $Path) }
-    $full
+    try { Assert-AgentPathWithinRoot -Root (Join-Path $Root 'Library/AgentContext/Results') -Path $Path }
+    catch { Throw-AgentContextClientError -Category 'unsafe_output_path' -Message $_.Exception.Message }
 }
 
 function Wait-AgentContextResponse {
@@ -299,7 +299,7 @@ function Find-AgentContextCachedResponse {
     }
     $matches = foreach ($path in $candidatePaths) {
         try { $response = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json } catch { continue }
-        if (-not $response.success -or (ConvertTo-AgentContextNormalizedPath ([string]$response.projectPath)) -ne (ConvertTo-AgentContextNormalizedPath $Project)) { continue }
+        if (-not $response.success -or -not (Test-AgentPathEqual ([string]$response.projectPath) $Project)) { continue }
         if ($null -eq $response.request -or $response.request.operation -ne $Envelope.operation) { continue }
         if (-not (Test-AgentContextJsonSubset $Envelope.query $response.request.query)) { continue }
         if (-not (Test-AgentContextJsonSubset $Envelope.limits $response.request.limits)) { continue }

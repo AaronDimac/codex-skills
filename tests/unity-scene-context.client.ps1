@@ -4,10 +4,11 @@
 param()
 
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$client = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-agent-context.ps1'
-$sessionClient = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts\invoke-agent-context-session.ps1'
+$client = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/scripts/invoke-agent-context.ps1'
+$sessionClient = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/scripts/invoke-agent-context-session.ps1'
 $testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('unity-scene-context-client-' + [Guid]::NewGuid().ToString('N'))
 $projectRoot = Join-Path $testRoot 'nested\SampleProject'
 $script:assertions = 0
@@ -31,12 +32,12 @@ function Start-FakeExporter {
         $handled = @{}
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         while ($handled.Count -lt $count -and [DateTime]::UtcNow -lt $deadline) {
-            foreach ($path in @(Get-ChildItem -LiteralPath (Join-Path $project 'Library\AgentContext\Requests') -Filter '*.request.json' -File -ErrorAction SilentlyContinue)) {
+            foreach ($path in @(Get-ChildItem -LiteralPath (Join-Path $project 'Library/AgentContext/Requests') -Filter '*.request.json' -File -ErrorAction SilentlyContinue)) {
                 if ($handled.ContainsKey($path.FullName)) { continue }
                 try { $request = Get-Content -Raw -LiteralPath $path.FullName | ConvertFrom-Json } catch { continue }
                 $outputPaths = @()
                 if ($request.operation -eq 'editorStatus') {
-                    $output = Join-Path $project "Library\AgentContext\Results\$($request.requestId).editor-status.json"
+                    $output = Join-Path $project "Library/AgentContext/Results/$($request.requestId).editor-status.json"
                     $captured = [DateTime]::UtcNow.ToString('o')
                     $tokenPayload = [ordered]@{ schemaVersion = '3.0'; sessionId = 'live-session'; editorProcessId = $statusProcessId; capturedAtUtc = $captured; operations = @('editorStatus','descendantComponents') } | ConvertTo-Json -Compress
                     $statusToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tokenPayload))
@@ -46,7 +47,7 @@ function Start-FakeExporter {
                 if($dropQuery -and $request.operation -ne 'editorStatus'){$handled[$path.FullName]=$true;continue}
                 $provenance = if ($request.operation -eq 'editorStatus') { 'live' } else { $targetProvenance }
                 $now = [DateTime]::UtcNow.ToString('o')
-                [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "Library\AgentContext\Responses\$($request.requestId).response.json") -Encoding UTF8
+                [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; request = $request; requestedAtUtc = $now; startedAtUtc = $now; completedAtUtc = $now; requestFingerprint = 'fixture-live'; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; projectPath = [IO.Path]::GetFullPath($project); unityVersion = 'fixture'; activeScenePath = ''; provenance = $provenance; success = $true; outputPaths = $outputPaths; outputs = @(); counts = [ordered]@{ scanned=1; matched=1; returned=1; omitted=0; hasMore=$false }; warnings=@() } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $project "Library/AgentContext/Responses/$($request.requestId).response.json") -Encoding UTF8
                 $handled[$path.FullName] = $true
             }
             Start-Sleep -Milliseconds 50
@@ -54,8 +55,8 @@ function Start-FakeExporter {
     }
 }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'Packages'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library\AgentContext\Responses') | Out-Null
-$manifestPath = Join-Path $projectRoot 'Packages\manifest.json'
+New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'Assets'), (Join-Path $projectRoot 'Packages'), (Join-Path $projectRoot 'ProjectSettings'), (Join-Path $projectRoot 'Library/AgentContext/Responses') | Out-Null
+$manifestPath = Join-Path $projectRoot 'Packages/manifest.json'
 Set-Content -LiteralPath $manifestPath -Value '{"dependencies":{}}' -Encoding UTF8
 $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 try {
@@ -86,7 +87,7 @@ try {
         counts = [ordered]@{ scanned = 1; matched = 1; returned = 1; omitted = 0; hasMore = $false }
         warnings = @()
     }
-    $responsePath = Join-Path $projectRoot 'Library\AgentContext\Responses\cached-01.response.json'
+    $responsePath = Join-Path $projectRoot 'Library/AgentContext/Responses/cached-01.response.json'
     $response | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $responsePath -Encoding UTF8
 
     $result = & $client -Operation descendantComponents -StartPath (Join-Path $testRoot 'nested') -AllowCached
@@ -95,16 +96,16 @@ try {
     Assert-True ($result.editorSessionId -eq 'offline-session') 'Cached fallback must preserve session metadata'
     Assert-True ($result.projectPath -eq [System.IO.Path]::GetFullPath($projectRoot)) 'Nested root discovery must select the cached project'
 
-    $sourceDirectory = Join-Path $projectRoot 'Assets\Editor\AgentContext'
-    New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'Library\AgentContext\Requests'), (Join-Path $projectRoot 'Library\AgentContext\Results') | Out-Null
+    $sourceDirectory = Join-Path $projectRoot 'Assets/Editor/AgentContext'
+    New-Item -ItemType Directory -Force -Path $sourceDirectory, (Join-Path $projectRoot 'Library/AgentContext/Requests'), (Join-Path $projectRoot 'Library/AgentContext/Results') | Out-Null
     foreach ($name in @('AgentSceneSnapshotExporter.cs','AgentSceneSnapshotExporter.Discovery.cs','AgentSceneSnapshotExporter.Artifacts.cs','AgentContextProjectionProvider.cs')) { Set-Content -LiteralPath (Join-Path $sourceDirectory $name) -Value '// fixture' }
-    [ordered]@{ schemaVersion='3.0'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
+    [ordered]@{ schemaVersion='3.0'; exporterVersion='future-compatible'; projectPath=[IO.Path]::GetFullPath($projectRoot); editorSessionId='live-session'; editorProcessId=$PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/exporter-ready.json') -Encoding UTF8
 
     $liveJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $liveResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
     Wait-Job $liveJob | Out-Null; Remove-Job $liveJob
     Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
     $queryPath = Join-Path $testRoot 'query-with-spaces.json'
     Set-Content -LiteralPath $queryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
@@ -112,12 +113,12 @@ try {
     $cachedLiveResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -QueryJsonPath $queryPath
     Wait-Job $cachedJob | Out-Null; Remove-Job $cachedJob
     Assert-True ($cachedLiveResult.freshness.kind -eq 'cached') 'An exact reuse in a verified live session must be cached'
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
     $statusJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $statusResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
     Wait-Job $statusJob | Out-Null; Remove-Job $statusJob
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $tokenJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $tokenResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -StatusToken $statusResult.statusToken -MaxResults 7 -MaxSerializedNodes 11 -MaxArrayElements 3
     Wait-Job $tokenJob | Out-Null; Remove-Job $tokenJob
@@ -125,7 +126,7 @@ try {
     $tokenRequest = Get-Content -Raw -LiteralPath $tokenResult.responsePath | ConvertFrom-Json
     Assert-True ($tokenRequest.request.limits.maxResults -eq 7 -and $tokenRequest.request.limits.maxSerializedNodes -eq 11 -and $tokenRequest.request.limits.maxArrayElements -eq 3) 'Typed limit flags must populate the request limits object'
 
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $sessionQueryPath = Join-Path $testRoot 'session-query.json'
     $sessionQueriesPath = Join-Path $testRoot 'session-queries.json'
     Set-Content -LiteralPath $sessionQueryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
@@ -140,16 +141,16 @@ try {
     Assert-True ($sessionResult.statusBarrier.kind -eq 'fresh' -and $sessionResult.queries[0].statusBarrier.kind -eq 'token') 'A session must negotiate one fresh barrier and reuse its token'
     Assert-True ($sessionResult.clientSummaryVersion -eq '1' -and $sessionResult.queries[0].clientSummaryVersion -eq '1') 'Session summaries must expose a stable client summary version'
     Assert-True ($sessionResult.timings.statusBarrierMs -ge 0 -and $sessionResult.timings.responseWaitMs -ge 0 -and $sessionResult.queries[0].statusTokenAgeSeconds -ge 0) 'Session summaries must expose status age and client timing diagnostics'
-    $sessionRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+    $sessionRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File)
     Assert-True ($sessionRequests.Count -eq 3) 'A two-query session must submit exactly one status request and two query requests'
 
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $skipJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $skipResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -SkipStatusBarrier
     Wait-Job $skipJob | Out-Null; Remove-Job $skipJob
     Assert-True ($skipResult.statusBarrier.kind -eq 'skipped' -and -not $skipResult.freshness.runtimeFresh) 'Skipping the status barrier must be explicitly marked non-runtime-fresh'
 
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $targetJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
     $targetResult = & $client -Operation descendantComponents -UnityProjectRoot $projectRoot -TargetJsonPath $queryPath -SkipStatusBarrier
     Wait-Job $targetJob | Out-Null; Remove-Job $targetJob
@@ -169,7 +170,7 @@ try {
         Assert-True ($expired -eq $expectedExpired) 'Token freshness preserves UTC and offset timestamps'
         if(-not $expired){Assert-True ($fresh.ageSeconds -lt 5) 'Fresh token age reflects the actual instant'}
     }
-    $contextRoot = Join-Path $projectRoot 'Library\AgentContext'
+    $contextRoot = Join-Path $projectRoot 'Library/AgentContext'
     $readyPath = Join-Path $contextRoot 'exporter-ready.json'
     $ready = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json
     $ready | Add-Member -NotePropertyName heartbeatAtUtc -NotePropertyValue ([DateTime]::UtcNow.AddMinutes(-30).ToString('o'))
@@ -216,7 +217,7 @@ try {
     $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
 
     $failed = $false
-    (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\exporter-ready.json') -Encoding UTF8
+    (Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/exporter-ready.json') | ConvertFrom-Json) | ForEach-Object { $_.schemaVersion = '2.0'; $_ } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/exporter-ready.json') -Encoding UTF8
     try { & $client -Operation editorStatus -StartPath (Join-Path $testRoot 'nested') | Out-Null } catch { $failed = $_.Exception.Message -match 'install-project.ps1 -Force' }
     Assert-True $failed 'Schema mismatch must provide actionable forced reinstall guidance'
     $ready.schemaVersion='3.0';$ready.editorProcessId=$PID;$ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
@@ -244,20 +245,21 @@ public class ClientRecoveryCli {
     # requests and local-only diagnostics must not invoke it.
     $cliSpyDirectory = Join-Path $testRoot 'cli-spy-path'
     New-Item -ItemType Directory -Path $cliSpyDirectory | Out-Null
-    Copy-Item -LiteralPath $fakeCli -Destination (Join-Path $cliSpyDirectory 'unity.exe')
+    Copy-Item -LiteralPath $fakeCli -Destination (Join-Path $cliSpyDirectory $(if ($IsWindows) { 'unity.exe' } else { 'unity' }))
+    Get-ChildItem -LiteralPath (Split-Path $fakeCli -Parent) -File | Where-Object Extension -in '.dll', '.json' | Copy-Item -Destination $cliSpyDirectory
     $cliSpyLog = Join-Path $testRoot 'healthy-cli-discovery.log'
     $childOutputPath = Join-Path $testRoot 'healthy-no-cli-output.json'
     $childScriptPath = Join-Path $testRoot 'healthy-no-cli-child.ps1'
     @'
     param([string]$Client, [string]$Diagnostics, [string]$Project, [string]$OutputPath, [string]$ExpectedCli)
 $ErrorActionPreference = 'Stop'
-$foundCli = Get-Command unity.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+$foundCli = Get-Command $(if ($IsWindows) { 'unity.exe' } else { 'unity' }) -CommandType Application -ErrorAction Stop | Select-Object -First 1
 if ([IO.Path]::GetFullPath($foundCli.Source) -ine [IO.Path]::GetFullPath($ExpectedCli)) { throw 'The child PATH did not resolve the expected Unity CLI spy.' }
 $live = & $Client -Operation editorStatus -UnityProjectRoot $Project
 $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-Json
 [ordered]@{ live = $live; local = $local } | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
 '@ | Set-Content -LiteralPath $childScriptPath -Encoding UTF8
-    $childStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $childStart = [Diagnostics.ProcessStartInfo]::new((Get-AgentPowerShellPath))
     $childStart.UseShellExecute = $false
     $childStart.ArgumentList.Add('-NoProfile')
     $childStart.ArgumentList.Add('-ExecutionPolicy')
@@ -268,7 +270,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
     $childStart.ArgumentList.Add($diagnosticClient)
     $childStart.ArgumentList.Add($projectRoot)
     $childStart.ArgumentList.Add($childOutputPath)
-    $childStart.ArgumentList.Add((Join-Path $cliSpyDirectory 'unity.exe'))
+    $childStart.ArgumentList.Add((Join-Path $cliSpyDirectory $(if ($IsWindows) { 'unity.exe' } else { 'unity' })))
     $childStart.Environment['PATH'] = $cliSpyDirectory
     $childStart.Environment['CLIENT_CLI_LOG'] = $cliSpyLog
     $childStart.Environment['CLIENT_CLI_ROOT'] = $projectRoot
@@ -294,13 +296,13 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
     $childResult = Get-Content -Raw -LiteralPath $childOutputPath | ConvertFrom-Json
     Assert-True ($childResult.live.success -and $childResult.local.statusProbe.attempted -eq $false -and $null -eq $childResult.local.cli) 'Healthy live use and local diagnostics must succeed without opting into CLI diagnostics'
     Assert-True (-not (Test-Path -LiteralPath $cliSpyLog)) 'Healthy live use and local diagnostics must not invoke an available Unity CLI'
-    $healthyRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+    $healthyRequests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File)
     Assert-True ($healthyRequests.Count -eq 1) 'Local diagnostics must not submit a status request unless Probe is requested'
     Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash 'Healthy live use and local diagnostics must leave the package manifest unchanged'
 
     $missingCliPath = Join-Path $testRoot 'unity-cli-not-installed.exe'
     foreach ($mode in @('oneShot', 'session')) {
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job = Start-FakeExporter -Root $projectRoot -RequestCount 3 -FirstStatusBusy
         try {
             if ($mode -eq 'oneShot') {
@@ -311,7 +313,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
             }
             $recoveryDiagnostics = $r.cliRecovery.diagnostics
             Assert-True ($r.success -and $r.runtimeFresh -and $r.cliRecovery.attempted -and $recoveryDiagnostics.classification -eq 'unavailable' -and -not $recoveryDiagnostics.pipelineVisible) "$mode must recover through a fresh exporter barrier when both optional dependencies are absent"
-            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
             Assert-True (@($requests | Where-Object operation -eq 'editorStatus').Count -eq 2 -and @($requests | Where-Object operation -eq 'descendantComponents').Count -eq 1) "$mode dependency-free recovery must use two status barriers and submit the query once"
             Assert-True (($recoveryDiagnostics.errors -join ' ') -match 'CLI unavailable') "$mode must report missing CLI as supplemental diagnostics while bridge recovery succeeds"
             Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash "$mode dependency-free recovery must leave Packages/manifest.json unchanged"
@@ -320,7 +322,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
     }
 
     foreach ($mode in @('oneShot', 'session')) {
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job = Start-FakeExporter -Root $projectRoot -RequestCount 2 -DropQuery
         try {
             if ($mode -eq 'oneShot') {
@@ -332,7 +334,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
                 $r = & $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $missingCliPath -TimeoutSeconds 2
                 $failed = -not $r.success -and $r.queries[0].errorCategory -eq 'response_timeout' -and $r.cliRecovery.diagnostics.classification -eq 'unavailable'
             }
-            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+            $requests = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
             Assert-True ($failed -and @($requests | Where-Object operation -eq 'editorStatus').Count -eq 1 -and @($requests | Where-Object operation -eq 'descendantComponents').Count -eq 1) "$mode must preserve response_timeout and never resubmit a timed-out query when CLI is absent"
             Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash "$mode timeout diagnostics must leave Packages/manifest.json unchanged"
         }
@@ -343,14 +345,14 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
     $diagnostic=(& $diagnosticClient -UnityProjectRoot $projectRoot -IncludeCli -WaitUntilReady -UnityCliPath $fakeCli | Out-String) | ConvertFrom-Json
     Assert-True ($diagnostic.cli.errorCategory -eq 'editor_blocked_by_dialog' -and $diagnostic.cli.blockedBy.title -eq 'Save scene?' -and (Get-Content -Raw $env:CLIENT_CLI_LOG) -notmatch '--until-ready') 'Explicit diagnostics preserve dialog details and skip readiness waiting'
     $env:CLIENT_CLI_BLOCKED='0';Remove-Item -LiteralPath $env:CLIENT_CLI_LOG
-    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $job=Start-FakeExporter -Root $projectRoot -RequestCount 1
     try {
         & $client -Operation editorStatus -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli | Out-Null
         Assert-True (-not (Test-Path -LiteralPath $env:CLIENT_CLI_LOG)) 'Healthy exporter status performs no CLI work'
     }finally{Wait-Job $job|Out-Null;Remove-Job $job}
     foreach($scenario in @('disabled','playing')){
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 1 -FirstStatusBusy:($scenario -eq 'disabled') -FirstStatusPlaying:($scenario -eq 'playing')
         try {
             $failed=$false
@@ -360,7 +362,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
     }
     foreach($mode in @('oneShot','session')){
         $env:CLIENT_CLI_BLOCKED='1';Clear-Content $env:CLIENT_CLI_LOG -ErrorAction SilentlyContinue
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 1 -FirstStatusBusy
         try {
             $failure=$null
@@ -369,22 +371,22 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
                 else{& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 2 | Out-Null}
             }catch{$failure=$_}
             Assert-True ($failure.Exception.Message -match '^editor_blocked_by_dialog:.*Save scene\?.*Original failure:.*editor_not_idle') 'Blocked recovery names dialog and preserves the original bridge failure'
-            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File)
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File)
             Assert-True ($requests.Count -eq 1 -and (Get-Content -Raw $env:CLIENT_CLI_LOG) -notmatch '--until-ready') 'Blocked recovery sends no readiness wait or bridge retry'
         }finally{Wait-Job $job|Out-Null;Remove-Job $job}
         $env:CLIENT_CLI_BLOCKED='0'
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 2
         try {
             if($mode -eq 'oneShot'){$r=& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 2}
             else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]' -UnityCliPath $fakeCli -TimeoutSeconds 2}
             Assert-True ($r.success -and $r.runtimeFresh) 'New request after dialog resolution performs the fresh exporter status barrier'
-            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
             Assert-True (@($requests | Where-Object operation -eq 'editorStatus').Count -eq 1) 'Resolution never reuses CLI readiness as exporter freshness'
         }finally{Wait-Job $job|Out-Null;Remove-Job $job}
     }
     foreach($mode in @('oneShot','session')){
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 3 -FirstStatusBusy
         try {
             if($mode -eq 'oneShot'){$r=& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 3}
@@ -392,19 +394,19 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
             Assert-True ($r.success -and $r.runtimeFresh -and $r.cliRecovery.attempted) 'Busy status recovers through CLI and fresh exporter barrier'
             Assert-True ($null -eq ((Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json).dependencies.'com.unity.pipeline')) 'CLI-based recovery must remain functional without the Pipeline package'
             Assert-Equal $manifestHash (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash 'CLI-based recovery must not install or alter Pipeline'
-            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
             Assert-True (@($requests|Where-Object operation -eq 'editorStatus').Count -eq 2 -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'One recovery barrier without duplicated query'
         } finally {Wait-Job $job | Out-Null;Remove-Job $job}
     }
     foreach($mode in @('oneShot','session')){
         $env:CLIENT_CLI_BLOCKED='1'
-        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | Remove-Item -Force
+        Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
         $job=Start-FakeExporter -Root $projectRoot -RequestCount 2 -DropQuery
         try {
             $failed=$false
             if($mode -eq 'oneShot'){try{& $client -Operation descendantComponents -UnityProjectRoot $projectRoot -UnityCliPath $fakeCli -TimeoutSeconds 1 | Out-Null}catch{$failed=$_.Exception.Message -match 'response_timeout'}}
             else{$r=& $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents","timeoutSeconds":1}]' -UnityCliPath $fakeCli -TimeoutSeconds 2;$failed=-not $r.success -and $r.queries[0].errorCategory -eq 'response_timeout' -and $r.cliRecovery.diagnostics.errorCategory -eq 'editor_blocked_by_dialog'}
-            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library\AgentContext\Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
+            $requests=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | ForEach-Object {Get-Content -Raw $_.FullName|ConvertFrom-Json})
             Assert-True ($failed -and @($requests|Where-Object operation -eq 'descendantComponents').Count -eq 1) 'Unknown timed-out query outcome is never resubmitted'
         }finally{Wait-Job $job|Out-Null;Remove-Job $job}
     }
@@ -414,7 +416,7 @@ $local = (& $Diagnostics -UnityProjectRoot $Project | Out-String) | ConvertFrom-
 finally {
     $resolvedTestRoot = [System.IO.Path]::GetFullPath($testRoot)
     $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-    if ($resolvedTestRoot.StartsWith($resolvedTemp, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
+    if ($resolvedTestRoot.StartsWith($resolvedTemp, (Get-AgentPathComparison)) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
         Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
     }
 }

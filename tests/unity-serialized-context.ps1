@@ -1,9 +1,10 @@
 #requires -Version 7.6
 #requires -PSEdition Core
 param([string]$UnityCliPath)
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
-$helpers=Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context\scripts'
+$helpers=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
 $assertions=0
 function Check($condition,$message){$script:assertions++;if(-not $condition){throw $message}}
 function WriteAsset($name,$text){[IO.File]::WriteAllText((Join-Path $root $name),$text,(New-Object Text.UTF8Encoding $false))}
@@ -21,7 +22,7 @@ try {
    foreach($bytes in @([byte[]]@(),[Text.Encoding]::UTF8.GetBytes('Unicode '+[char]0x96EA),[byte[]]@(0,255,128,13,10),[byte[]]@(239,187,191,65))){
     [IO.File]::WriteAllBytes($inputFixture,$bytes)
     $expected=(git -C $root hash-object --no-filters -- $inputFixture).Trim()
-    $actual=Invoke-LocalProcess -File (Get-Command git.exe).Source -Arguments @('hash-object','--stdin') -Directory $root -InputBytes $bytes
+    $actual=Invoke-LocalProcess -File (Get-Command git).Source -Arguments @('hash-object','--stdin') -Directory $root -InputBytes $bytes
     Check ($actual.ExitCode -eq 0 -and $actual.Text.Trim() -eq $expected) 'Exact stdin blob hash'
     Check ([Console]::InputEncoding.Equals($encoding)) 'Successful process restores console encoding'
    }
@@ -211,4 +212,4 @@ Transform:
   Check ($linkedData.success -and $linkedData.totalChanges -eq 0) 'Linked worktree exact snapshots'
  }finally{git -C $root worktree remove --force $linked}
  Write-Output "Serialized workflow assertions: $assertions; real CLI: $($diff.cliVersion); provider: $($diff.provider)"
-} finally {if(Test-Path -LiteralPath $root){$full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+'\';if($full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $full -Force -Recurse}}}
+} finally {if(Test-Path -LiteralPath $root){$full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;if($full.StartsWith($temp,(Get-AgentPathComparison))){Remove-Item -LiteralPath $full -Force -Recurse}}}

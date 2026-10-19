@@ -83,6 +83,7 @@ param(
     [int]$MaxRequestGroups = 200
 )
 
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 $requiredSchemaVersion = '3.0'
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
@@ -103,7 +104,7 @@ if ($typedLimitsRequested.Count -gt 0 -and ($LimitsJsonPath -or $PSBoundParamete
 
 function ConvertTo-NormalizedPath {
     param([Parameter(Mandatory = $true)][string]$Path)
-    [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    (ConvertTo-AgentFullPath $Path)
 }
 
 function Read-JsonObject {
@@ -136,9 +137,10 @@ function Add-TargetIdentityToQuery {
 
 function Get-ContextDirectories {
     param([Parameter(Mandatory = $true)][string]$Root)
-    $context = Join-Path $Root 'Library\AgentContext'
+    $context = Assert-AgentPathWithinRoot -Root $Root -Path (Join-Path $Root 'Library/AgentContext')
     foreach ($name in @('Requests', 'Responses', 'Results')) {
-        New-Item -ItemType Directory -Path (Join-Path $context $name) -Force | Out-Null
+        $directory = Assert-AgentPathWithinRoot -Root $Root -Path (Join-Path $context $name)
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
     return [pscustomobject]@{
         Root = $context
@@ -151,9 +153,7 @@ function Get-ContextDirectories {
 function Get-SafeResultPath {
     param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][string]$Root)
     if (-not [IO.Path]::IsPathRooted($Path)) { throw "Exporter returned a non-absolute output path: $Path" }
-    $full = [IO.Path]::GetFullPath($Path); $base = ([IO.Path]::GetFullPath((Join-Path $Root 'Library\AgentContext\Results'))).TrimEnd('\','/') + '\'
-    if (-not $full.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)) { throw "Exporter returned an output outside Library/AgentContext/Results: $Path" }
-    $full
+    Assert-AgentPathWithinRoot -Root (Join-Path $Root 'Library/AgentContext/Results') -Path $Path
 }
 
 function Assert-ExporterReady {
@@ -243,7 +243,7 @@ function Find-CachedResponse {
     }
     $matches = foreach ($path in $candidatePaths) {
         try { $response = Get-Content -Raw -LiteralPath ([string]$path) | ConvertFrom-Json } catch { continue }
-        if (-not $response.success -or (ConvertTo-NormalizedPath $response.projectPath) -ne (ConvertTo-NormalizedPath $Project)) { continue }
+        if (-not $response.success -or -not (Test-AgentPathEqual $response.projectPath $Project)) { continue }
         if ($null -eq $response.request -or $response.request.operation -ne $Envelope.operation) { continue }
         if (-not (Test-JsonSubset $Envelope.query $response.request.query)) { continue }
         if (-not (Test-JsonSubset $Envelope.limits $response.request.limits)) { continue }
@@ -343,7 +343,7 @@ if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root 
 $resolverArguments = @('-StartPath', $StartPath)
 if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
 if ($AllowLegacyProjectRoot) { $resolverArguments += '-AllowLegacyProjectRoot' }
-$rootOutput = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
+$rootOutput = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
 if ($LASTEXITCODE -ne 0) { throw "Unity project root resolution failed." }
 $root = [string]($rootOutput | Select-Object -Last 1)
 if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }

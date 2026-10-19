@@ -27,6 +27,13 @@ public static class BridgeRecoveryCheck {
     static void Poll() { Exporter.GetField("nextHealthWriteTime", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, 0d); Exporter.GetMethod("WatchForAgentContextRequests", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null); }
     public static void Run() {
         try {
+            bool windows = Application.platform == RuntimePlatform.WindowsEditor;
+            var samePaths = Exporter.GetMethod("SameOutputPaths", BindingFlags.NonPublic | BindingFlags.Static);
+            Check((bool)samePaths.Invoke(null, new object[] { new[] { "Assets/Case.asset" }, new[] { "Assets/case.asset" } }) == windows, "Artifact path equality must match the platform policy");
+            var projectIdentity = Exporter.GetMethod("NormalizeProjectIdentity", BindingFlags.NonPublic | BindingFlags.Static);
+            string upper = (string)projectIdentity.Invoke(null, new object[] { Path.Combine(Application.dataPath, "Case") });
+            string lower = (string)projectIdentity.Invoke(null, new object[] { Path.Combine(Application.dataPath, "case") });
+            Check((upper == lower) == windows, "Project identities must preserve Unix path case");
             context = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Library/AgentContext");
             string ready = Path.Combine(context, "exporter-ready.json");
             AgentSceneSnapshotExporter.RepairBridgeFromMenu();

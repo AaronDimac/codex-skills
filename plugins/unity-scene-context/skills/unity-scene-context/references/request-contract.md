@@ -2,7 +2,7 @@
 
 Schema `3.0` is required. Schema `2.x` requests are rejected with actionable reinstall guidance: reinstall the exporter with `install-project.ps1 -Force`.
 
-The client runtime requires PowerShell 7.6+ on native Windows (Core edition). Child helpers use the current PowerShell executable. Client freshness and timing checks preserve UTC/offset information for both string timestamps and parsed DateTime values. A fresh token remains fresh across local timezones; expired tokens remain rejected.
+The client runtime requires PowerShell 7.6+ Core on Windows x64, Linux x64, or macOS ARM64. Live queries on macOS/Linux remain experimental pending native Editor validation. Child helpers use the current PowerShell executable. Client freshness and timing checks preserve UTC/offset information for both string timestamps and parsed DateTime values. A fresh token remains fresh across local timezones; expired tokens remain rejected.
 
 ```json
 {"schemaVersion":"3.0","requestId":"unique-id","operation":"findObjects","query":{"scenePath":"Assets/Game/Scenes/Main.unity","pathContains":"Gameplay","componentTypes":["UnityEngine.BoxCollider"]},"limits":{"maxResults":100}}
@@ -74,7 +74,7 @@ Responses live under `Library/AgentContext/Responses/` and echo timestamps, requ
 If the schema is incompatible, pull the repository and run:
 
 ```powershell
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File '<plugin>\skills\unity-scene-context\scripts\install-project.ps1' -UnityProjectRoot '<unity-project>' -Force
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<plugin>/skills/unity-scene-context/scripts/install-project.ps1' -UnityProjectRoot '<unity-project>' -Force
 ```
 
 Then focus Unity, wait for compilation, and request a fresh `editorStatus`.

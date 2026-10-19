@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$EditorPath,
     [Parameter(Mandatory = $true)][string]$EditorVersion
 )
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $EditorPath -PathType Leaf)) { throw "Unity Editor executable not found: $EditorPath" }
 if ($EditorVersion -notmatch '^\d+\.\d+\.\d+[abfp]\d+$') { throw 'Pass the installed Unity Editor version.' }
@@ -14,28 +15,34 @@ $verified = $false
 $process = $null
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('agent-context-editor-' + [Guid]::NewGuid().ToString('N'))
 try {
-    $destination = Join-Path $fixture 'Assets\Editor\AgentContext'
+    $destination = Join-Path $fixture 'Assets/Editor/AgentContext'
     New-Item -ItemType Directory -Force -Path $destination, (Join-Path $fixture 'Packages'), (Join-Path $fixture 'ProjectSettings') | Out-Null
     $utf8 = New-Object Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText((Join-Path $fixture 'Packages\manifest.json'), '{"dependencies":{}}', $utf8)
-    [IO.File]::WriteAllText((Join-Path $fixture 'ProjectSettings\ProjectVersion.txt'), ("m_EditorVersion: {0}" -f $EditorVersion), $utf8)
-    $source = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\assets\unity\Editor\AgentContext'
+    [IO.File]::WriteAllText((Join-Path $fixture 'Packages/manifest.json'), '{"dependencies":{}}', $utf8)
+    [IO.File]::WriteAllText((Join-Path $fixture 'ProjectSettings/ProjectVersion.txt'), ("m_EditorVersion: {0}" -f $EditorVersion), $utf8)
+    $source = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/assets/unity/Editor/AgentContext'
     foreach ($file in Get-ChildItem -LiteralPath $source -Filter '*.cs' -File) {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name)
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'unity-scene-context\BridgeRecoveryCheck.cs') -Destination (Join-Path $fixture 'Assets\Editor\BridgeRecoveryCheck.cs')
-    $helpers = Join-Path $repositoryRoot 'plugins\unity-scene-context\skills\unity-scene-context\scripts'
-    $manifest = Join-Path $fixture 'Packages\manifest.json'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'unity-scene-context/BridgeRecoveryCheck.cs') -Destination (Join-Path $fixture 'Assets/Editor/BridgeRecoveryCheck.cs')
+    $helpers = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/scripts'
+    $manifest = Join-Path $fixture 'Packages/manifest.json'
     $manifestBefore = [IO.File]::ReadAllText($manifest)
     # Restrict discovery for this process and its children; do not change user PATH.
-    $env:PATH = Join-Path $env:SystemRoot 'System32'
+    $env:PATH = if ($IsWindows) { Join-Path $env:SystemRoot 'System32' } else { $PSHOME }
     Push-Location $fixture
     try {
         if (Get-Command unity,unity.exe -CommandType Application -ErrorAction SilentlyContinue) { throw 'Editor fixture unexpectedly discovers Unity CLI' }
     } finally { Pop-Location }
     $log = Join-Path $fixture 'editor-check.log'
-    $process = Start-Process -FilePath $EditorPath -ArgumentList @('-batchmode', '-nographics', '-projectPath', ('"{0}"' -f $fixture), '-executeMethod', 'BridgeRecoveryCheck.Run', '-logFile', ('"{0}"' -f $log)) -WindowStyle Hidden -PassThru
-    $context = Join-Path $fixture 'Library\AgentContext'
+    $start = [Diagnostics.ProcessStartInfo]::new($EditorPath)
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $repositoryRoot
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    foreach ($argument in @('-batchmode', '-nographics', '-projectPath', $fixture, '-executeMethod', 'BridgeRecoveryCheck.Run', '-logFile', $log)) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    $context = Join-Path $fixture 'Library/AgentContext'
     $ready = Join-Path $context 'client-check-ready.txt'
     $deadline = [DateTime]::UtcNow.AddSeconds(180)
     while (-not (Test-Path -LiteralPath $ready)) {
@@ -62,7 +69,7 @@ try {
     if (-not $diagnostics.statusProbe.responded -or $null -ne $diagnostics.cli) { throw 'Healthy local diagnostics unexpectedly require CLI' }
     if ([IO.File]::ReadAllText($manifest) -cne $manifestBefore -or [IO.File]::ReadAllText($manifest) -match 'com.unity.pipeline') { throw 'Package manifest changed during client queries' }
     if (Get-ChildItem -LiteralPath (Join-Path $fixture 'Assets') -Filter '*.unity' -Recurse) { throw 'Client queries saved an authored scene' }
-    $workerChecks = Join-Path $fixture 'Library\WorkerBridgeChecks'
+    $workerChecks = Join-Path $fixture 'Library/WorkerBridgeChecks'
     $workerDeadline = [DateTime]::UtcNow.AddSeconds(30)
     while (-not @(Get-ChildItem -LiteralPath $workerChecks -Filter '*.passed' -ErrorAction SilentlyContinue).Count) {
         if ($process.HasExited -or [DateTime]::UtcNow -ge $workerDeadline) { throw 'Real asset import workers did not verify bridge exclusion' }
@@ -74,7 +81,7 @@ try {
         $process.WaitForExit()
         throw "Unity fixture check timed out. Log: $log"
     }
-    $result = Join-Path $fixture 'Library\AgentContext\bridge-check-result.txt'
+    $result = Join-Path $fixture 'Library/AgentContext/bridge-check-result.txt'
     if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $result)) {
         throw "Unity fixture check failed (exit $($process.ExitCode)). Log: $log"
     }
@@ -87,9 +94,10 @@ finally {
     # Keep failed fixtures and their logs available for diagnosis.
     if ($verified -and $process -and $process.HasExited -and $process.ExitCode -eq 0 -and (Test-Path -LiteralPath $result)) {
         $resolved = [IO.Path]::GetFullPath($fixture)
-        $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-        if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Split-Path $resolved -Leaf) -like 'agent-context-editor-*') {
-            Remove-Item -LiteralPath $resolved -Recurse -Force
+        $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + [IO.Path]::DirectorySeparatorChar
+        if ($resolved.StartsWith($tempRoot, (Get-AgentPathComparison)) -and (Split-Path $resolved -Leaf) -like 'agent-context-editor-*') {
+            try { Remove-Item -LiteralPath $resolved -Recurse -Force }
+            catch { Write-Warning "Unity verification passed; a background Unity service still holds the temporary fixture: $resolved. $($_.Exception.Message)" }
         }
     }
 }

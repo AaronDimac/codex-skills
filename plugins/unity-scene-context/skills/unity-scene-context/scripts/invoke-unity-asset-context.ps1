@@ -14,6 +14,7 @@ param(
  [ValidateRange(1,64)][int]$MaxDepth=64,
  [ValidateRange(1,1000000)][int]$MaxNodes=1000000
 )
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 try {

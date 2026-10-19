@@ -8,16 +8,19 @@ $expected = (Get-Content -Raw (Join-Path $PSScriptRoot 'toolchain.json') | Conve
 if ($PSVersionTable.PSVersion.ToString() -ne $expected) {
     throw "Regression tests require PowerShell $expected; running $($PSVersionTable.PSVersion). Install the pinned version from https://github.com/PowerShell/PowerShell/releases/tag/v$expected."
 }
-$shell = Join-Path $PSHOME 'pwsh.exe'
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
+$shell = Get-AgentPowerShellPath
 foreach ($tool in @('git', 'python')) { Get-Command $tool -CommandType Application -ErrorAction Stop | Out-Null }
 Write-Host "PowerShell $($PSVersionTable.PSVersion) ($shell)"
 git --version
 python --version
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 $suites = @('toolchain.regression.ps1', 'installers.regression.ps1', 'uninstallers.regression.ps1', 'unity-scene-context.client.ps1',
-    'unity-serialized-context.ps1', 'unity-dependency-free.ps1', 'unity-vcs-diff.ps1', 'unity-cli-installer.ps1', 'unity-cli-support.ps1', 'unity-pipeline-installer.ps1')
+    'unity-serialized-context.ps1', 'unity-dependency-free.ps1', 'unity-vcs-diff.ps1', 'unity-cli-support.ps1', 'unity-pipeline-installer.ps1')
 $failed = @()
-$suites += 'installer-wizard.regression.ps1'
+$suites += 'unity-portability.ps1'
+if ($IsWindows) { $suites += @('unity-cli-installer.ps1', 'installer-wizard.regression.ps1') }
+else { Write-Host 'Skipping Windows-only automatic CLI installer and desktop wizard suites.' }
 Push-Location $root
 try {
     foreach ($suite in $suites) {

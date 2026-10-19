@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
-  "platforms": ["windows-x64"],
+  "platforms": [
+    "windows-x64",
+    "linux-x64",
+    "osx-arm64"
+  ],
   "minimumPowerShellVersion": "7.6",
   "projectSetup": {
     "kind": "unity",

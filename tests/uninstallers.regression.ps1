@@ -3,8 +3,9 @@
 [CmdletBinding()]
 param()
 
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
-$uninstaller = Join-Path $PSScriptRoot '..\scripts\uninstall-agent-skill.ps1'
+$uninstaller = Join-Path $PSScriptRoot '../scripts/uninstall-agent-skill.ps1'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('uninstaller fixture ' + [guid]::NewGuid().ToString('N'))
 $script:assertions = 0
 
@@ -45,12 +46,12 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 try {
     foreach ($forceRemoval in @($false, $true)) {
         $workspace = Join-Path $testRoot "combined-$forceRemoval"
-        $exclude = Join-Path $workspace '.git\info\exclude'
+        $exclude = Join-Path $workspace '.git/info/exclude'
         New-Item -ItemType Directory -Force -Path (Split-Path $exclude) | Out-Null
         Set-Content -LiteralPath $exclude -Value '# local exclusions', '/keep-local/'
-        $skillRoot = Join-Path $workspace '.agents\skills\fixture-skill'
-        $exporterRoot = Join-Path $workspace 'Assets\Editor\AgentContext'
-        $contextRoot = Join-Path $workspace 'Library\AgentContext'
+        $skillRoot = Join-Path $workspace '.agents/skills/fixture-skill'
+        $exporterRoot = Join-Path $workspace 'Assets/Editor/AgentContext'
+        $contextRoot = Join-Path $workspace 'Library/AgentContext'
         $records = @(
             New-RecordedFiles $skillRoot (Join-Path $skillRoot '.agent-skill-installation.json') $exclude '/.agents/skills/fixture-skill/'
             New-RecordedFiles $exporterRoot (Join-Path $contextRoot '.agent-project-installation.json') $exclude '/Assets/Editor/AgentContext/'
@@ -80,7 +81,7 @@ try {
     }
 
     $allWorkspace = Join-Path $testRoot 'all-providers'
-    $allExclude = Join-Path $allWorkspace '.git\info\exclude'
+    $allExclude = Join-Path $allWorkspace '.git/info/exclude'
     New-Item -ItemType Directory -Force -Path (Split-Path $allExclude) | Out-Null
     Set-Content -LiteralPath $allExclude -Value '/keep-local/'
     $allRecords = @(foreach ($providerDirectory in @('.agents', '.claude')) {
@@ -109,7 +110,7 @@ try {
 finally {
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
     $resolvedTemp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    if ($resolvedTestRoot.StartsWith($resolvedTemp, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
+    if ($resolvedTestRoot.StartsWith($resolvedTemp, (Get-AgentPathComparison)) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
         Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
     }
 }

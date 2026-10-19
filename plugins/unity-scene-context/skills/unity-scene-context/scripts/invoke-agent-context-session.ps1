@@ -30,6 +30,7 @@ param(
     [switch]$AllowLegacyProjectRoot
 )
 
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 if ($QueriesJsonPath -and $PSBoundParameters.ContainsKey('QueriesJson')) { throw 'QueriesJson and QueriesJsonPath are mutually exclusive.' }

@@ -48,12 +48,13 @@ namespace AgentContext.Editor
 
         private static string NormalizeProjectIdentity(string path)
         {
-            return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/').ToLowerInvariant();
+            string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/');
+            return Application.platform == RuntimePlatform.WindowsEditor ? full.ToLowerInvariant() : full;
         }
 
         private static IEnumerable<ContentIdentity> CollectContentIdentities(RequestEnvelope request)
         {
-            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var paths = new HashSet<string>(FilePathComparer);
             RequestQuery query = request == null ? null : request.query;
             bool usesActiveScene = request != null && (request.operation == "sceneIndex" || request.operation == "findObjects" || request.operation == "objectDetails" || request.operation == "referenceSearch" || request.operation == "compareObjects" || (request.operation == "descendantComponents" && (request.query == null || string.IsNullOrEmpty(request.query.assetPath))));
             if (query != null)
@@ -147,7 +148,7 @@ namespace AgentContext.Editor
             RequestLimits l = request.limits ?? new RequestLimits();
             string[] include = GetRequestedProjectionNames(q);
             string[] types = (q.componentTypes ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
-            string[] roots = (q.assetRoots ?? new string[0]).Select(NormalizeAssetPath).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] roots = (q.assetRoots ?? new string[0]).Select(NormalizeAssetPath).Distinct(FilePathComparer).OrderBy(item => item, FilePathComparer).ToArray();
             string[] filters = (q.assetFilters ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
             string[] targetSpecs = (q.targets ?? new ObjectTarget[0]).Select(CanonicalObjectTarget).OrderBy(item => item, StringComparer.Ordinal).ToArray();
             return "schema=" + SchemaVersion + "\noperation=" + (request.operation ?? string.Empty).Trim() + "\n"
@@ -243,7 +244,7 @@ namespace AgentContext.Editor
         private static bool SameOutputPaths(string[] left, string[] right)
         {
             left = left ?? new string[0]; right = right ?? new string[0];
-            return left.Length > 0 && left.Length == right.Length && left.OrderBy(item => item, StringComparer.OrdinalIgnoreCase).SequenceEqual(right.OrderBy(item => item, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+            return left.Length > 0 && left.Length == right.Length && left.OrderBy(item => item, FilePathComparer).SequenceEqual(right.OrderBy(item => item, FilePathComparer), FilePathComparer);
         }
 
         private static ArtifactManifest ReadManifest()
@@ -259,7 +260,7 @@ namespace AgentContext.Editor
         private static ArtifactManifest ReconcileArtifactManifest(ArtifactManifest manifest)
         {
             var entries = (manifest.entries ?? new ArtifactEntry[0]).ToList();
-            var knownResponses = new HashSet<string>(entries.Select(item => item.responsePath ?? string.Empty), StringComparer.OrdinalIgnoreCase);
+            var knownResponses = new HashSet<string>(entries.Select(item => item.responsePath ?? string.Empty), FilePathComparer);
             if (Directory.Exists(GetResponsesDirectory()))
             {
                 foreach (string responsePath in Directory.GetFiles(GetResponsesDirectory(), "*.response.json"))
@@ -274,7 +275,7 @@ namespace AgentContext.Editor
                     catch { }
                 }
             }
-            var knownOutputs = new HashSet<string>(entries.SelectMany(item => item.outputPaths ?? new string[0]), StringComparer.OrdinalIgnoreCase);
+            var knownOutputs = new HashSet<string>(entries.SelectMany(item => item.outputPaths ?? new string[0]), FilePathComparer);
             if (Directory.Exists(GetResultsDirectory()))
             {
                 foreach (string outputPath in Directory.GetFiles(GetResultsDirectory()))
@@ -302,8 +303,8 @@ namespace AgentContext.Editor
             var active = ordered.Where(item => item.status == "active").ToList();
             var retain = active.Concat(ordered.Where(item => item.status != "active" && ParseUtc(item.completedAtUtc) >= cutoff).Take(maxGroups)).Distinct().ToList();
             var remove = ordered.Except(retain).Where(item => item.status != "active").ToList();
-            var retainedPaths = new HashSet<string>(retain.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })), StringComparer.OrdinalIgnoreCase);
-            var candidates = remove.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })).Where(item => !string.IsNullOrEmpty(item) && !retainedPaths.Contains(item) && IsSafeArtifactPath(item)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var retainedPaths = new HashSet<string>(retain.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })), FilePathComparer);
+            var candidates = remove.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })).Where(item => !string.IsNullOrEmpty(item) && !retainedPaths.Contains(item) && IsSafeArtifactPath(item)).Distinct(FilePathComparer).ToList();
             foreach (string directory in new[] { GetRequestsDirectory(), GetResponsesDirectory(), GetResultsDirectory() })
             {
                 if (!Directory.Exists(directory)) continue;
@@ -312,15 +313,18 @@ namespace AgentContext.Editor
             if (Directory.Exists(GetRequestsDirectory())) candidates.AddRange(Directory.GetFiles(GetRequestsDirectory(), "*.request.json").Where(path => File.GetCreationTimeUtc(path) < cutoff && IsSafeArtifactPath(path)));
             if (!options.dryRun)
             {
-                foreach (string path in candidates.Distinct(StringComparer.OrdinalIgnoreCase)) if (IsSafeArtifactPath(path) && File.Exists(path)) File.Delete(path);
+                foreach (string path in candidates.Distinct(FilePathComparer)) if (IsSafeArtifactPath(path) && File.Exists(path)) File.Delete(path);
                 manifest.entries = retain.ToArray(); manifest.updatedAtUtc = DateTime.UtcNow.ToString("o"); AtomicWriteJson(GetManifestPath(), manifest, true);
             }
-            var result = new ArtifactMaintenanceResult { schemaVersion = SchemaVersion, dryRun = options.dryRun, retentionDays = days, maxRequestGroups = maxGroups, retainedGroups = retain.Count, removedGroups = remove.Count, candidatePaths = candidates.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray() };
+            var result = new ArtifactMaintenanceResult { schemaVersion = SchemaVersion, dryRun = options.dryRun, retentionDays = days, maxRequestGroups = maxGroups, retainedGroups = retain.Count, removedGroups = remove.Count, candidatePaths = candidates.Distinct(FilePathComparer).OrderBy(item => item, FilePathComparer).ToArray() };
             string resultPath = RegisterResult(context, "artifact-maintenance.json"); AtomicWriteJson(resultPath, result, true);
             context.response.counts.scanned = ordered.Count; context.response.counts.matched = remove.Count; context.response.counts.returned = result.candidatePaths.Length;
         }
 
         private static DateTime ParseUtc(string value) { DateTime parsed; return DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out parsed) ? parsed.ToUniversalTime() : DateTime.MinValue; }
+
+        private static StringComparison FilePathComparison { get { return Application.platform == RuntimePlatform.WindowsEditor ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal; } }
+        private static StringComparer FilePathComparer { get { return Application.platform == RuntimePlatform.WindowsEditor ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal; } }
 
         private static bool IsSafeArtifactPath(string path)
         {
@@ -330,12 +334,12 @@ namespace AgentContext.Editor
                 string full = Path.GetFullPath(path);
                 string context = Path.GetFullPath(GetContextDirectory()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string[] allowed = { Path.GetFullPath(GetRequestsDirectory()), Path.GetFullPath(GetResponsesDirectory()), Path.GetFullPath(GetResultsDirectory()) };
-                if (!allowed.Any(root => full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) return false;
+                if (!allowed.Any(root => full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, FilePathComparison))) return false;
                 string current = context.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 foreach (string part in full.Substring(current.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
                 {
                     current = Path.Combine(current, part);
-                    if (Directory.Exists(current) && (new DirectoryInfo(current).Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                    if ((Directory.Exists(current) || File.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
                 }
                 return true;
             }

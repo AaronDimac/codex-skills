@@ -25,8 +25,10 @@ param(
     [ValidateRange(1,600)][int]$WaitForReadySeconds = 90
 )
 
+Import-Module (Join-Path $PSScriptRoot '../skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
-$installer = Join-Path $PSScriptRoot '..\skills\unity-scene-context\scripts\install-project.ps1'
+if (-not $IsWindows -and $InstallUnityCli) { throw 'Automatic Unity CLI installation is Windows-only. Install the CLI separately and pass -UnityCliPath if needed.' }
+$installer = Join-Path $PSScriptRoot '../skills/unity-scene-context/scripts/install-project.ps1'
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
     throw "The canonical Unity Scene Context project installer is missing: $installer"
 }
@@ -40,5 +42,5 @@ if ($UnityCliPath) { $forward += @('-UnityCliPath', $UnityCliPath) }
 if ($InstallUnityCli) { Write-Warning '-InstallUnityCli is handled by scripts\install-agent-skill.ps1; the project exporter installer never modifies the user-global CLI.' }
 if ($AllowLegacyProjectRoot) { $forward += '-AllowLegacyProjectRoot' }
 if ($WhatIfPreference) { $forward += '-WhatIf' }
-& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -ExecutionPolicy Bypass -File $installer @forward
+& (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $installer @forward
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

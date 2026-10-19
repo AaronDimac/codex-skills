@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 [CmdletBinding()]
 param()
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $root = Split-Path $PSScriptRoot
@@ -49,19 +50,21 @@ try {
             }
         }
     }
+    if ($IsWindows) {
     $oldShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $target = Join-Path $fixture 'must not install'
     $errorText = & $oldShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts/install-agent-skill.ps1') -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $target 2>&1
     Check ($LASTEXITCODE -ne 0 -and ($errorText | Out-String) -match '7\.6|Core') 'Windows PowerShell rejects the installer runtime requirement'
     Check (-not (Test-Path $target)) 'Rejected installer writes no files'
+    } else { Write-Host 'Skipping Windows PowerShell 5.1 rejection check: Windows-only runtime.' }
     $runnerCopy = Join-Path $fixture 'run-regression.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run-regression.ps1') -Destination $runnerCopy
     [IO.File]::WriteAllText((Join-Path $fixture 'toolchain.json'), '{"powershellVersion":"7.6.5"}')
-    $mismatch = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $runnerCopy 2>&1
+    $mismatch = & (Get-AgentPowerShellPath) -NoProfile -File $runnerCopy 2>&1
     Check ($LASTEXITCODE -ne 0 -and ($mismatch | Out-String) -match 'require PowerShell 7\.6\.5') 'Regression runner rejects version drift before testing'
     Write-Host "Toolchain tests passed ($assertions assertions)."
 } finally {
     $full = [IO.Path]::GetFullPath($fixture)
-    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + '\'
-    if ($full.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $full -Recurse -Force }
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($full.StartsWith($temp, (Get-AgentPathComparison))) { Remove-Item -LiteralPath $full -Recurse -Force }
 }

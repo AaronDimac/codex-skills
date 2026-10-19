@@ -13,7 +13,15 @@ Jump to [requirements](#requirements), [installation](#installation), [verificat
 
 ## Requirements
 
-Installation and runtime helpers support **native Windows with PowerShell 7.6+ (Core edition)**. Windows PowerShell 5.1 is unsupported since version 4.0; reinstall older portable skill copies to obtain current helpers.
+Installation and runtime helpers require **PowerShell 7.6+ (Core edition)**. Install PowerShell separately on macOS/Linux and invoke commands with `pwsh`. Windows PowerShell 5.1 is unsupported; reinstall older portable copies to obtain current helpers.
+
+| Platform | Saved asset workflows | Project setup and live queries | Desktop wizard / automatic CLI installation |
+| --- | --- | --- | --- |
+| Windows x64 | Supported | Supported | Supported |
+| Linux x64 | Supported; Ubuntu 24.04 CI target | Experimental | Windows-only |
+| macOS ARM64 | Supported; macOS 15 CI target | Experimental | Windows-only |
+
+Other architectures are unverified. macOS/Linux live support awaits native Unity smoke tests; simulated bridge tests do not establish Editor compatibility. Saved workflows need no additional .NET SDK.
 
 Saved asset workflows run without a Unity Editor, exporter, Unity CLI, or Pipeline. Working-tree inspection also works in non-Git projects; staged, historical, diff, change-summary, and conflict workflows require Git. Live queries require an open local Unity Editor with the exporter installed and activated, but do not require Unity CLI or Pipeline. The API baseline is Unity 2019.4 LTS, but the exporter has only been demonstrated on Unity 6; other versions are best-effort. UnityEvent extraction uses internal serialized property names and degrades to warnings if they differ.
 
@@ -30,9 +38,9 @@ Saved asset workflows run without a Unity Editor, exporter, Unity CLI, or Pipeli
 For saved assets, no Unity Editor or project exporter setup is needed:
 
 ```powershell
-$skillDirectory = '<installed-skill>\scripts'
-$unityProjectRoot = 'C:\src\my-game'
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\invoke-unity-asset-context.ps1" `
+$skillDirectory = '<installed-skill>/scripts'
+$unityProjectRoot = '<absolute-project-path>'
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/invoke-unity-asset-context.ps1" `
   -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity'
 $queryPath = (New-TemporaryFile).FullName
 try {
@@ -40,7 +48,7 @@ try {
   @'
 {"identities":["<fileID-from-discovery>"],"projections":["references","events"]}
 '@ | Set-Content -LiteralPath $queryPath -Encoding utf8NoBOM
-  pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory\invoke-unity-asset-context.ps1" `
+  pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/invoke-unity-asset-context.ps1" `
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Main.unity' -QueryJsonPath $queryPath
 }
 finally { Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue }
@@ -48,7 +56,7 @@ finally { Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContin
 
 The first call discovers saved objects; the focused follow-up reads selected authored references and events. Git is needed only when selecting staged or historical sources or using Git comparison, summary, and conflict helpers. For live Editor state, install the exporter and keep the intended project open; the exporter works without Unity CLI or Pipeline.
 
-The portable installer supports destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. `Agents` is the interoperable directory target. These destination checks do not establish end-to-end behavior in every client version. WSL, cloud-only agents, and remote agents without local Windows Editor access support skill-only installation at most, not Unity setup or queries.
+The portable installer supports destinations for Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, and OpenCode. `Agents` is the interoperable directory target. These destination checks do not establish end-to-end behavior in every client version. Saved workflows require project files and, for VCS operations, local Git access. Live workflows require a native Editor on the same host. WSL-to-Windows and remote Editor bridges are unsupported.
 
 ## Installation
 
@@ -61,43 +69,43 @@ Two paths have different purposes:
 - **`RepoRoot`**: the target repository in which a workspace skill is installed. In GitHub Desktop, right-click its repository name and choose **Copy repo path**.
 - **`UnityProjectRoot`**: the project folder directly containing `Assets`, `Packages`, and `ProjectSettings`. It may be nested inside `RepoRoot`. In Unity Hub, choose **Show in Explorer** and copy the highlighted project's path; the Explorer breadcrumb may identify only its parent folder.
 
-Use absolute paths in the examples, replacing the illustrative `C:\src\...` values with your own. A legacy project without `Packages` requires the explicit `-AllowLegacyProjectRoot` override.
+Replace the absolute-path placeholders with your own paths, for example `/home/me/my-game` on Linux or `/Users/me/my-game` on macOS. Run multiline examples in PowerShell on every platform. A legacy project without `Packages` requires the explicit `-AllowLegacyProjectRoot` override.
 
 ### Codex marketplace plus project setup
 
 Follow the [marketplace installation instructions](../../docs/installation.md#install-through-the-codex-marketplace), then install the exporter from this checkout:
 
 ```powershell
-& '.\plugins\unity-scene-context\skills\unity-scene-context\scripts\install-project.ps1' `
-  -UnityProjectRoot 'C:\src\my-game\UnityProject'
+& './plugins/unity-scene-context/skills/unity-scene-context/scripts/install-project.ps1' `
+  -UnityProjectRoot '<absolute-project-path>'
 ```
 
-The same canonical installer is available at `<installed-skill>\scripts\install-project.ps1` after installation. Marketplace installation supplies the agent instructions; project setup supplies the live Editor exporter. Start a new Codex thread after installing or updating the plugin.
+The same canonical installer is available at `<installed-skill>/scripts/install-project.ps1` after installation. Marketplace installation supplies the agent instructions; project setup supplies the live Editor exporter. Start a new Codex thread after installing or updating the plugin.
 
 ### Combined portable skill and project installation
 
 Install a workspace skill and set up an explicitly selected Unity project:
 
 ```powershell
-.\scripts\install-agent-skill.ps1 `
+./scripts/install-agent-skill.ps1 `
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -RepoRoot 'C:\src\my-game' `
+  -RepoRoot '<absolute-repository-path>' `
   -SetupProject `
-  -UnityProjectRoot 'C:\src\my-game\UnityProject'
+  -UnityProjectRoot '<absolute-project-path>'
 ```
 
 For discovery of a nested project, replace `-UnityProjectRoot` with `-StartPath`:
 
 ```powershell
-.\scripts\install-agent-skill.ps1 `
+./scripts/install-agent-skill.ps1 `
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -RepoRoot 'C:\src\my-game' `
+  -RepoRoot '<absolute-repository-path>' `
   -SetupProject `
-  -StartPath 'C:\src\my-game'
+  -StartPath '<absolute-repository-path>'
 ```
 
 The two root-selection options are mutually exclusive. Without an explicit project root, the search starts from `StartPath`, otherwise workspace `RepoRoot`, otherwise the current directory. It checks ancestors and searches descendants through `SearchDepth` (default 6), skipping generated directories and descendant reparse points. Exactly one matching project is required; if several are found, pass `-UnityProjectRoot`.
@@ -109,7 +117,7 @@ Skill and exporter customization checks run before installation writes. Add `-Wh
 Omit `-SetupProject` and project-specific options. For example, install for Gemini CLI across projects:
 
 ```powershell
-.\scripts\install-agent-skill.ps1 -Name unity-scene-context -Provider Gemini -Scope User
+./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Gemini -Scope User
 ```
 
 Use `-Provider Agents` for the shared interoperable location. Workspace installs require `-Scope Workspace -RepoRoot '<repository-path>'`. Provider-native `gh skill install` is another skill-only route.
@@ -122,15 +130,15 @@ See the canonical [provider destination table](../../docs/installation.md#provid
 
 ### Optional Unity CLI and Pipeline
 
-Neither dependency is installed automatically. The combined installer can install the recommended user-global Unity CLI by adding `-InstallUnityCli`. A compatible or probe-eligible CLI is retained unless `-ReplaceUnityCli` is also supplied; replacement requires both switches. `-UnityCliPath` selects an existing executable.
+Neither dependency is installed automatically. On Windows, the combined installer can install the recommended user-global Unity CLI by adding `-InstallUnityCli`. On macOS/Linux, install the CLI separately and use PATH or `-UnityCliPath`; automatic installation/replacement switches fail before writes or downloads, including under `-WhatIf`. A compatible or probe-eligible CLI is retained unless `-ReplaceUnityCli` is also supplied; replacement requires both switches. `-UnityCliPath` selects an existing executable.
 
-At version 4.2.1, CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13, and targets beta.13 for installation. Newer releases are probed per supported operation; unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use exact snapshots and disposable Git objects without changing refs, permanent objects, the index, or authored files. The Editor schema remains 3.0, but 4.2.1 updates exporter readiness handling: rerun `<installed-skill>\scripts\install-project.ps1 -UnityProjectRoot <project-root>` to update the exporter. Differing customized managed files remain protected; use `-Force` only when you intend to replace them. See [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
+At version 4.3.0, CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13, and targets beta.13 for installation. Newer releases are probed per supported operation; unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use exact snapshots and disposable Git objects without changing refs, permanent objects, the index, or authored files. The Editor schema remains 3.0, and 4.3.0 adds portable helpers and filesystem handling: rerun `<installed-skill>/scripts/install-project.ps1 -UnityProjectRoot <project-root>` to update the exporter. Differing customized managed files remain protected; use `-Force` only when you intend to replace them. See [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
 
 For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to the combined setup command or run the canonical project installer:
 
 ```powershell
-& '.\plugins\unity-scene-context\skills\unity-scene-context\scripts\install-project.ps1' `
-  -UnityProjectRoot 'C:\src\my-game\UnityProject' `
+& './plugins/unity-scene-context/skills/unity-scene-context/scripts/install-project.ps1' `
+  -UnityProjectRoot '<absolute-project-path>' `
   -InstallUnityPipeline
 ```
 
@@ -166,13 +174,13 @@ Project setup excludes the exporter, relevant Unity metadata, and `Library/Agent
 For skill-only removal, use the [shared removal guide](../../docs/installation.md#remove-portable-skills). To also remove recorded exporter files, the workspace removal command is:
 
 ```powershell
-.\scripts\uninstall-agent-skill.ps1 `
+./scripts/uninstall-agent-skill.ps1 `
   -Name unity-scene-context `
   -Provider All `
   -Scope Workspace `
-  -RepoRoot 'C:\src\my-game' `
+  -RepoRoot '<absolute-repository-path>' `
   -RemoveProjectSetup `
-  -UnityProjectRoot 'C:\src\my-game\UnityProject' `
+  -UnityProjectRoot '<absolute-project-path>' `
   -WhatIf
 ```
 
@@ -200,7 +208,7 @@ Repository entry point: [`scripts/install-agent-skill.ps1`](../../scripts/instal
 | `-InstallUnityPipeline` | **Optional** | Switch | Requires `-Name unity-scene-context -SetupProject`; optional Unity 6+ package installation. |
 | `-ReplaceUnityPipeline` | **Optional** | Switch | Requires `-InstallUnityPipeline`; permits replacing an existing dependency. |
 | `-UnityPipelineVersion` | **Optional** | Omitted: latest; exact SemVer when supplied | Requires `-InstallUnityPipeline`; an existing dependency is still retained without replacement opt-in. |
-| `-UnityCliPath` | **Optional** | Omitted: discover `unity.exe` on PATH | Selects an existing executable; multiple PATH matches require an explicit path. Forwarded to project setup when resolved. |
+| `-UnityCliPath` | **Optional** | Omitted: discover `unity.exe` on Windows or `unity` elsewhere on PATH | Selects an existing executable; multiple PATH matches require an explicit path. Forwarded to project setup when resolved. |
 | `-AllowLegacyProjectRoot` | **Optional** | Switch | Requires `-SetupProject`; permits a root without `Packages`. |
 | `-SetupProject` | **Optional** | Switch | Installs the exporter as well as the skill. |
 | `-UnityProjectRoot` | **Optional** | Existing project path | Requires `-SetupProject`; mutually exclusive with `-StartPath`. Bypasses discovery. |

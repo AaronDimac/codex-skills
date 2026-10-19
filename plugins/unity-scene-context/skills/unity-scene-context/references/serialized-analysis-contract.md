@@ -11,10 +11,10 @@ Working-tree asset inspection requires neither Git nor an open Editor, exporter,
 Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
 
 ```powershell
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
+pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
+pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
+pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
+pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
 ```
 
 ## Envelope and values

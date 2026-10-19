@@ -1,5 +1,6 @@
 #requires -Version 7.6
 #requires -PSEdition Core
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 
 function Invoke-ScenePipelineProcess {

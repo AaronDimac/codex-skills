@@ -3,19 +3,20 @@
 [CmdletBinding()]
 param()
 
+Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 $assertions = 0
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('unity-dependency-free-' + [guid]::NewGuid().ToString('N'))
 $controlRoot = Join-Path $testRoot 'control'
 $nonGitRoot = Join-Path $testRoot 'non-git-project'
 $gitRoot = Join-Path $testRoot 'git-project'
-$skillRoot = Join-Path $PSScriptRoot '..\plugins\unity-scene-context\skills\unity-scene-context'
+$skillRoot = Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context'
 $scriptsRoot = Join-Path $skillRoot 'scripts'
-$pwshPath = Join-Path $PSHOME 'pwsh.exe'
-$gitCommand = Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+$pwshPath = Get-AgentPowerShellPath
+$gitCommand = Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $gitPath = $gitCommand.Source
 $gitDirectory = Split-Path -Parent $gitPath
-$systemDirectory = Join-Path $env:SystemRoot 'System32'
+$systemDirectory = if ($IsWindows) { Join-Path $env:SystemRoot 'System32' } else { $null }
 $childRunner = Join-Path $controlRoot 'invoke-helper.ps1'
 
 function Check($Condition, [string]$Message) {
@@ -122,9 +123,9 @@ function Get-GitState([string]$Root) {
 }
 
 function Invoke-ContextHelper([string]$ProjectRoot, [string]$HelperName, [hashtable]$Options, [switch]$WithGit) {
-    $pathParts = @($script:systemDirectory, (Split-Path -Parent $script:pwshPath))
+    $pathParts = @(@($script:systemDirectory, (Split-Path -Parent $script:pwshPath)) | Where-Object { $_ })
     if ($WithGit) { $pathParts += $script:gitDirectory }
-    $controlledPath = $pathParts -join ';'
+    $controlledPath = $pathParts -join [IO.Path]::PathSeparator
     $env:USC_TEST_PROJECT = $ProjectRoot
     $env:USC_TEST_HELPER = $HelperName
     $env:USC_TEST_OPTIONS = ConvertTo-Json -InputObject $Options -Depth 20 -Compress
@@ -197,14 +198,15 @@ try {
     # The child is launched from a neutral directory with a PATH that excludes both Git and Unity CLI.
     @'
 $ErrorActionPreference = 'Stop'
-if (Get-Command unity.exe -CommandType Application -ErrorAction SilentlyContinue) { throw 'Unity CLI unexpectedly visible in the controlled child PATH' }
-$git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+Import-Module (Join-Path $env:USC_TEST_SKILL 'scripts/agent-platform.psm1') -DisableNameChecking
+if (Get-Command $(if ($IsWindows) { 'unity.exe' } else { 'unity' }) -CommandType Application -ErrorAction SilentlyContinue) { throw 'Unity CLI unexpectedly visible in the controlled child PATH' }
+$git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue
 if ($env:USC_TEST_EXPECT_GIT -eq '1' -and -not $git) { throw 'Git fixture expected git.exe in controlled child PATH' }
 if ($env:USC_TEST_EXPECT_GIT -eq '0' -and $git) { throw 'No-Git fixture unexpectedly resolved git.exe' }
 $location = [IO.Path]::GetFullPath((Get-Location).Path).TrimEnd('\', '/')
 $project = [IO.Path]::GetFullPath($env:USC_TEST_PROJECT).TrimEnd('\', '/')
-if ($location.StartsWith($project, [StringComparison]::OrdinalIgnoreCase)) { throw 'Child working directory must remain outside the Unity project' }
-$scriptPath = Join-Path $env:USC_TEST_SKILL ('scripts\' + $env:USC_TEST_HELPER)
+if ($location.StartsWith($project, (Get-AgentPathComparison))) { throw 'Child working directory must remain outside the Unity project' }
+$scriptPath = Join-Path $env:USC_TEST_SKILL ('scripts/' + $env:USC_TEST_HELPER)
 $options = ConvertFrom-Json -InputObject $env:USC_TEST_OPTIONS -AsHashtable
 $options.UnityProjectRoot = $project
 $result = & $scriptPath @options
@@ -335,7 +337,7 @@ finally {
     }
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
     $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    if ($resolvedTestRoot.StartsWith($resolvedTempRoot, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
+    if ($resolvedTestRoot.StartsWith($resolvedTempRoot, (Get-AgentPathComparison)) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
         Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
     }
 }
