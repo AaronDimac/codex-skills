@@ -17,10 +17,12 @@ temporary = Path(os.environ["RUNNER_TEMP"])
 archive = temporary / asset
 urllib.request.urlretrieve(f"{base}/{asset}", archive)
 with urllib.request.urlopen(f"{base}/hashes.sha256") as response:
-    hashes = response.read().decode("utf-8-sig")
+    data = response.read()
+    hashes = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
 matches = re.findall(rf"(?mi)^([a-f0-9]{{64}})\s+\*?{re.escape(asset)}\s*$", hashes)
-if len(matches) != 1 or hashlib.file_digest(archive.open("rb"), "sha256").hexdigest() != matches[0].lower():
-    raise RuntimeError("PowerShell archive checksum mismatch")
+with archive.open("rb") as downloaded:
+    if len(matches) != 1 or hashlib.file_digest(downloaded, "sha256").hexdigest() != matches[0].lower():
+        raise RuntimeError("PowerShell archive checksum mismatch")
 destination = temporary / f"pwsh-{version}"
 destination.mkdir()
 with tarfile.open(archive) as package:

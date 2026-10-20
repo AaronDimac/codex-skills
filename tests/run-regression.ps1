@@ -23,6 +23,8 @@ if ($IsWindows) { $suites += @('unity-cli-installer.ps1', 'installer-wizard.regr
 else { Write-Host 'Skipping Windows-only automatic CLI installer and desktop wizard suites.' }
 Push-Location $root
 try {
+    python (Join-Path $PSScriptRoot 'bootstrap-powershell.tests.py')
+    if ($LASTEXITCODE -ne 0) { $failed += 'PowerShell bootstrap tests' }
     foreach ($suite in $suites) {
         Write-Host "Running $suite"
         & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $suite)

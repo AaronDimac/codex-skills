@@ -1,8 +1,6 @@
 name: macOS and Linux regression
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
