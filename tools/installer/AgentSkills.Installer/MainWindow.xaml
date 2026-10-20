@@ -1,97 +1,97 @@
-<Window x:Class="AgentSkills.Installer.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Agent Skills Installer" Width="1040" Height="800" MinWidth="780" MinHeight="620" FontFamily="Segoe UI" FontSize="14" Background="#F5F7FA" Closing="WindowClosing">
+<Window x:Class="AgentSkills.Installer.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Agent Skills Installer" Width="960" Height="800" MinWidth="720" MinHeight="560" FontFamily="Segoe UI" FontSize="14" Closing="WindowClosing" PreviewKeyDown="WindowKeyDown">
   <DockPanel Margin="24">
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-      <TextBlock Text="Agent Skills Installer" FontSize="28" FontWeight="SemiBold" Foreground="#16253D"/>
-      <TextBlock Text="Install capabilities for your AI clients, and set up their project tools." Margin="0,8,0,12"/>
-      <Border Background="#E4ECF7" Padding="12"><TextBlock x:Name="Status" Text="Choose a source to get started." AutomationProperties.LiveSetting="Polite"/></Border>
+      <TextBlock Text="Agent Skills Installer" FontSize="24" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Status" Text="Checking setup…" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"/>
+      <ProgressBar x:Name="Progress" Height="5" Margin="0,12,0,0" Visibility="Collapsed" IsIndeterminate="True" AutomationProperties.Name="Current operation progress"/>
     </StackPanel>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-        <Button Content="Open data folder" Click="OpenData"/>
+        <Button Content="_Data folder" Click="OpenData"/>
         <Button Content="App updates" Click="AppUpdates"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-        <Button x:Name="BackButton" Content="Back" Click="Back"/>
-        <Button x:Name="NextButton" Content="Next" Click="Next" MinWidth="120" Background="#224F89" Foreground="White"/>
+        <Button x:Name="CancelButton" Content="_Stop after current operation" Click="Cancel" Visibility="Collapsed"/>
+        <Button x:Name="BackButton" Content="_Back" Click="Back"/>
+        <Button x:Name="NextButton" Content="Review changes" Click="Next" MinWidth="120"/>
       </StackPanel>
     </DockPanel>
-    <TabControl x:Name="Steps" SelectionChanged="StepChanged" Background="White" Padding="16">
-      <TabItem Header="1. Capabilities">
+    <TabControl x:Name="Steps" SelectedIndex="0" SelectionChanged="StepChanged" BorderThickness="0">
+      <TabControl.Template><ControlTemplate TargetType="TabControl"><ContentPresenter ContentSource="SelectedContent"/></ControlTemplate></TabControl.Template>
+      <TabItem Header="Setup">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-          <TextBlock Text="Skill source" FontSize="20" FontWeight="SemiBold"/>
-          <TextBlock Text="Use an official release, or select the root of a trusted local checkout. Local sources can run their bundled setup scripts." Margin="0,8"/>
-          <WrapPanel><Button Content="Latest GitHub release" Click="DownloadRelease"/><Button Content="Select local checkout…" Click="SelectSource"/><Button Content="Reload source" Click="ReloadSource"/></WrapPanel>
-          <TextBox x:Name="SourcePath" IsReadOnly="True" AutomationProperties.Name="Selected skill source"/>
-          <Border Background="#FFF3D5" Padding="12" Margin="0,8"><StackPanel>
-            <TextBlock x:Name="PrerequisiteStatus" Text="Checking PowerShell…"/>
-            <WrapPanel><Button Content="Install PowerShell for this user" Click="InstallPowerShell"/><Button Content="Recheck prerequisites" Click="Recheck"/><Button Content="Client setup links" Click="SetupLinks"/></WrapPanel>
-            <TextBlock Text="PowerShell installation downloads the official pinned release, adds it to your user PATH, and requires restarting existing agent apps. AI clients and Unity are installed separately." FontSize="12"/>
-          </StackPanel></Border>
-          <TextBlock Text="Choose capabilities" FontSize="20" FontWeight="SemiBold" Margin="0,16,0,8"/>
-          <ItemsControl x:Name="Skills"><ItemsControl.ItemTemplate><DataTemplate>
-            <Border BorderBrush="#D8E0EB" BorderThickness="1" Padding="12" Margin="0,4"><StackPanel>
-              <CheckBox IsChecked="{Binding Selected}" Content="{Binding Title}" FontSize="16" FontWeight="SemiBold"/>
-              <TextBlock Text="{Binding Description}"/><TextBlock Text="{Binding Installed}" Foreground="#465770" Margin="0,8,0,0"/>
-            </StackPanel></Border>
-          </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-          <TextBlock x:Name="HistoryStatus" Margin="0,12"/>
-          <Button Content="Use a previously selected workspace or project…" Click="SelectHistory" HorizontalAlignment="Left"/>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="2. Clients">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-          <TextBlock Text="Where should the skills be available?" FontSize="20" FontWeight="SemiBold"/>
-          <WrapPanel x:Name="ClientChoices" Margin="0,12"/>
-          <TextBlock Text="Installation scope"/>
-          <ComboBox x:Name="Scope" SelectedIndex="0" SelectionChanged="ScopeChanged"><ComboBoxItem Content="User — across projects"/><ComboBoxItem Content="Workspace — this repository"/></ComboBox>
-          <TextBlock Text="Workspace folder (required for workspace scope)"/>
-          <DockPanel><Button Content="Browse…" DockPanel.Dock="Right" Click="SelectWorkspace"/><TextBox x:Name="WorkspacePath" AutomationProperties.Name="Workspace folder"/></DockPanel>
-          <TextBlock Text="Codex installation route" Margin="0,16,0,0"/>
-          <ComboBox x:Name="CodexRoute" SelectedIndex="0"><ComboBoxItem Content="Marketplace plugin (recommended for user scope)"/><ComboBoxItem Content="Portable skill copy"/></ComboBox>
-          <TextBlock x:Name="CodexStatus" Margin="0,8"/>
-          <TextBlock Text="The review step shows exact destinations and existing versions. Selecting clients does not install the client applications." Margin="0,16"/>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="3. Project setup">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-          <TextBlock Text="Unity Scene Context" FontSize="20" FontWeight="SemiBold"/>
-          <TextBlock Text="Saved asset inspection works with the skill and PowerShell alone. Enable live inspection to query an open local Unity Editor." Margin="0,12"/>
-          <CheckBox x:Name="LiveInspection" Content="Enable live Unity inspection (install the project exporter)"/>
-          <TextBlock Text="Unity project folder — directly contains Assets, Packages, and ProjectSettings"/>
-          <DockPanel><Button Content="Browse…" DockPanel.Dock="Right" Click="SelectProject"/><TextBox x:Name="ProjectPath" AutomationProperties.Name="Unity project folder"/></DockPanel>
-          <Expander x:Name="DiagnosticsExpander" Header="Optional enhanced diagnostics" Margin="0,16"><StackPanel Margin="12">
-            <CheckBox x:Name="InstallCli" Content="Install Unity CLI if missing (retain existing CLI by default)"/>
-            <CheckBox x:Name="ReplaceCli" Content="Replace the existing Unity CLI with the recommended version"/>
-            <TextBlock Text="Existing Unity CLI executable (optional)"/>
-            <DockPanel><Button Content="Browse…" DockPanel.Dock="Right" Click="SelectCli"/><TextBox x:Name="CliPath" AutomationProperties.Name="Existing Unity CLI executable"/></DockPanel>
-            <CheckBox x:Name="InstallPipeline" Content="Install the optional Unity Pipeline package (Unity 6+)"/>
-            <CheckBox x:Name="ReplacePipeline" Content="Replace an existing Pipeline dependency"/>
-            <TextBlock Text="Pipeline version (blank uses the package installer's latest target)"/>
-            <TextBox x:Name="PipelineVersion" AutomationProperties.Name="Optional Pipeline version"/>
+          <Expander Header="Change skill source" Margin="0,0,0,12"><StackPanel>
+            <TextBlock Text="Use the included verified bundle or a trusted checkout. Local sources run their bundled scripts."/>
+            <WrapPanel><Button Content="Latest release" Click="DownloadRelease"/><Button Content="Select checkout…" Click="SelectSource"/><Button Content="Reload" Click="ReloadSource"/></WrapPanel>
+            <TextBox x:Name="SourcePath" IsReadOnly="True" AutomationProperties.Name="Selected skill source"/>
           </StackPanel></Expander>
-          <TextBlock Text="Project setup can trigger imports and compilation. Finish other agent or manual operations against this project before installing. The wizard does not launch or save your Unity Editor." Margin="0,12"/>
-          <Button Content="Verify existing project setup" Click="Verify" HorizontalAlignment="Left"/>
+          <Label Content="_Repository folder" Target="{Binding ElementName=WorkspacePath}"/>
+          <DockPanel><Button Content="_Browse…" DockPanel.Dock="Right" Click="SelectWorkspace"/><TextBox x:Name="WorkspacePath" AutomationProperties.Name="Repository folder" TextChanged="RepositoryChanged"/></DockPanel>
+          <TextBlock x:Name="DiscoveryStatus" AutomationProperties.LiveSetting="Polite"/>
+          <ComboBox x:Name="ProjectCandidates" Visibility="Collapsed" DisplayMemberPath="Label" SelectionChanged="ProjectSelected" AutomationProperties.Name="Choose Unity project"/>
+          <TextBlock Text="Unity project"/>
+          <TextBox x:Name="ProjectPath" IsReadOnly="True" AutomationProperties.Name="Discovered Unity project"/>
+          <Expander x:Name="ProjectRecovery" Header="Choose a project or scan again"><StackPanel>          <WrapPanel><Button Content="Scan repository" Click="ScanRepository"/><Button Content="Choose project folder…" Click="SelectProject"/></WrapPanel>
+          <TextBlock x:Name="HistoryStatus" FontSize="12"/>
+          <Button Content="Previously selected repository…" Click="SelectHistory" HorizontalAlignment="Left"/>
+</StackPanel></Expander>
+          <StackPanel x:Name="UnitySettings" Margin="0,16,0,0">
+            <Label Content="Unity Scene Context _setup" Target="{Binding ElementName=SetupMode}" FontSize="20" FontWeight="SemiBold"/>
+            <ComboBox x:Name="SetupMode" SelectedIndex="0" SelectionChanged="SetupChanged" AutomationProperties.Name="Setup mode"><ComboBoxItem Content="Recommended Setup"/><ComboBoxItem Content="Advanced Setup"/></ComboBox>
+            <TextBlock Text="Recommended: live Unity inspection with Unity CLI diagnostics and Pipeline integration. Current components are kept; older supported installations are updated." Margin="0,8"/>
+            <Button x:Name="CoreSetupButton" Visibility="Collapsed" Content="Use core setup for an older Unity project" Click="UseCoreSetup" HorizontalAlignment="Left"/>
+            <StackPanel x:Name="AdvancedSettings" Visibility="Collapsed" Margin="12,0,0,0">
+              <CheckBox x:Name="LiveInspection" IsChecked="True" Content="Live Unity inspection — install the project exporter" Checked="SetupChanged" Unchecked="SetupChanged"/>
+              <CheckBox x:Name="InstallCli" IsChecked="True" Content="Unity CLI diagnostics — supplemental diagnostics and recovery" Checked="SetupChanged" Unchecked="SetupChanged"/>
+              <CheckBox x:Name="InstallPipeline" IsChecked="True" Content="Pipeline integration — readiness and console diagnostics (Unity 6+)"/>
+              <Expander Header="Resolve an existing CLI or package"><StackPanel Margin="12">
+                <TextBlock Text="Locate a CLI if automatic detection is ambiguous or fails."/>
+                <DockPanel><Button Content="Locate CLI…" DockPanel.Dock="Right" Click="SelectCli"/><TextBox x:Name="CliPath" AutomationProperties.Name="Existing Unity CLI executable"/></DockPanel>
+                <CheckBox x:Name="RepairCli" Content="Repair the identified user-global CLI with the reviewed version" Visibility="Collapsed"/>
+                <CheckBox x:Name="UseReviewedPipeline" Content="Use the reviewed registry package instead of a newer or custom Pipeline dependency" Visibility="Collapsed"/>
+              </StackPanel></Expander>
+            </StackPanel>
+          </StackPanel>
+          <TextBlock Text="Make skills available to these clients (client apps are installed separately)." Margin="0,12,0,0"/>
+          <WrapPanel x:Name="ClientChoices"/>
+          <Expander Header="Choose capabilities" Margin="0,12"><StackPanel>          <ItemsControl x:Name="Skills"><ItemsControl.ItemTemplate><DataTemplate>
+            <StackPanel Margin="0,4"><CheckBox IsChecked="{Binding Selected}" Content="{Binding Title}" Checked="CapabilityChanged" Unchecked="CapabilityChanged" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}"/><TextBlock Text="{Binding Installed}" FontSize="12"/></StackPanel>
+          </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+</StackPanel></Expander>
+          <Expander Header="Advanced client installation" Margin="0,12"><StackPanel>          <Label Content="Installation _scope" Target="{Binding ElementName=Scope}"/>
+          <ComboBox x:Name="Scope" SelectedIndex="0" SelectionChanged="ScopeChanged" AutomationProperties.Name="Installation scope"><ComboBoxItem Content="User — across projects"/><ComboBoxItem Content="Workspace — this repository"/></ComboBox>
+
+            <Label Content="Codex installation _route" Target="{Binding ElementName=CodexRoute}"/>
+            <ComboBox x:Name="CodexRoute" SelectedIndex="0" AutomationProperties.Name="Codex installation route"><ComboBoxItem Content="Marketplace plugin (recommended for user scope)"/><ComboBoxItem Content="Portable skill copy"/></ComboBox>
+            <TextBlock x:Name="CodexStatus"/>
+          </StackPanel></Expander>
+          <TextBlock x:Name="PrerequisiteStatus" AutomationProperties.LiveSetting="Polite"/>
+          <WrapPanel><Button x:Name="PowerShellButton" Content="Install PowerShell for this user" Click="InstallPowerShell"/><Button Content="Recheck prerequisites" Click="Recheck"/><Button Content="Client setup links" Click="SetupLinks"/></WrapPanel>
         </StackPanel></ScrollViewer>
       </TabItem>
-      <TabItem Header="4. Review">
-        <DockPanel>
+      <TabItem Header="Review">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><DockPanel>
           <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="Review changes before installing" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Text="Review setup" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock x:Name="ReviewLocations" Margin="0,8"/>
+            <TextBlock x:Name="ReviewSummary" Margin="0,8" AutomationProperties.Name="Planned component actions"/>
+            <TextBlock x:Name="ReviewWarning" Margin="0,8" AutomationProperties.LiveSetting="Polite"/>
+            <CheckBox x:Name="ApproveConflicts" Content="Replace the customized files listed in details; back them up first" Visibility="Collapsed"/>
+            <CheckBox x:Name="ApproveMarketplace" Content="Replace the marketplace registration shown in details" Visibility="Collapsed"/>
+            <CheckBox x:Name="ApproveDependencies" Content="Approve the dependency replacements listed above" Visibility="Collapsed"/>
             <WrapPanel><Button Content="Refresh plan" Click="Review"/><Button Content="Open source folder" Click="OpenSource"/></WrapPanel>
-            <CheckBox x:Name="ApproveConflicts" Content="Replace the customized files listed below; back them up first"/>
-            <CheckBox x:Name="ApproveMarketplace" Content="Replace the marketplace registration listed below with this source"/>
           </StackPanel>
-          <TextBox x:Name="ReviewText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" AutomationProperties.Name="Installation plan"/>
-        </DockPanel>
+          <Expander Header="File changes and technical details"><TextBox x:Name="ReviewText" MaxHeight="280" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Installation plan details"/></Expander>
+        </DockPanel></ScrollViewer>
       </TabItem>
-      <TabItem Header="5. Results">
+      <TabItem Header="Results">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="Installation progress and results" FontSize="20" FontWeight="SemiBold"/>
-            <ProgressBar x:Name="Progress" Height="6" Margin="0,12" Visibility="Collapsed" IsIndeterminate="True"/>
-            <WrapPanel><Button x:Name="CancelButton" Content="Stop after current operation" Click="Cancel" IsEnabled="False"/><Button Content="Retry / review remaining setup" Click="Retry"/><Button Content="Open diagnostic log" Click="OpenLog"/><Button Content="Verify setup" Click="Verify"/></WrapPanel>
+            <TextBlock Text="Setup progress and results" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock x:Name="OutcomeSummary" Margin="0,12" AutomationProperties.LiveSetting="Polite"/>
+            <WrapPanel><Button x:Name="RetryButton" Content="Retry remaining setup" Click="Retry"/><Button x:Name="VerifyButton" Content="Verify setup" Click="Verify"/><Button Content="Open diagnostic log" Click="OpenLog"/></WrapPanel>
           </StackPanel>
-          <TextBox x:Name="ResultText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" AutomationProperties.Name="Installation results"/>
+          <Expander Header="Operation details"><TextBox x:Name="ResultText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Installation details"/></Expander>
         </DockPanel>
       </TabItem>
     </TabControl>

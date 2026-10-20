@@ -77,39 +77,12 @@ function Get-WorkspaceExclude([string]$Workspace) {
 }
 function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
 function Read-Json([string]$Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json }
-function Resolve-UnityCli([string]$ExplicitPath) {
-    if ($ExplicitPath) {
-        if (-not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) { throw "UnityCliPath does not identify a file: $ExplicitPath" }
-        return FullPath ((Resolve-Path -LiteralPath $ExplicitPath).Path)
-    }
-    $matches = @(Get-Command $(if ($IsWindows) { 'unity.exe' } else { 'unity' }) -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
-    if ($matches.Count -gt 1) { throw "More than one Unity CLI executable is on PATH. Pass -UnityCliPath explicitly. Candidates: $($matches -join ', ')" }
-    if ($matches.Count -eq 1) { return FullPath $matches[0] }
-    return $null
-}
 function Get-UnityCliState($Package) {
     $contractPath = Join-Path $Package.Source 'references/unity-cli-dependency.json'
     if (-not (Test-Path -LiteralPath $contractPath -PathType Leaf)) { return $null }
-    $contract = Read-Json $contractPath
-    $path = $null
-    $detected = $null
-    $detectionError = $null
-    try { $path = Resolve-UnityCli $UnityCliPath }
-    catch { $detectionError = $_.Exception.Message }
-    if ($path) {
-        try {
-            Import-Module (Join-Path $Package.Source 'scripts/unity-cli-support.psm1') -Force -DisableNameChecking
-            $versionRun=Invoke-SceneCliProcess $path @('--version') (Get-Location).Path
-            $output=$versionRun.Text.Trim()
-            if ($versionRun.ExitCode -ne 0 -or -not $output) { throw "version command exited with code $($versionRun.ExitCode)" }
-            $detected = $output
-        }
-        catch { $detectionError = "Could not run Unity CLI at $path. Check access permissions, elevation policy, PATH, and executable conflicts. $($_.Exception.Message)" }
-    }
-    Import-Module (Join-Path $Package.Source 'scripts/unity-cli-support.psm1') -Force -DisableNameChecking
-    $classification = Get-SceneCliVersionClass $detected $contract
-    $compatible = $classification -in @('tested','newerUntested')
-    [pscustomobject]@{ Contract=$contract; Path=$path; DetectedVersion=$detected; DetectionError=$detectionError; Compatible=$compatible; Classification=$classification }
+    Import-Module (Join-Path $Package.Source 'scripts/unity-setup.psm1') -Force -DisableNameChecking
+    $state = Get-SceneSetupCli -UnityCliPath $UnityCliPath
+    [pscustomobject]@{Contract=(Read-Json $contractPath);Path=$state.path;DetectedVersion=$state.version;DetectionError=if($state.state -eq 'undetectable'){$state.message}else{$null};Compatible=($state.classification -in @('tested','newerUntested') -and $state.state -ne 'undetectable');Classification=$state.classification}
 }
 function Install-RequiredUnityCli($State,$Package) {
     $required = [string]$State.Contract.requiredVersion
@@ -117,18 +90,10 @@ function Install-RequiredUnityCli($State,$Package) {
     $installAdvice = if ($IsWindows) { 'Use -InstallUnityCli for unavailable/unsupported versions, or -InstallUnityCli -ReplaceUnityCli for explicit replacement.' } else { 'Install Unity CLI separately and use PATH or -UnityCliPath; automatic CLI installation is Windows-only.' }
     Write-Warning "Unity Scene Context $($Package.PluginVersion) recommends Unity CLI $required as the installation target.`nThe installed Unity CLI is $detected.`nUntested newer versions are probed at runtime. $installAdvice"
     if (-not $InstallUnityCli) { return $State }
-    $installerUrl = [string]$State.Contract.officialInstallerUrl
     if (-not $PSCmdlet.ShouldProcess("user-global Unity CLI ($required)", "Download the official SHA-256-verifying installer and install or replace unity.exe")) { return $State }
-    Write-Host "Unity Scene Context will now modify the user-global Unity CLI installation. Recommended installation target: $required; channel: $($State.Contract.requiredChannel)."
-    $temporary = Join-Path ([IO.Path]::GetTempPath()) ("unity-cli-installer-{0}.ps1" -f [Guid]::NewGuid().ToString('N'))
-    try {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $installerUrl -OutFile $temporary }
-        catch { throw "Could not download the official Unity CLI installer. Check network/proxy access: $($_.Exception.Message)" }
-        & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $required -Channel ([string]$State.Contract.requiredChannel)
-        if ($LASTEXITCODE -ne 0) { throw "Unity CLI installer exited with code $LASTEXITCODE. Check permission/access-denied output; elevation is not assumed." }
-    }
-    finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
-    $newPath = if ($UnityCliPath) { $UnityCliPath } else { Join-Path $env:LOCALAPPDATA 'Unity\bin\unity.exe' }
+    Import-Module (Join-Path $Package.Source 'scripts/unity-setup.psm1') -Force -DisableNameChecking
+    $script:UnityCliPath = Install-SceneSetupCli
+    $newPath = $script:UnityCliPath
     $updated = Get-UnityCliState $Package
     if (-not $updated.Path -and (Test-Path -LiteralPath $newPath -PathType Leaf)) {
         $script:UnityCliPath = $newPath
@@ -169,9 +134,10 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
     foreach ($file in Get-SourceFiles $Source) {
         $relative = Get-Relative $Source $file.FullName; $target = Get-AgentContainedPath $Destination $relative
         New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
-        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+        if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash $file.FullName).Hash -ne (Get-FileHash $target).Hash) { Copy-Item -LiteralPath $file.FullName -Destination $target -Force }
         $managed += [pscustomobject]@{ path=$relative.Replace('\','/'); sha256=(Get-FileHash $target -Algorithm SHA256).Hash }
     }
+    $old = $null
     $oldMetadataPath = Join-Path $Destination '.agent-skill-installation.json'
     if (Test-Path -LiteralPath $oldMetadataPath -PathType Leaf) {
         $old = Read-Json $oldMetadataPath
@@ -184,7 +150,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
             }
         }
     }
-    $addedExcludeEntries = @()
+    $addedExcludeEntries = @($old.addedExcludeEntries | Where-Object { $_ })
     $excludePath = $null
     if ($WorkspaceExclude) {
         $relativeDestination = Get-Relative $WorkspaceExclude.GitRoot $Destination
@@ -201,7 +167,10 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
         }
     }
     $metadata = [ordered]@{ schemaVersion='3.0'; skillName=$Name; pluginName=$Package.PluginName; pluginVersion=$Package.PluginVersion; repository=$Package.Repository; sourcePath="plugins/$($Package.PluginName)/skills/$Name"; managedFiles=$managed; excludePath=$excludePath; addedExcludeEntries=$addedExcludeEntries; unityCliRequiredVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliRecommendedVersion=if($script:unityCliState){[string]$script:unityCliState.Contract.requiredVersion}else{$null}; unityCliClassification=if($script:unityCliState){[string]$script:unityCliState.Classification}else{$null}; unityCliOperationsValidated=$false; unityCliDetectedVersion=if($script:unityCliState){[string]$script:unityCliState.DetectedVersion}else{$null}; unityCliPath=if($script:unityCliState){[string]$script:unityCliState.Path}else{$null}; unityCliDetectionError=if($script:unityCliState){[string]$script:unityCliState.DetectionError}else{$null} }
-    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Destination '.agent-skill-installation.json') -Encoding UTF8
+    $json = $metadata | ConvertTo-Json -Depth 10
+    if (-not (Test-Path -LiteralPath $oldMetadataPath) -or [IO.File]::ReadAllText($oldMetadataPath).TrimEnd() -cne $json.TrimEnd()) {
+        [IO.File]::WriteAllText($oldMetadataPath, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+    }
 }
 function Resolve-Project([string]$Explicit,[string]$Start,[string]$Repo,[int]$Depth) {
     if ($Explicit) {

@@ -5,10 +5,16 @@ param(
     [string]$UnityProjectRoot,
     [string]$StartPath = (Get-Location).Path,
     [ValidateRange(0,12)][int]$SearchDepth = 6,
-    [switch]$AllowLegacyProjectRoot
+    [switch]$AllowLegacyProjectRoot,
+    [switch]$RepositoryOnly
 )
 Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
+if ($RepositoryOnly) {
+    Import-Module (Join-Path $PSScriptRoot 'unity-project-discovery.psm1') -Force -DisableNameChecking
+    Find-SceneRepositoryProjects -RepositoryRoot $StartPath -SearchDepth $SearchDepth
+    exit 0
+}
 function FullPath([string]$p){(ConvertTo-AgentFullPath $p)}
 function IsProject([string]$p){$required=@('Assets','ProjectSettings');if(-not $AllowLegacyProjectRoot){$required+='Packages'};foreach($name in $required){if(-not(Test-Path -LiteralPath (Join-Path $p $name) -PathType Container)){return $false}};return $true}
 function RootRequirements(){if($AllowLegacyProjectRoot){'Assets, ProjectSettings (legacy override; Packages is absent)'}else{'Assets, Packages, and ProjectSettings'}}

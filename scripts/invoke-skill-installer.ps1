@@ -2,9 +2,10 @@
 #requires -PSEdition Core
 <## Version-1 NDJSON adapter. The final record has type=result; preceding records are progress/log. #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('inspect','plan','apply','verify')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('inspect','discover','plan','apply','verify')][string]$Action,
     [Parameter(Mandatory)][string]$RequestPath)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Import-Module (Join-Path $PSScriptRoot 'agent-skill-installation.psm1') -Force
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $completed = [Collections.Generic.List[object]]::new()
@@ -75,6 +76,27 @@ function Get-Catalog {
     }
 }
 function New-Plan($Request, $Catalog) {
+    $Request = $Request.Clone()
+    $modern = $Request.schemaVersion -eq 2
+    if ($modern) {
+        if ($Request.setupMode -notin @('recommended','advanced')) { throw 'Choose Recommended or Advanced Setup.' }
+        $unitySelected = 'unity-scene-context' -in $Request.skills
+        $Request.setupProject = $unitySelected -and ($Request.setupMode -eq 'recommended' -or $Request.setupProject)
+        $Request.installUnityCli = $Request.setupProject -and ($Request.setupMode -eq 'recommended' -or $Request.manageUnityCli)
+        $Request.installUnityPipeline = $Request.setupProject -and ($Request.setupMode -eq 'recommended' -or $Request.manageUnityPipeline)
+        if ($Request.installUnityPipeline -and -not $Request.installUnityCli) { throw 'Pipeline integration requires Unity CLI diagnostics.' }
+        if ($Request.setupProject) {
+            Assert-AgentPlainPath $Request.repoRoot
+            if (-not (Test-Path -LiteralPath $Request.repoRoot -PathType Container)) { throw 'Select an existing repository folder.' }
+            $repo = [IO.Path]::GetFullPath($Request.repoRoot).TrimEnd('\','/')
+            $project = [IO.Path]::GetFullPath($Request.unityProjectRoot).TrimEnd('\','/')
+            if ($project -ne $repo -and -not $project.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'The Unity project must be inside the selected repository.' }
+            Assert-AgentPlainPath $project
+            $skillRoot = @($Catalog | Where-Object name -eq 'unity-scene-context')[0].source
+            Import-Module (Join-Path $skillRoot 'scripts/unity-project-discovery.psm1') -Force -DisableNameChecking
+            if (-not (Get-SceneProjectCandidate $project)) { throw 'Select a valid Unity project inside the repository.' }
+        }
+    }
     if ($Request.scope -notin @('User','Workspace')) { throw 'Scope must be User or Workspace.' }
     if (-not @($Request.skills).Count -or -not @($Request.providers).Count) { throw 'Choose at least one skill and one client.' }
     if ($Request.codexRoute -notin @('marketplace','portable')) { throw 'Choose marketplace or portable for Codex.' }
@@ -127,7 +149,34 @@ function New-Plan($Request, $Catalog) {
             if($Request.unityPipelineVersion){$previewParameters.UnityPipelineVersion=$Request.unityPipelineVersion}
             $preview=Invoke-Child (Get-AgentContainedPath $skill.pluginRoot $setup.script) $previewParameters @() 30
             if($preview.exitCode){throw "Project preflight failed: $($preview.output)$($preview.error)"}
-            if ($Request.installUnityCli) {
+            $cliState=$null; $pipelineState=$null
+            if ($modern) {
+                Import-Module (Join-Path $skill.source 'scripts/unity-cli-support.psm1') -DisableNameChecking
+                Import-Module (Join-Path $skill.source 'scripts/unity-setup.psm1') -Force -DisableNameChecking
+                if ($Request.installUnityCli) {
+                    $cliState=Get-SceneSetupCli -UnityCliPath $Request.unityCliPath -Project $project -CheckCommands -IncludeStandardInstallation
+                    $standard=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'))
+                    if ($cliState.action -eq 'update' -and $cliState.path -ne $standard) {
+                        $cliState.action='resolve';$cliState.message='The CLI is outside the user-global installation. Update it externally, then recheck, or locate a supported CLI.'
+                    }
+                    $requiresApproval=$cliState.state -eq 'incompatible' -and $cliState.path -eq $standard
+                    $repairAvailable=$cliState.state -eq 'undetectable' -and $cliState.path -eq $standard -and $cliState.classification -in @('tested','newerUntested')
+                    if($repairAvailable -and $Request.repairUnityCli){$requiresApproval=$true}
+                    $ops.Add([ordered]@{kind='unityCli';name=$name;destination=if($cliState.path){$cliState.path}else{'User-global Unity CLI'};path=$cliState.path;installedVersion=$cliState.version;version=(Get-SceneCliContract).requiredVersion;contract=$contract;replace=($cliState.action -eq 'update' -or $requiresApproval);requiresApproval=$requiresApproval;state=$cliState.state;action=if($requiresApproval){'replace'}else{$cliState.action};message=$cliState.message;observation=$cliState;files=@()})
+                    $ops[$ops.Count-1].repairAvailable=$repairAvailable
+                }
+                if ($Request.installUnityPipeline) {
+                    $pipelineState=Get-SceneSetupPipeline $project
+                    $Request.installUnityPipeline=$pipelineState.action -in @('install','update')
+                    $Request.replaceUnityPipeline=$pipelineState.action -eq 'update'
+                    $Request.unityPipelineVersion=$pipelineState.target
+                    if ($Request.useReviewedPipeline -and $pipelineState.state -in @('newer','custom')) {
+                        $Request.installUnityPipeline=$true;$Request.replaceUnityPipeline=$true
+                        $pipelineState.action='replace'
+                    }
+                    if (-not $Request.installUnityPipeline) { $Request.Remove('unityPipelineVersion') }
+                }
+            } elseif ($Request.installUnityCli) {
                 $cliPath=[string]$Request.unityCliPath
                 if (-not $cliPath) {
                     $matches=@(Get-Command unity.exe -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
@@ -139,7 +188,7 @@ function New-Plan($Request, $Catalog) {
                 $dependency=Get-Content -Raw -LiteralPath $contract | ConvertFrom-Json
                 $ops.Add([ordered]@{kind='unityCli';name=$name;destination=if($cliPath){$cliPath}else{'User-global Unity CLI'};path=$cliPath;installedVersion=$cliVersion;version=$dependency.requiredVersion;contract=$contract;replace=[bool]$Request.replaceUnityCli;files=@()})
             }
-            $ops.Add([ordered]@{kind='project';name=$name;destination=$destination;project=$project;script=(Get-AgentContainedPath $skill.pluginRoot $setup.script);metadataPath=$metadataPath;metadataHash=(Get-AgentHash $metadataPath);excludePath=$projectExclude;excludeHash=if($projectExclude){Get-AgentHash $projectExclude}else{$null};packageManifestHash=(Get-AgentHash (Join-Path $project 'Packages/manifest.json'));installPipeline=[bool]$Request.installUnityPipeline;replacePipeline=[bool]$Request.replaceUnityPipeline;pipelineVersion=[string]$Request.unityPipelineVersion;files=$files})
+            $ops.Add([ordered]@{kind='project';name=$name;destination=$destination;project=$project;script=(Get-AgentContainedPath $skill.pluginRoot $setup.script);metadataPath=$metadataPath;metadataHash=(Get-AgentHash $metadataPath);excludePath=$projectExclude;excludeHash=if($projectExclude){Get-AgentHash $projectExclude}else{$null};packageManifestHash=(Get-AgentHash (Join-Path $project 'Packages/manifest.json'));packageLockHash=(Get-AgentHash (Join-Path $project 'Packages/packages-lock.json'));pipeline=$pipelineState;installPipeline=[bool]$Request.installUnityPipeline;replacePipeline=[bool]$Request.replaceUnityPipeline;pipelineVersion=[string]$Request.unityPipelineVersion;files=$files})
         }
     }
     if (($Request.installUnityCli -or $Request.installUnityPipeline -or $Request.unityPipelineVersion) -and -not $Request.setupProject) { throw 'Unity diagnostics options require live project setup.' }
@@ -160,7 +209,28 @@ function New-Plan($Request, $Catalog) {
             if(Test-Path -LiteralPath $portable){$warnings.Add("A portable Codex skill also exists at $portable. Installing a marketplace plugin may expose duplicate skills.")}
         }
     }
-    $plan=[ordered]@{operations=@($ops.ToArray());warnings=@($warnings.ToArray());sourceRoot=$root}
+    if ($modern) {
+        foreach ($op in $ops) {
+            if ($op.kind -eq 'marketplace') {
+                $enabled=@($codex.installed | Where-Object { $_.name -eq $op.plugin -and $_.marketplaceName -eq $op.marketplace -and $_.version -eq $op.version -and $_.enabled }).Count -eq 1
+                $op.action=if($op.registered -and -not $op.collision -and $enabled){'keep'}else{'install'}
+            } elseif ($op.kind -in @('portable','project')) {
+                $unchanged=@($op.files | Where-Object state -ne same).Count -eq 0
+                $metadataCurrent=$op.metadataHash -and ($op.kind -eq 'project' -or $op.installedVersion -eq $op.version)
+                $excludeReady=$true
+                if($op.excludePath -and $metadataCurrent){
+                    $metadata=Get-Content -Raw -LiteralPath $op.metadataPath | ConvertFrom-Json
+                    $entries=if($op.kind -eq 'project'){@($metadata.excludeEntries)}else{@($metadata.addedExcludeEntries)}
+                    $existing=if(Test-Path -LiteralPath $op.excludePath){@(Get-Content -LiteralPath $op.excludePath)}else{@()}
+                    $excludeReady=@($entries | Where-Object { $_ -notin $existing }).Count -eq 0
+                }
+                $op.action=if($unchanged -and $metadataCurrent -and $excludeReady -and -not $op.installPipeline){'keep'}else{'install'}
+                if($op.kind -eq 'project' -and $op.pipeline -and $op.pipeline.action -eq 'resolve'){$op.blocker=$op.pipeline.message}
+                if($op.kind -eq 'project' -and $op.pipeline -and $op.pipeline.action -eq 'replace'){$op.requiresApproval=$true}
+            }
+        }
+    }
+    $plan=[ordered]@{schemaVersion=if($modern){2}else{1};operations=@($ops.ToArray());warnings=@($warnings.ToArray());sourceRoot=$root}
     $token=Hash-Text (($plan | ConvertTo-Json -Depth 40 -Compress) + ($sourceFiles | ConvertTo-Json -Depth 10 -Compress) + ($Request | Select-Object scope,repoRoot,unityCliPath | ConvertTo-Json -Compress))
     $plan.planId=$token
     $plan
@@ -180,18 +250,49 @@ function Backup-Operation($Operation, [string]$BackupRoot) {
     }
 }
 function Get-Verification($Operation) {
+    if($Operation.kind -eq 'unityCli') {
+        Import-Module (Join-Path (Split-Path (Split-Path $Operation.contract)) 'scripts/unity-setup.psm1') -Force -DisableNameChecking
+        $path=if($request.unityCliPath){$request.unityCliPath}elseif($Operation.path){$Operation.path}else{Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'}
+        $state=Get-SceneSetupCli -UnityCliPath $path -CheckCommands -IncludeStandardInstallation
+        if($state.state -notin @('current','newer','outdated')){return @{status='warning';message=$state.message;details=$state}}
+        return @{status='ready';message=$state.message;details=$state}
+    }
     if($Operation.kind -eq 'marketplace'){
         $state=Get-CodexState
         $installed=@($state.installed | Where-Object { $_.name -eq $Operation.plugin -and $_.marketplaceName -eq $Operation.marketplace -and $_.version -eq $Operation.version -and $_.enabled })
         if(-not $state.available -or $installed.Count -ne 1){return @{status='warning';message='Codex did not report the expected enabled plugin version. Inspect the diagnostic log and retry.'}}
     }
     if ($Operation.kind -eq 'project') {
+        foreach($file in $Operation.files){
+            if($file.source -and (Get-AgentHash $file.path) -ne $file.sourceHash){return @{status='warning';message='Exporter files are missing or modified. Review setup to repair them.'}}
+        }
         $client=Join-Path (Split-Path $Operation.script) 'invoke-agent-context.ps1'
-        $run=Invoke-Child $client @{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=5} @() 15
-        if($run.exitCode -ne 0){return @{status='activationPending';message='Exporter installed. Open and focus Unity, resolve any dialogs, then select Verify setup.';details=$run.output+$run.error}}
-        return @{status='ready';message='Unity exporter status verified.'}
+        $parameters=@{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=5}
+        if($Operation.pipeline){$parameters.DisableCliRecovery=$true}
+        $run=Invoke-Child $client $parameters @() 15
+        $core=if($run.exitCode -eq 0){@{status='ready';message='Unity exporter status verified.'}}else{@{status='activationPending';message='Exporter installed; activation pending. Open and focus Unity, resolve dialogs, then verify.';details=$run.output+$run.error}}
+        if($Operation.pipeline) {
+            Import-Module (Join-Path (Split-Path $Operation.script) 'unity-cli-support.psm1') -DisableNameChecking
+            Import-Module (Join-Path (Split-Path $Operation.script) 'unity-setup.psm1') -Force -DisableNameChecking
+            $pipeline=Get-SceneSetupPipeline $Operation.project
+            if($pipeline.state -in @('newer','custom','undetectable','incompatible','missing','outdated')){return @{status='warning';message=$core.message+' Pipeline: '+$pipeline.message;exporter=$core;pipeline=$pipeline}}
+            $pending=@{status='activationPending';message=$core.message+' Pipeline activation is pending. Check Unity Package Manager, then verify setup.';exporter=$core;pipeline=$pipeline}
+            $lockPath=Join-Path $Operation.project 'Packages/packages-lock.json'
+            if(-not(Test-Path -LiteralPath $lockPath)){return $pending}
+            try {
+                $lock=Get-Content -Raw -LiteralPath $lockPath | ConvertFrom-Json -AsHashtable
+                if($lock.dependencies['com.unity.pipeline'].version -ne $pipeline.version){return $pending}
+            } catch {return @{status='warning';message=$core.message+' Cannot inspect the package lockfile. Check Unity Package Manager before retrying.';exporter=$core}}
+            if($core.status -ne 'ready'){return $pending}
+            $ready=Get-Content -Raw -LiteralPath (Join-Path $Operation.project 'Library/AgentContext/exporter-ready.json') | ConvertFrom-Json
+            $diagnostics=Invoke-SceneCliDiagnostics -Root $Operation.project -UnityCliPath $request.unityCliPath -TimeoutSeconds 5 -ExpectedEditorProcessId ([int]$ready.editorProcessId)
+            if(-not $diagnostics.pipelineVisible -or -not $diagnostics.ready){$pending.details=$diagnostics;return $pending}
+            return @{status='ready';message='Unity exporter and Pipeline readiness verified.';exporter=$core;pipeline=$pipeline}
+        }
+        return $core
     }
     if($Operation.kind -eq 'portable') {
+        foreach($file in $Operation.files){if($file.source -and (Get-AgentHash $file.path) -ne $file.sourceHash){return @{status='warning';message='Expected skill files are missing or modified.'}}}
         $metadata=Get-Content -Raw -LiteralPath $Operation.metadataPath | ConvertFrom-Json
         foreach($file in $metadata.managedFiles){if((Get-AgentHash (Get-AgentContainedPath $Operation.destination $file.path)) -ne $file.sha256){return @{status='warning';message='Installed files contain local modifications.'}}}
     }
@@ -200,8 +301,15 @@ function Get-Verification($Operation) {
 
 try {
     $request=Get-Content -Raw -LiteralPath $RequestPath | ConvertFrom-Json -AsHashtable
-    if($request.schemaVersion -ne 1){throw 'Unsupported installer request version.'}
+    if($request.schemaVersion -notin @(1,2)){throw 'Unsupported installer request version.'}
     $catalog=@(Get-Catalog)
+    if($Action -eq 'discover') {
+        $skill=@($catalog | Where-Object name -eq 'unity-scene-context')[0]
+        if(-not $skill){throw 'This source does not support Unity project discovery.'}
+        Import-Module (Join-Path $skill.source 'scripts/unity-project-discovery.psm1') -Force -DisableNameChecking
+        Emit result (Find-SceneRepositoryProjects -RepositoryRoot $request.repoRoot -CancelPath $request.cancelPath)
+        exit 0
+    }
     if($Action -eq 'inspect') {
         $state=@()
         foreach($skill in $catalog){foreach($provider in @('Codex','Claude','Gemini','Copilot','Cursor','OpenCode','Agents')){
@@ -210,17 +318,19 @@ try {
             $version=$null;if(Test-Path -LiteralPath $metadata -PathType Leaf){$version=(Get-Content -Raw -LiteralPath $metadata | ConvertFrom-Json).pluginVersion}
             $state+=@{name=$skill.name;provider=$provider;destination=$destination;installedVersion=$version;exists=(Test-Path -LiteralPath $destination)}
         }}
-        Emit result @{status='ready';catalog=$catalog;installations=$state;codex=(Get-CodexState)};exit 0
+        Emit result @{status='ready';supportedRequestVersions=@(1,2);catalog=$catalog;installations=$state;codex=(Get-CodexState)};exit 0
     }
     $plan=New-Plan $request $catalog
     if($Action -eq 'plan'){Emit result $plan;exit 0}
     if($Action -eq 'verify'){
-        $results=@();foreach($op in $plan.operations){if($op.kind -in @('portable','project','marketplace')){try{$results+=@{operation=$op.name;destination=$op.destination;verification=(Get-Verification $op)}}catch{$results+=@{operation=$op.name;verification=@{status='warning';message=$_.Exception.Message}}}}}
+        $results=@();foreach($op in $plan.operations){if($op.kind -in @('portable','project','marketplace','unityCli')){try{$results+=@{operation=$op.name;destination=$op.destination;verification=(Get-Verification $op)}}catch{$results+=@{operation=$op.name;verification=@{status='warning';message=$_.Exception.Message}}}}}
         Emit result @{status='verified';operations=$results};exit 0
     }
     if($request.planId -ne $plan.planId){throw 'Files, selections, or marketplace state changed after review. Generate a new plan.'}
     $approvedPaths=@($request.replaceFiles | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
     foreach($op in $plan.operations){
+        if($op.action -eq 'resolve' -or $op.blocker){throw "Setup needs attention: $($op.message) $($op.blocker)"}
+        if($op.requiresApproval -and $op.kind -notin @($request.approveDependencies)){throw "Explicit approval is required to replace $($op.kind)."}
         foreach($file in $op.files){
             if($file.state -eq 'blocked'){throw "Destination is a directory: $($file.path)"}
             if($file.state -eq 'conflict' -and $file.path -notin $approvedPaths){throw "Customized file requires explicit replacement approval: $($file.path)"}
@@ -246,9 +356,22 @@ try {
                 Assert-AgentPlainPath $file.path
                 if((Get-AgentHash $file.path) -ne $file.targetHash -or ($file.source -and (Get-AgentHash $file.source) -ne $file.sourceHash)){throw "File changed before its operation began: $($file.path). Review a fresh plan."}
             }
-            Backup-Operation $op $backup
+            if($request.schemaVersion -eq 2){
+                if($op.kind -eq 'unityCli'){
+                    Import-Module (Join-Path (Split-Path (Split-Path $op.contract)) 'scripts/unity-setup.psm1') -Force -DisableNameChecking
+                    $now=Get-SceneSetupCli -UnityCliPath $op.path -Project $request.unityProjectRoot -CheckCommands -IncludeStandardInstallation
+                    if(($now | ConvertTo-Json -Depth 10 -Compress) -ne ($op.observation | ConvertTo-Json -Depth 10 -Compress)){throw 'CLI changed before installation. Review a fresh plan.'}
+                }
+                if($op.kind -eq 'project'){
+                    if((Get-AgentHash (Join-Path $op.project 'Packages/manifest.json')) -ne $op.packageManifestHash -or (Get-AgentHash (Join-Path $op.project 'Packages/packages-lock.json')) -ne $op.packageLockHash){throw 'Unity packages changed. Review a fresh plan.'}
+                }
+            }
+            if($op.action -ne 'keep'){Backup-Operation $op $backup}
             $run=$null
-            if($op.kind -eq 'portable') {
+            if($op.action -eq 'keep'){
+                Emit log @{message="Kept $($op.kind); no installation required."}
+                if($op.kind -eq 'unityCli'){$request.unityCliPath=$op.path}
+            } elseif($op.kind -eq 'portable') {
                 $parameters=@{Name=$op.name;Provider=$op.provider;Scope=$request.scope;Force=$true}
                 if($request.scope -eq 'Workspace'){$parameters.RepoRoot=$request.repoRoot}
                 $run=Invoke-Child (Join-Path $root 'scripts/install-agent-skill.ps1') $parameters @()
@@ -261,21 +384,13 @@ try {
                 $run=Invoke-Child $op.script $parameters @()
                 if($run.exitCode -eq 0){foreach($file in @($op.files | Where-Object { -not $_.source -and $_.targetHash })) { Remove-Item -LiteralPath $file.path -Force }}
             } elseif($op.kind -eq 'unityCli') {
-                $contract=Get-Content -Raw -LiteralPath $op.contract | ConvertFrom-Json
                 if($op.path -and -not $op.replace){
                     Emit log @{message='Existing Unity CLI retained. Replacement was not approved.'}
                 } else {
-                    $temp=Join-Path ([IO.Path]::GetTempPath()) ('unity-installer-'+[guid]::NewGuid().ToString('N')+'.ps1')
-                    try {
-                        Invoke-WebRequest -Uri $contract.officialInstallerUrl -OutFile $temp
-                        $run=Invoke-Child $temp $null @('-Target',$contract.requiredVersion,'-Channel',$contract.requiredChannel)
-                        if($run.exitCode -eq 0){
-                            $cli=Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'
-                            $check=Invoke-Child $cli $null @('--version') 30
-                            if($check.exitCode -or $check.output.Trim() -ne $contract.requiredVersion){throw 'Unity CLI exact target version could not be verified.'}
-                            $request.unityCliPath=$cli
-                        }
-                    } finally {Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue}
+                    $helper=Join-Path (Split-Path (Split-Path $op.contract)) 'scripts/unity-setup.psm1'
+                    Import-Module $helper -Force -DisableNameChecking
+                    $cli=Install-SceneSetupCli
+                    $request.unityCliPath=$cli
                 }
             } elseif($op.kind -eq 'marketplace') {
                 if($op.collision){$run=Invoke-Child $op.codex $null @('plugin','marketplace','remove',$op.marketplace,'--json');if($run.exitCode){throw $run.error}}
@@ -286,14 +401,16 @@ try {
             $verification=Get-Verification $op
             if($op.kind -eq 'project'){
                 $metadata=Get-Content -Raw -LiteralPath $op.metadataPath | ConvertFrom-Json
-                if($metadata.pipeline -and $metadata.pipeline.state -in @('failed','unavailable','unsupported')){$verification=@{status='warning';message='Core exporter installed; optional Pipeline setup needs attention.';details=$metadata.pipeline}}
+                if($op.installPipeline -and $metadata.pipeline -and $metadata.pipeline.state -in @('failed','unavailable','unsupported')){$verification=@{status='warning';message='Core exporter installed; optional Pipeline setup needs attention.';details=$metadata.pipeline}}
             }
             $result=@{name=$op.name;kind=$op.kind;destination=$op.destination;verification=$verification}
             $completed.Add($result);Emit progress $result
             $activeOperation=$null
             Add-Content -LiteralPath (Join-Path $backup 'completed.ndjson') -Value ($result | ConvertTo-Json -Depth 20 -Compress)
         }
-        Emit result @{status='completed';completed=@($completed.ToArray());backupRoot=$backup;message='Start a new agent session to load installed skills.'}
+        $outcomes=@($completed | ForEach-Object { $_.verification.status })
+        $status=if($request.schemaVersion -eq 1){'completed'}elseif('warning' -in $outcomes){'partial'}elseif('activationPending' -in $outcomes){'activationPending'}else{'completed'}
+        Emit result @{status=$status;completed=@($completed.ToArray());backupRoot=$backup;message='Start a new agent session to load installed skills.'}
     } finally {if($lock){$lock.Dispose()}}
 } catch {
     Emit result @{status='failed';message=$_.Exception.Message;completed=@($completed.ToArray());failedOperation=$activeOperation;backupRoot=$backup}

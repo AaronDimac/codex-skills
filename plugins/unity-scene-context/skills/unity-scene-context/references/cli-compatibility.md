@@ -12,6 +12,14 @@ Pipeline is optional. Diagnostics and recovery never install it. Healthy queries
 
 A timed-out non-status query is never resubmitted: its execution outcome is unknown. Diagnostics may accompany the failure. CLI status cannot replace exporter capabilities, freshness tokens, or idle-state checks. Match normalized project paths exactly, verify the expected PID, exclude virtual players, and revalidate identity after waiting; CLI status's own project filter uses substring matching. A negative process/CLI visibility check is inconclusive, and its underlying errors remain visible.
 
+## Windows wizard setup policy
+
+Installer 0.2.0 offers Recommended Setup with the live exporter, Unity CLI and Pipeline enabled. Advanced Setup can omit optional components without uninstalling existing software. Terminal opt-in switches below retain their behavior.
+
+The wizard updates older vendor/registry installations to the bundled reviewed targets: CLI beta.13 and Pipeline `0.8.0-exp.1`. Current healthy installations are kept without installation commands or file rewrites. Newer CLI releases retain contract 3 runtime probing. Newer and Git/local Pipeline dependencies are preserved with unverified compatibility; Advanced Setup can request the reviewed registry package with explicit replacement approval. Undetectable components require correction rather than automatic replacement. CLI installation remains user-global; an external CLI location requires external update or selection of a supported executable.
+
+The Pipeline target was qualified with CLI beta.13 and Unity `6000.0.67f1`: exact package installation, unchanged manifest on repetition, resolved lockfile version, exact-project Pipeline readiness and exporter status. Other Editor versions still require release acceptance checks. Package declarations, resolution and live activation are distinct states. Closed Editors report activation pending. External installation/package changes have no automatic rollback, and uncertain outcomes must be reconciled before retrying.
+
 ## Explicit optional package installation
 
 Both the portable installer (with `-Name unity-scene-context -SetupProject`) and installed `scripts/install-project.ps1` accept `-InstallUnityPipeline`, `-ReplaceUnityPipeline`, `-UnityPipelineVersion`, and `-UnityCliPath`. Installation adds the registry's latest `com.unity.pipeline` when absent. Existing versions and custom Git/local dependencies are retained unless replacement is explicit, including when a different version is requested. `-Force` applies to managed skill/exporter files only. Replacement and exact-version options require the installation switch; omit the version option for latest. CLI installation remains a separate portable `-InstallUnityCli` opt-in.

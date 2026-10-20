@@ -1,6 +1,6 @@
 {
   "name": "unity-scene-context",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "license": "MIT",
   "description": "Read-only Unity context: portable saved, staged, and historical asset inspection, plus local live Inspector queries (experimental on macOS/Linux).",
   "author": {

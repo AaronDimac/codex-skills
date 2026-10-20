@@ -10,11 +10,15 @@ From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), cho
 
 If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
-1. Select capabilities from the included bundle, download the latest stable release, or choose a trusted local checkout.
-2. Select clients and user or workspace installation. Codex recommends marketplace installation for user scope; portable copies are available for every supported client.
-3. For Unity Scene Context, choose whether to install the live project exporter. Unity CLI and Pipeline remain optional.
-4. Review destinations, versions, file changes, dependency installation, and any explicit replacement approvals.
-5. Install, review each result, and start a new agent session. If Unity activation is pending, open and focus the intended Editor and select **Verify setup**.
+1. On **Setup**, select clients and the repository folder. The included bundle is used automatically; **Change skill source** offers release downloads and trusted local checkouts.
+2. The wizard discovers Unity projects inside the repository. A single result is selected automatically; multiple results require a choice. Repository and Unity project paths remain separate.
+3. **Recommended Setup** installs the live exporter, CLI diagnostics, and Pipeline integration. **Advanced Setup** supports saved-assets-only inspection, exporter-only operation, and optional diagnostics. Turning a feature off leaves existing installations untouched. For projects older than Unity 6, choose **Use core setup** to omit Pipeline explicitly.
+4. Review component actions and destinations, approve any specific replacements, then select **Install / update**. Healthy current components are kept. If all components are current, select **Finish** to verify without installation.
+5. Read the results and start a new agent session. If Unity activation is pending, open and focus the intended Editor and select **Verify setup**. **Retry remaining setup** detects the current state and opens a fresh review.
+
+Discovery checks `Assets`, `Packages`, `ProjectSettings`, `ProjectSettings/ProjectVersion.txt`, and a valid `Packages/manifest.json`. It searches descendants only, to depth six with a 10,000-directory budget, skipping generated directories (including `.utmp`) and links. Confirmed Unity projects are search boundaries: their contents are not scanned, while sibling folders remain eligible. Inaccessible branches and search limits prevent automatic selection; choose a project explicitly inside the repository. A Git checkout is not required.
+
+Recommended targets are bundled, reviewed versions: CLI `1.0.0-beta.13` and Pipeline `0.8.0-exp.1`. This is not an online latest-version lookup. Older vendor/registry installations update to those targets. Newer CLI versions retain the existing operation-validation policy. Newer and custom Pipeline dependencies remain untouched with an unverified compatibility result; Advanced Setup can request the reviewed package, with replacement approval at review. Failed detection never means missing. A CLI outside the standard user-global location must be updated externally or replaced by locating a supported executable.
 
 Selecting a local source permits execution of its installation scripts. Review unfamiliar checkouts before using them. The wizard never pulls or rewrites a local checkout.
 
@@ -57,10 +61,10 @@ dotnet build tools/installer/AgentSkills.Installer -c Release --nologo
 dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
 ```
 
-To build a standalone EXE with an embedded skill bundle, also install Python 3 for plugin validation, then run from the repository root (replace `0.1.0` with your intended version):
+To build a standalone EXE with an embedded skill bundle, also install Python 3 for plugin validation, then run from the repository root (replace `0.2.0` with your intended version):
 
 ```powershell
-pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.1.0
+pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 ```
 
 The script validates plugins, creates the skill bundle, and runs `dotnet publish` locally. It does not upload files or create a GitHub release. Double-click `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Generated output stays gitignored under `tools/installer/artifacts/`; distribute it through release assets.
@@ -72,12 +76,12 @@ Use a clean checkout of the commit you intend to release. Install the [regressio
 ```powershell
 pwsh -NoProfile -File ./tests/run-regression.ps1
 dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
-pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.1.0
+pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 ```
 
 Stop if any command fails. Use a new `X.Y.Z` version for each release. The Windows regression workflow continues to run checks and build/test the installer; GitHub Actions does not package or publish releases.
 
-The packaged executable also accepts `--smoke-test=<output-folder>` for offscreen rendering and a portable install into a separate disposable temporary workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It produces five PNGs and `result.txt` and removes its temporary workspace afterward; normal usage does not run smoke tests.
+The packaged executable also accepts `--smoke-test=<output-folder>` for offscreen rendering and a portable install into a separate disposable temporary workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It produces five PNGs (Recommended, Advanced, review, results and minimum size) and `result.txt` and removes its temporary workspace afterward; normal usage does not run smoke tests.
 
 Run the packaged smoke test before the manual checks:
 
@@ -123,8 +127,12 @@ See GitHub's [manual release instructions](https://docs.github.com/en/repositori
 
 `scripts/invoke-skill-installer.ps1 -Action inspect|plan|apply|verify -RequestPath <json>` emits version-1 newline-delimited JSON. Records have `schemaVersion`, `type` (`progress`, `log`, or final `result`), and `data`. The final result reports failures even when earlier operations completed; exit code is nonzero for failure. This adapter invokes the existing installers in child processes. Their script arguments and readable output remain supported.
 
-Requests include `schemaVersion: 1`, arrays `skills` and `providers`, `scope` (`User` or `Workspace`), optional `repoRoot`, and `codexRoute` (`marketplace` or `portable`). Unity options are `setupProject`, `unityProjectRoot`, `installUnityCli`, `replaceUnityCli`, `unityCliPath`, `installUnityPipeline`, `replaceUnityPipeline`, and `unityPipelineVersion`.
+The desktop wizard sends `schemaVersion: 2`. `inspect` advertises `supportedRequestVersions`; incompatible sources produce an actionable error before setup. Version-1 requests and terminal flags retain their existing explicit-install/replacement semantics.
 
-`plan` returns operations, file states (`new`, `same`, `update`, `obsolete`, `conflict`, `blocked`), warnings, and a `planId`. `apply` requires that `planId`, an optional explicit `replaceFiles` path list, a separate `replaceMarketplace` boolean, and an optional `cancelPath` marker location. Plans are revalidated before apply and file hashes rechecked before each operation. `verify` checks installed managed files, Codex registration results, and the Unity exporter status without reinstalling.
+Version-2 requests retain `skills`, `providers`, `scope`, `repoRoot`, and `codexRoute`. Unity intent is expressed through `setupMode` (`recommended` or `advanced`), `setupProject`, `unityProjectRoot`, `manageUnityCli`, and `manageUnityPipeline`. Recommended mode enables all three Unity components. Advanced Pipeline requires CLI diagnostics and live project setup. `unityCliPath` resolves detection ambiguity; `repairUnityCli` requests repair only for an identified user-global CLI that reports a supported version but fails command checks, with explicit review approval; `useReviewedPipeline` explicitly requests the reviewed target for a newer/custom dependency. There are no normal manual version or replacement controls.
+
+`discover` accepts `repoRoot` and an optional `cancelPath`, returning `candidates`, `complete`, and `issues`. `plan` returns component actions, health observations, file states, warnings, and a `planId`. `apply` requires that ID, optional `replaceFiles`, `replaceMarketplace`, and an `approveDependencies` list of operation kinds requiring replacement approval. Plans are revalidated under the installation lock, with component and package hashes rechecked before their operation. Keep operations verify without invoking installers. Version-2 aggregate results distinguish `completed`, `activationPending`, `partial`, `cancelled`, and `failed`; `verify` never installs.
+
+Run `tests/unity-wizard-setup.ps1` for isolated discovery, policy, installation, no-op repetition and stale-plan checks. For live package qualification in a disposable project, run `tests/unity-wizard-live.ps1 -EditorPath <installed-Editor> -EditorVersion <version>`. The latter downloads the exact Pipeline target and launches its own hidden Editor, leaving existing projects untouched. It retains its temporary logs for diagnosis.
 
 For the optional `installation.json` descriptor and supported project adapters, see [project setup authoring](../../docs/adding-plugins.md#decide-whether-project-setup-is-needed).

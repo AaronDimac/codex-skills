@@ -25,6 +25,8 @@ try{
     Check(run.ExitCode==7&&run.Output.Trim()=="safe & argument","Output or exit code lost.");
     var lines=new List<string>();run=await ProcessRunner.RunAsync(pwsh!,["-NoProfile","-Command","[Console]::WriteLine('out'); [Console]::Error.WriteLine('err')"],s=>{lock(lines)lines.Add(s);});
     Check(lines.Contains("out")&&lines.Contains("err")&&run.ExitCode==0,"Concurrent output lost.");
+    run=await ProcessRunner.RunAsync(pwsh!,["-NoProfile","-Command","[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::Write('café 日本語')"]);
+    Check(run.Output.TrimEnd()=="café 日本語","UTF-8 process output was corrupted.");
     try{await ProcessRunner.RunAsync(pwsh!,["-NoProfile","-Command","Start-Sleep -Seconds 10"],timeoutSeconds:1);throw new Exception("Timeout ignored.");}catch(Exception ex)when(ex is OperationCanceledException or TimeoutException){count++;}
     var bundle=Zip((".agents/plugins/marketplace.json","{}"),("scripts/invoke-skill-installer.ps1","# fixture"),("tests/toolchain.json","{}"));
     var catalog=Encoding.UTF8.GetBytes(new JsonObject{["schemaVersion"]=1,["minimumInstallerVersion"]="0.1.0",["bundleSha256"]=BundleFiles.Hash(bundle)}.ToJsonString());

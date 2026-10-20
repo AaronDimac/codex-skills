@@ -95,7 +95,7 @@ public static class ProcessRunner
 {
     public static async Task<ProcessResult> RunAsync(string executable, IEnumerable<string> arguments, Action<string>? line = null, int timeoutSeconds = 600)
     {
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         foreach (var arg in arguments) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new IOException($"Could not start {executable}.");
         var output = new StringBuilder(); var error = new StringBuilder();
@@ -133,7 +133,7 @@ public sealed class InstallerBackend(string powerShell, string sourceRoot, bool 
     public async Task<JsonObject> InvokeAsync(string action, JsonObject request, Action<JsonObject>? progress = null)
     {
         if (verifyBundle) await Task.Run(() => ReleaseService.ValidateCachedBundle(sourceRoot));
-        request["schemaVersion"] = 1;
+        request["schemaVersion"] ??= 2;
         var path = Path.Combine(InstallerPaths.DirectoryFor("requests"), Guid.NewGuid().ToString("N") + ".json");
         var logPath = Path.Combine(InstallerPaths.DirectoryFor("logs"), DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".ndjson");
         JsonObject? result = null;

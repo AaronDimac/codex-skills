@@ -32,8 +32,34 @@ if ($excludePath -and (Test-Path -LiteralPath $excludePath -PathType Container))
 $excludeParent = if ($excludePath) { Split-Path -Parent $excludePath } else { $null }
 if ($excludeParent -and (Test-Path -LiteralPath $excludeParent -PathType Leaf)) { throw "Git exclude parent is a file: $excludeParent" }
 if (Test-Path -LiteralPath $context -PathType Leaf) { throw "Runtime context path is a file, not a directory: $context" }
+$previous = if (Test-Path -LiteralPath $metadataPath -PathType Leaf) { Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json -AsHashtable } else { $null }
+$ownedEntries = @(@($previous.addedExcludeEntries) + $added | Where-Object { $_ } | Sort-Object -Unique)
+$entries = @(@($previous.excludeEntries) + $entries | Where-Object { $_ } | Sort-Object -Unique)
+function Write-ProjectMetadata($Metadata) {
+    $json = $Metadata | ConvertTo-Json -Depth 10
+    if (-not (Test-Path -LiteralPath $metadataPath) -or [IO.File]::ReadAllText($metadataPath).TrimEnd() -cne $json.TrimEnd()) {
+        [IO.File]::WriteAllText($metadataPath, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+    }
+}
 $coreInstalled = $false
-if($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')){$coreInstalled = $true;New-Item -ItemType Directory -Path $destination -Force|Out-Null;foreach($file in $files){Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name) -Force};New-Item -ItemType Directory -Path $context -Force|Out-Null;$managed=@($files|ForEach-Object{[pscustomobject]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}});[ordered]@{schemaVersion='3.0';installerVersion='4.3.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$added;legacyRuntimePath=(Join-Path $project 'AgentContext')}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $metadataPath -Encoding UTF8;if($excludePath){New-Item -ItemType Directory -Path (Split-Path $excludePath -Parent) -Force|Out-Null;foreach($entry in $added){Add-Content -LiteralPath $excludePath -Value $entry}}else{Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.'};Write-Host "Installed Unity Scene Context exporter to $destination";Write-Host "Runtime context is under $context. Keep Unity open and focus the Editor; readiness may remain pending."}
+if ($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')) {
+    $coreInstalled = $true
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    foreach ($file in $files) {
+        $target = Join-Path $destination $file.Name
+        if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash $file.FullName).Hash -ne (Get-FileHash $target).Hash) { Copy-Item -LiteralPath $file.FullName -Destination $target -Force }
+    }
+    New-Item -ItemType Directory -Path $context -Force | Out-Null
+    $managed = @($files | ForEach-Object { [ordered]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash} })
+    $metadata = [ordered]@{schemaVersion='3.0';installerVersion='4.4.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$ownedEntries;legacyRuntimePath=(Join-Path $project 'AgentContext')}
+    if ($previous.pipeline) { $metadata.pipeline = $previous.pipeline }
+    Write-ProjectMetadata $metadata
+    if ($excludePath) {
+        New-Item -ItemType Directory -Path (Split-Path $excludePath -Parent) -Force | Out-Null
+        foreach ($entry in $added) { Add-Content -LiteralPath $excludePath -Value $entry }
+    } else { Write-Warning 'No Git worktree was detected. The exporter was installed, but no local ignore entries were added.' }
+    Write-Host "Installed Unity Scene Context exporter to $destination. Keep Unity open and focus the Editor; readiness may remain pending."
+}
 elseif(-not$gitRoot){Write-Warning 'No Git worktree was detected. The exporter would install without local ignore entries.'}
 
 if (-not $WhatIfPreference -and -not $coreInstalled) { return }
@@ -42,9 +68,9 @@ $pipelineArguments = @{ Project=$project; InstallUnityPipeline=$InstallUnityPipe
 $pipeline = Invoke-ScenePipelineInstall @pipelineArguments
 if (-not $WhatIfPreference -and (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
     $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json -AsHashtable
-    $metadata.installerVersion = '4.3.0'
-    $metadata.pipeline = $pipeline
-    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $metadataPath -Encoding UTF8
+    $metadata.installerVersion = '4.4.0'
+    if ($InstallUnityPipeline -or -not $metadata.pipeline) { $metadata.pipeline = $pipeline }
+    Write-ProjectMetadata $metadata
 }
 
 if (-not $WhatIfPreference) {

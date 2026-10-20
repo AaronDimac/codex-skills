@@ -1,7 +1,7 @@
 #requires -Version 7.6
 #requires -PSEdition Core
 [CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.1.0')
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.2.0')
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $output=Join-Path $PSScriptRoot 'artifacts'
@@ -32,7 +32,7 @@ $plugins=@($marketplace.plugins|ForEach-Object {
     $descriptor=$null;if(Test-Path -LiteralPath (Join-Path $pluginRoot 'installation.json')){$descriptor=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot 'installation.json')|ConvertFrom-Json}
     [ordered]@{name=$manifest.name;version=$manifest.version;displayName=$manifest.interface.displayName;description=$manifest.description;skills=@(Get-ChildItem -LiteralPath (Join-Path $pluginRoot $manifest.skills) -Directory|ForEach-Object Name);installation=$descriptor}
 })
-[ordered]@{schemaVersion=1;installerVersion=$Version;minimumInstallerVersion='0.1.0';bundleSha256=(Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant();plugins=$plugins}|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $output 'catalog.json') -Encoding utf8NoBOM
+[ordered]@{schemaVersion=1;installerVersion=$Version;minimumInstallerVersion='0.2.0';bundleSha256=(Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant();plugins=$plugins}|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $output 'catalog.json') -Encoding utf8NoBOM
 & dotnet publish (Join-Path $PSScriptRoot 'AgentSkills.Installer/AgentSkills.Installer.csproj') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$Version -p:PublishTrimmed=false -o (Join-Path $output 'publish') --nologo
 if($LASTEXITCODE){throw 'Desktop publish failed.'}
 Copy-Item -LiteralPath (Join-Path $output 'publish/AgentSkillsInstaller.exe') -Destination (Join-Path $output 'AgentSkillsInstaller-win-x64.exe') -Force

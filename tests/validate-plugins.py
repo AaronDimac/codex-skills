@@ -36,6 +36,11 @@ for directory in (root / 'plugins').iterdir():
                 target = (directory / setup[key]).resolve()
                 assert target.is_relative_to(directory.resolve()), f'{key} escapes plugin'
                 assert target.exists(), target
+            contract = json.loads((directory / setup['dependencyContract']).read_text(encoding='utf-8'))
+            pipeline = contract.get('pipelineInstallation', {})
+            if 'recommendedVersion' in pipeline:
+                assert pipeline['recommendedVersion'] in pipeline['testedVersions']
+                assert pipeline['versionPolicy'] == 'reviewed-target-preserve-newer-and-custom'
             assert (directory / 'skills' / setup['skill'] / 'SKILL.md').is_file()
     skills = directory / manifest['skills']
     assert skills.is_dir()

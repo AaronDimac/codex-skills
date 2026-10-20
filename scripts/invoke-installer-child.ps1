@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 param([Parameter(Mandatory)][string]$RequestPath)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 try {
     $request = Get-Content -Raw -LiteralPath $RequestPath | ConvertFrom-Json -AsHashtable
     if ($request.parameters) {
