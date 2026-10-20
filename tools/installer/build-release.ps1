@@ -22,8 +22,8 @@ try{
     try{foreach($path in @($paths|Sort-Object -Unique)){
         if($path -match '(^|[\\/])(\.git|bin|obj|Library|node_modules)([\\/]|$)'){throw "Generated or private directory in bundle: $path"}
         $entry=$zip.CreateEntry($path.Replace('\','/'),[IO.Compression.CompressionLevel]::Optimal)
-        $input=[IO.File]::OpenRead((Join-Path $root $path));$target=$entry.Open()
-        try{$input.CopyTo($target)}finally{$input.Dispose();$target.Dispose()}
+        $sourceStream=[IO.File]::OpenRead((Join-Path $root $path));$target=$entry.Open()
+        try{$sourceStream.CopyTo($target)}finally{$sourceStream.Dispose();$target.Dispose()}
     }}finally{$zip.Dispose()}
 }finally{$stream.Dispose()}
 $plugins=@($marketplace.plugins|ForEach-Object {
