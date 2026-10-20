@@ -1,0 +1,17 @@
+{
+  "name": "windows-wizard-ux",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Design, implement, refactor, and review Windows 11 setup and provisioning wizards in C# and WPF.",
+  "author": {
+    "name": "Aaron Dimac",
+    "url": "https://github.com/AaronDimac"
+  },
+  "repository": "https://github.com/AaronDimac/codex-skills",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Windows Wizard UX",
+    "shortDescription": "Design and review Windows 11 WPF setup wizards.",
+    "capabilities": ["Read", "Write"]
+  }
+}

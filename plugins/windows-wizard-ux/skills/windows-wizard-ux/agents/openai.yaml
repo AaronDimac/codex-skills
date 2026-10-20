@@ -1,0 +1,6 @@
+interface:
+  display_name: "Windows Wizard UX"
+  short_description: "Design and review usable Windows 11 WPF wizards"
+  default_prompt: "Use $windows-wizard-ux to improve this Windows 11 WPF setup workflow with minimal changes."
+policy:
+  allow_implicit_invocation: true
