@@ -25,6 +25,7 @@ try {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $destination $file.Name)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'unity-scene-context/BridgeRecoveryCheck.cs') -Destination (Join-Path $fixture 'Assets/Editor/BridgeRecoveryCheck.cs')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'unity-scene-context/BridgeFieldFixture.cs') -Destination (Join-Path $fixture 'Assets/BridgeFieldFixture.cs')
     $helpers = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/scripts'
     $manifest = Join-Path $fixture 'Packages/manifest.json'
     $manifestBefore = [IO.File]::ReadAllText($manifest)
@@ -65,6 +66,17 @@ try {
     $readiness = Get-Content -Raw -LiteralPath (Join-Path $context 'exporter-ready.json') | ConvertFrom-Json
     if ($readiness.editorProcessId -ne $process.Id -or $readiness.editorSessionId -ne $session.editorSessionId) { throw 'An import worker replaced main Editor readiness' }
     if ($details -notmatch 'UnityEngine.BoxCollider' -or $details -notmatch 'DependencyFreeFixture') { throw 'Session did not inspect the live fixture component' }
+    foreach ($selection in @(@{path='count'; expected=@('count')}, @{path='offset'; expected=@('offset', 'offset.x', 'offset.y', 'offset.z')})) {
+        $fieldPath = $selection.path
+        $query = @{indexedPath=$identity.indexedPath; componentTypes=@('BridgeFieldFixture'); include=@('serializedFields'); fieldPaths=@($fieldPath)} | ConvertTo-Json -Compress
+        $filtered = & (Join-Path $helpers 'invoke-agent-context.ps1') -UnityProjectRoot $fixture -Operation objectDetails -QueryJson $query -DisableCliRecovery -TimeoutSeconds 20
+        if (-not $filtered.success -or -not $filtered.runtimeFresh) { throw 'Focused live serialized query failed' }
+        $record = Get-Content -Raw -LiteralPath $filtered.outputPaths[0] | ConvertFrom-Json
+        $fields = @($record.components | Where-Object componentType -eq 'BridgeFieldFixture' | ForEach-Object { $_.serializedFields })
+        if (-not $fields.Count -or @(Compare-Object -ReferenceObject $selection.expected -DifferenceObject @($fields.path) -CaseSensitive).Count) {
+            throw "fieldPaths must return $fieldPath and all of its descendants, without unrelated fields"
+        }
+    }
     $diagnostics = & (Join-Path $helpers 'get-agent-context-diagnostics.ps1') -UnityProjectRoot $fixture -Probe -TimeoutSeconds 10 | ConvertFrom-Json
     if (-not $diagnostics.statusProbe.responded -or $null -ne $diagnostics.cli) { throw 'Healthy local diagnostics unexpectedly require CLI' }
     if ([IO.File]::ReadAllText($manifest) -cne $manifestBefore -or [IO.File]::ReadAllText($manifest) -match 'com.unity.pipeline') { throw 'Package manifest changed during client queries' }

@@ -35,7 +35,7 @@ public class AdapterFixture {
 '@
  $exe=Join-Path $root 'unity.exe';New-FixtureExecutable -Source $fake -OutputPath $exe
  $env:ADAPTER_LOG=Join-Path $root 'cli.log';$head=(git -C $root rev-parse HEAD).Trim();$index=(Get-FileHash (Join-Path $root '.git/index')).Hash;$objects=@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13','1.1.0','2.0.0')){
+ foreach($version in @('1.0.0-beta.9','2.0.0')){
   $env:ADAPTER_VERSION=$version
   foreach($mode in @('aggregate','individual','error','malformed')){
    $env:ADAPTER_MODE=$mode

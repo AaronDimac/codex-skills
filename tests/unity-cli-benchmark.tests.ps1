@@ -17,7 +17,7 @@ public class BenchmarkFixture {
   File.AppendAllText(Environment.GetEnvironmentVariable("BENCHMARK_PID_LOG"),Process.GetCurrentProcess().Id+"\n");
   string mode=Environment.GetEnvironmentVariable("BENCHMARK_MODE")??"";
   if(mode=="hang"){Thread.Sleep(10000);return 0;}
-  if(mode=="flood"){Console.Error.Write(new string('x',1100000));return 0;}
+  if(mode=="flood")Console.Error.Write(new string('x',1100000));
   if(mode=="malformed"){Console.WriteLine("not json");return 0;}
   string envelope="{\"success\":true,\"command\":\"commands\",\"data\":{\"matches\":[]},\"errors\":[],\"warnings\":[]}";
   if(args[0]!="shell"){Console.WriteLine(envelope);return 0;}
@@ -35,21 +35,25 @@ public class BenchmarkFixture {
  $exe=Join-Path $fixture 'unity.exe';New-FixtureExecutable -Source $source -OutputPath $exe
  $env:BENCHMARK_PID_LOG=Join-Path $fixture 'pids.txt'
  @'
-import importlib.util, os, sys, threading, _thread
+import importlib.util, json, os, sys, threading, _thread, unittest
 from pathlib import Path
 sys.dont_write_bytecode=True
 spec=importlib.util.spec_from_file_location('benchmark', sys.argv[1])
 b=importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 cli=sys.argv[2]; commands=[['commands','--format','json']]*3
+check=unittest.TestCase()
 for transport in ('launches','shell'):
     elapsed, result=b.sequence(cli,str(Path(cli).parent),commands,transport)
     assert elapsed>0 and len(result)==3
-    for mode in ('malformed','flood','hang')+ (('wrongId',) if transport=='shell' else ()):
-        b.ENV['BENCHMARK_MODE']=mode; b.DEADLINE=.2
-        try:
+    cases=[('malformed', json.JSONDecodeError, 'Expecting value', 10),
+           ('flood', ValueError, 'CLI output byte budget exhausted', 10),
+           ('hang', TimeoutError, 'CLI sequence deadline exhausted', .5)]
+    if transport=='shell':
+        cases.append(('wrongId', ValueError, 'Unexpected shell response ID', 10))
+    for mode, error, message, deadline in cases:
+        b.ENV['BENCHMARK_MODE']=mode; b.DEADLINE=deadline
+        with check.assertRaisesRegex(error, message, msg=f'{transport}: {mode}'):
             b.sequence(cli,str(Path(cli).parent),commands,transport)
-            raise AssertionError('Bad output accepted: '+mode)
-        except (ValueError, TimeoutError): pass
     b.ENV['BENCHMARK_MODE']='hang'; b.DEADLINE=10
     timer=threading.Timer(.1,_thread.interrupt_main); timer.start()
     try:

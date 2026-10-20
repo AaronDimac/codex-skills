@@ -96,6 +96,14 @@ CI sets `USC_CASE_SENSITIVE_ROOT` to a temporary Linux directory or a mounted ca
 
 PowerShell fixture tests alone do not establish Unity API compatibility. Do not aim batch mode at an already-open project.
 
+The saved-asset regression suite runs offline by default, regardless of Unity CLI installations on the host. To additionally verify a real CLI against disposable Git fixtures, pass its executable explicitly:
+
+```powershell
+pwsh -NoProfile -File ./tests/unity-serialized-context.ps1 -UnityCliPath '<absolute-path-to-CLI-executable>'
+```
+
+This integration run requires validated diff, conflict inventory, explanation, and identity matching; an offline fallback fails those checks.
+
 Use [unity-cli-release-review](.agents/skills/unity-cli-release-review/SKILL.md) for read-only comparisons of official CLI releases against the recorded baseline.
 
 The manual transport benchmark compares separate launches with `unity shell --protocol ndjson`, using five warm-ups and twenty measured sequences including startup/shutdown:

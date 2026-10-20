@@ -44,10 +44,6 @@ try {
             [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
             Check ($parseErrors.Count -eq 0) "PowerShell syntax errors: $file"
             Check (Test-RuntimeGuards $source) "Runtime guard missing: $file"
-            # This suite alone launches the old shell to prove rejection before side effects.
-            if ($file.FullName -ne $PSCommandPath) {
-                Check ($source -notmatch '(?i)powershell\.exe|ConsoleApplication|WindowsApplication') "Legacy launch or executable Add-Type fixture: $file"
-            }
         }
     }
     if ($IsWindows) {

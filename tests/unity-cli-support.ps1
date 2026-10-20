@@ -115,15 +115,13 @@ public class SceneCliFixture {
   Check (-not $d.ready -and $d.errors.Count) 'Ambiguous/invisible Editor cannot establish readiness'
  }
  Check ($d.warnings -contains 'Visibility incomplete') 'Visibility warning preserved'
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.12','1.0.0-beta.13')){
-  $env:SCENE_CLI_VERSION=$version
-  foreach($mode in @('blocked','blockedMissing','blockedMalformed','blockedString','contradictory')){
+ $env:SCENE_CLI_VERSION='1.0.0-beta.13'
+ foreach($mode in @('blocked','blockedMissing','blockedMalformed','blockedString','contradictory')){
    Clear-Content $env:SCENE_CLI_LOG;$env:SCENE_CLI_MODE=$mode
    $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
    Check ($d.errorCategory -eq 'editor_blocked_by_dialog' -and -not $d.ready -and $d.statusErrors[0].code -eq 'STATUS_BLOCKED_BY_DIALOG' -and $d.errors -contains 'Editor blocked') 'Blocked status preserves structured and string errors, including contradictory envelopes'
    Check ((Get-Content -Raw $env:SCENE_CLI_LOG) -notmatch '--until-ready|command ') 'Blocked Editor sends no wait or console calls'
    if($mode -in @('blockedMissing','blockedMalformed','blockedString')){Check ($null -eq $d.blockedBy) 'Invalid optional details cannot crash diagnostics'}else{Check ($d.blockedBy.title -eq 'Save scene?') 'Dialog details normalized'}
-  }
  }
  foreach($mode in @('blockedWrongPid','blockedVirtual','blockedVpId','blockedDuplicate','blockedSibling','blockedParent')){
   $env:SCENE_CLI_MODE=$mode

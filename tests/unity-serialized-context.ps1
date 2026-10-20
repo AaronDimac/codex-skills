@@ -1,14 +1,27 @@
 #requires -Version 7.6
 #requires -PSEdition Core
-param([string]$UnityCliPath)
+param([ValidateScript({Test-Path -LiteralPath $_ -PathType Leaf})][string]$UnityCliPath)
 Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
 $helpers=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
+$cliPath=if($UnityCliPath){(Resolve-Path -LiteralPath $UnityCliPath).Path}else{Join-Path $root 'unity-cli-not-installed.exe'}
 $assertions=0
 function Check($condition,$message){$script:assertions++;if(-not $condition){throw $message}}
 function WriteAsset($name,$text){[IO.File]::WriteAllText((Join-Path $root $name),$text,(New-Object Text.UTF8Encoding $false))}
-function Helper($name,$extra=@{}){$params=@{UnityProjectRoot=$root};if($UnityCliPath -and $name -in @('invoke-unity-vcs-diff.ps1','invoke-unity-conflict-context.ps1')){$params.UnityCliPath=$UnityCliPath};foreach($key in $extra.Keys){$params[$key]=$extra[$key]};$text=& (Join-Path $helpers $name) @params; $parsed=$text|ConvertFrom-Json;Check ([Text.Encoding]::UTF8.GetByteCount($text) -le $(if($extra.MaxOutputBytes){$extra.MaxOutputBytes}else{16384})) 'Output budget';Check ($text -notmatch '!u!|%YAML|<<<<<<<') 'Raw YAML leakage';if(-not $parsed.success){throw ($parsed.errors -join '; ')};return $parsed}
+function Helper($name,$extra=@{}) {
+ $params=@{UnityProjectRoot=$root}
+ $usesCli=$name -in @('invoke-unity-vcs-diff.ps1','invoke-unity-conflict-context.ps1')
+ if($usesCli){$params.UnityCliPath=$cliPath}
+ foreach($key in $extra.Keys){$params[$key]=$extra[$key]}
+ $text=& (Join-Path $helpers $name) @params
+ $parsed=$text|ConvertFrom-Json
+ Check ([Text.Encoding]::UTF8.GetByteCount($text) -le $(if($extra.MaxOutputBytes){$extra.MaxOutputBytes}else{16384})) 'Output budget'
+ Check ($text -notmatch '!u!|%YAML|<<<<<<<') 'Raw YAML leakage'
+ if(-not $parsed.success){throw ($parsed.errors -join '; ')}
+ if($usesCli -and -not $UnityCliPath){Check ($parsed.provider -eq 'offline-exact' -and $parsed.cliCompatibility -eq 'unavailable') 'Default suite never discovers the host CLI'}
+ return $parsed
+}
 try {
  foreach($dir in @('Assets','Packages','ProjectSettings')){[void](New-Item -ItemType Directory -Path (Join-Path $root $dir) -Force)}
  git -C $root init -q;git -C $root config user.name Test;git -C $root config user.email test@invalid
@@ -94,6 +107,7 @@ Transform:
  $beforeIndex=(Get-FileHash (Join-Path $root '.git/index')).Hash
  $objectsBefore=@(Get-ChildItem (Join-Path $root '.git/objects') -File -Recurse).Count
  $diff=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity';Source='Index'}
+ if($UnityCliPath){Check ($diff.provider -eq 'unity-cli+serialized' -and $diff.cliOperationStates.diff -eq 'validated') 'Explicit CLI integration must validate diff without falling back'}
  Check ($diff.candidate.blobSha -eq $index) 'Index provenance';Check ($diff.totalChanges -eq 2) 'Exact tiny transform changes and numeric property changes'
  $quiet=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Test.unity';Source='Index';NumericTolerance=0.00001}
  Check ($quiet.totalChanges -eq 1 -and $quiet.suppressedChanges -eq 1) 'Transform-only suppression'
@@ -160,7 +174,9 @@ Transform:
  Check (($facts|Where-Object property -eq array).sequence -match 'no asserted safe') 'Conservative ordered conflict'
  $boundedConflict=Helper 'invoke-unity-conflict-context.ps1' @{AssetPath='Assets/Test.unity';MaxOutputBytes=2048}
  Check ($boundedConflict.coverage -eq 'partial' -and $boundedConflict.omissions.properties -gt 0) 'Conflict output budget'
- $inventory=Helper 'invoke-unity-conflict-context.ps1';if($inventory.cliVersion -in @('1.0.0-beta.12','1.0.0-beta.13')){Check ($inventory.cliOperationStates.conflicts -eq 'validated' -and $conflict.cliOperationStates.explain -eq 'validated') 'Real tested conflict/explain contracts'};Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
+ $inventory=Helper 'invoke-unity-conflict-context.ps1'
+ if($UnityCliPath){Check ($inventory.cliOperationStates.conflicts -eq 'validated' -and $conflict.cliOperationStates.explain -eq 'validated') 'Explicit CLI integration must validate conflict/explain contracts'}
+ Check ($inventory.totalFiles -eq 1) 'Conflict inventory'
  Check ((Get-FileHash (Join-Path $root '.git/index')).Hash -eq $indexBefore) 'Conflict reads preserve index'
  git -C $root update-index --force-remove Assets/Test.unity
  $stageLines="100644 $($blobs[0]) 1`tAssets/Test.unity`n100644 $($blobs[1]) 2`tAssets/Test.unity`n"
@@ -175,7 +191,7 @@ Transform:
  Check (($element.groups[0].properties|Where-Object property -eq absent).data.state -eq 'missing') 'Explicit missing property'
  # Input parsing failure has bounded JSON and cannot report no changes.
  WriteAsset 'Assets/Bad.asset' "--- !u!114 &1`nMonoBehaviour:`n  a: *alias`n"
- $badText=& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $root -AssetPath Assets/Bad.asset -MaxOutputBytes 2048
+ $badText=& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $root -AssetPath Assets/Bad.asset -MaxOutputBytes 2048 -UnityCliPath $cliPath
  $bad=$badText|ConvertFrom-Json
  Check (-not $bad.success -and $bad.coverage -eq 'incomplete' -and $null -eq $bad.totalChanges) 'Incomplete is not no changes'
  Check ([Text.Encoding]::UTF8.GetByteCount($badText) -le 2048 -and $badText -notmatch '\*alias') 'Bounded failure without YAML lines'
@@ -198,7 +214,7 @@ Transform:
  git -C $root add Assets/Identity.prefab;git -C $root commit -qm identity
  WriteAsset 'Assets/Identity.prefab' "--- !u!1 &2`nGameObject:`n  m_Name: Identity`n  m_IsActive: 0`n"
  $identityDiff=Helper 'invoke-unity-vcs-diff.ps1' @{AssetPath='Assets/Identity.prefab'}
- if($identityDiff.provider -eq 'unity-cli+serialized'){Check ($identityDiff.totalChanges -eq 1 -and $identityDiff.groups[0].confidence -eq 'likely') 'Tested CLI unique likely identity match'}else{Check ($identityDiff.counts.added -eq 1 -and $identityDiff.counts.removed -eq 1) 'Offline churn remains additions/removals'}
+ if($UnityCliPath){Check ($identityDiff.provider -eq 'unity-cli+serialized' -and $identityDiff.totalChanges -eq 1 -and $identityDiff.groups[0].confidence -eq 'likely') 'Explicit CLI integration must recover the unique likely identity match'}else{Check ($identityDiff.counts.added -eq 1 -and $identityDiff.counts.removed -eq 1) 'Offline churn remains additions/removals'}
  # Quoted multiline and folded block strings are parsed locally.
  $multiline="--- !u!114 &1`nMonoBehaviour:`n  quoted: 'hello`n    world'`n  folded: >-`n    hello`n    world`n  flow: [1,`n    2]`n"
  $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($multiline),67108864,64,1000000)
@@ -208,7 +224,7 @@ Transform:
  git -C $root worktree add --detach -q $linked HEAD
  try {
   $linkedProject=Join-Path $linked 'Nested'
-  $linkedData=(& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $linkedProject -AssetPath Assets/Nested.prefab)|ConvertFrom-Json
+  $linkedData=(& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $linkedProject -AssetPath Assets/Nested.prefab -UnityCliPath $cliPath)|ConvertFrom-Json
   Check ($linkedData.success -and $linkedData.totalChanges -eq 0) 'Linked worktree exact snapshots'
  }finally{git -C $root worktree remove --force $linked}
  Write-Output "Serialized workflow assertions: $assertions; real CLI: $($diff.cliVersion); provider: $($diff.provider)"

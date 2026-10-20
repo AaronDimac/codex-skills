@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.IO;
 using System.Reflection;
 using AgentContext.Editor;
@@ -24,6 +25,41 @@ public static class BridgeRecoveryCheck {
         } catch (Exception e) { EditorApplication.update -= AwaitClient; Debug.LogException(e); EditorApplication.Exit(1); }
     }
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); checks++; }
+    static object Field(object value, string name) { return value.GetType().GetField(name).GetValue(value); }
+    static void CheckUnityEvents(GameObject target) {
+        var fixture = ScriptableObject.CreateInstance<BridgeEventFixture>();
+        var audio = target.AddComponent<AudioSource>();
+        var secondAudio = target.AddComponent<AudioSource>();
+        try {
+            UnityEditor.Events.UnityEventTools.AddVoidPersistentListener(fixture.clicked, secondAudio.Play);
+            UnityEditor.Events.UnityEventTools.AddVoidPersistentListener(fixture.clicked, secondAudio.Stop);
+            var budgetType = Exporter.GetNestedType("BudgetState", BindingFlags.NonPublic);
+            var budget = Activator.CreateInstance(budgetType, new object[] { null, null });
+            var summaries = (IEnumerable)Exporter.GetMethod("ExtractUnityEventSummaries", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { fixture, "", budget });
+            int index = 0;
+            foreach (var summary in summaries) {
+                Check((int)Field(summary, "listenerIndex") == index++, "Compact events preserve listener indices");
+                Check((string)Field(summary, "targetName") == target.name && (string)Field(summary, "targetHierarchyPath") == target.name
+                    && !string.IsNullOrEmpty((string)Field(summary, "targetIndexedPath")) && (int)Field(summary, "targetComponentOrdinal") == 1,
+                    "Compact events identify the exact target component");
+            }
+            Check(index == 2, "Compact events include both persistent listeners");
+            var extract = Exporter.GetMethod("ExtractUnityEvents", BindingFlags.NonPublic | BindingFlags.Static);
+            var left = extract.Invoke(null, new object[] { fixture, "", budget });
+            UnityEditor.Events.UnityEventTools.RemovePersistentListener(fixture.clicked, 1);
+            UnityEditor.Events.UnityEventTools.AddVoidPersistentListener(fixture.clicked, secondAudio.Pause);
+            var right = extract.Invoke(null, new object[] { fixture, "", budget });
+            var compare = Exporter.GetMethod("CompareEvents", BindingFlags.NonPublic | BindingFlags.Static);
+            var differences = (IList)Activator.CreateInstance(compare.GetParameters()[0].ParameterType);
+            compare.Invoke(null, new object[] { differences, "fixture", left.GetType().GetMethod("ToArray").Invoke(left, null), right.GetType().GetMethod("ToArray").Invoke(right, null) });
+            Check(differences.Count == 1 && (string)Field(differences[0], "path") == "fixture.events[clicked].listeners[1]"
+                && (string)Field(differences[0], "kind") == "modified", "Event comparison reports only the changed listener");
+        } finally {
+            UnityEngine.Object.DestroyImmediate(fixture);
+            UnityEngine.Object.DestroyImmediate(secondAudio);
+            UnityEngine.Object.DestroyImmediate(audio);
+        }
+    }
     static void Poll() { Exporter.GetField("nextHealthWriteTime", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, 0d); Exporter.GetMethod("WatchForAgentContextRequests", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null); }
     public static void Run() {
         try {
@@ -58,10 +94,21 @@ public static class BridgeRecoveryCheck {
             var target = new GameObject("DependencyFreeFixture");
             target.transform.position = new Vector3(1, 2, 3);
             target.AddComponent<BoxCollider>();
+            target.AddComponent<BridgeFieldFixture>();
+            CheckUnityEvents(target);
+            // A script-only project may never start import workers on its own.
+            EditorSettings.refreshImportMode = AssetDatabase.RefreshImportMode.OutOfProcessPerQueue;
+            AssetDatabase.RefreshSettings();
+            AssetDatabase.DesiredWorkerCount = 1;
+            AssetDatabase.ForceToDesiredWorkerCount();
             clientDeadline = DateTime.UtcNow.AddSeconds(120);
             EditorApplication.update += AwaitClient;
         } catch (Exception e) { Debug.LogException(e); EditorApplication.Exit(1); }
     }
+}
+
+public sealed class BridgeEventFixture : ScriptableObject {
+    public UnityEngine.Events.UnityEvent clicked = new UnityEngine.Events.UnityEvent();
 }
 
 // Runs in Unity's real background import processes, independently of the main

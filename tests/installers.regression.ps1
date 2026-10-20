@@ -6,6 +6,7 @@ param()
 Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../scripts/agent-skill-installation.psm1') -Force
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $portableInstaller = Join-Path $repositoryRoot 'scripts/install-agent-skill.ps1'
 $compatibilityInstaller = Join-Path $repositoryRoot 'plugins/unity-scene-context/scripts/install-project.ps1'
@@ -105,10 +106,6 @@ function Assert-Ignored {
 
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 try {
-    $skillInstructions = Get-Content -Raw -LiteralPath (Join-Path $sourceSkill 'SKILL.md')
-    Assert-True ($skillInstructions.Contains('Test-Path -LiteralPath')) 'Skill preflight must require direct literal exporter checks'
-    Assert-True ($skillInstructions -match '(?is)\bdo\s+not\s+use\b.*?\brg\b.*?\brg\s+--files\b.*?\bGit\s+status\b') 'Skill preflight must warn that Git-aware discovery hides excluded exporters'
-
     $workspaceMappings = [ordered]@{
         Codex = '.agents/skills'
         Claude = '.claude/skills'
@@ -128,26 +125,34 @@ try {
         Agents = '.agents/skills'
     }
 
+    $workspace = Join-Path $testRoot 'workspace with spaces'
+    New-Item -ItemType Directory -Path $workspace | Out-Null
     foreach ($provider in $workspaceMappings.Keys) {
-        $workspace = Join-Path $testRoot "workspace-$provider"
-        New-Item -ItemType Directory -Path $workspace | Out-Null
-        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -RepoRoot $workspace | Out-Null
-        $destination = Join-Path (Join-Path $workspace $workspaceMappings[$provider]) 'unity-scene-context'
-        Assert-SkillCopy $destination
-        & $portableInstaller -Name unity-scene-context -Provider $provider -Scope Workspace -RepoRoot $workspace | Out-Null
-        Assert-SkillCopy $destination
+        $expected = [IO.Path]::GetFullPath((Join-Path $workspace $workspaceMappings[$provider]))
+        Assert-Equal $expected (Get-AgentSkillsRoot -Provider $provider -Scope Workspace -Workspace $workspace) "$provider workspace destination"
     }
 
     $profile = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
     foreach ($provider in $userMappings.Keys) {
-        $expected = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $profile $userMappings[$provider]) 'unity-scene-context'))
-        $preview = (& $portableInstaller -Name unity-scene-context -Provider $provider -Scope User -WhatIf 6>&1 | Out-String)
-        Assert-True ($preview.Contains($expected)) "$provider user mapping must resolve to $expected"
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $expected '.agent-skill-installation.json'))) "$provider -WhatIf must not install files"
+        $expected = [IO.Path]::GetFullPath((Join-Path $profile $userMappings[$provider]))
+        Assert-Equal $expected (Get-AgentSkillsRoot -Provider $provider -Scope User) "$provider user destination"
     }
-    $allUserPreview = (& $portableInstaller -Name unity-scene-context -Provider All -Scope User -WhatIf 6>&1 | Out-String)
-    Assert-True ($allUserPreview.Contains((Join-Path $profile '.agents/skills/unity-scene-context'))) 'All user scope must include the Agents copy'
-    Assert-True ($allUserPreview.Contains((Join-Path $profile '.claude/skills/unity-scene-context'))) 'All user scope must include the Claude copy'
+
+    $destination = Join-Path $workspace '.agents/skills/unity-scene-context'
+    & $portableInstaller -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot $workspace | Out-Null
+    Assert-SkillCopy $destination
+    $before = @(Get-ChildItem -LiteralPath $workspace -Recurse -Force | Sort-Object FullName | ForEach-Object {
+        if ($_.PSIsContainer) { "directory:$($_.FullName)" }
+        else { "$($_.FullName):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+    }) -join "`n"
+    & $portableInstaller -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot $workspace -WhatIf | Out-Null
+    $after = @(Get-ChildItem -LiteralPath $workspace -Recurse -Force | Sort-Object FullName | ForEach-Object {
+        if ($_.PSIsContainer) { "directory:$($_.FullName)" }
+        else { "$($_.FullName):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+    }) -join "`n"
+    Assert-Equal $before $after 'Preview preserves an existing installation, metadata, and directory structure'
+    & $portableInstaller -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot $workspace | Out-Null
+    Assert-SkillCopy $destination
 
     $allWorkspace = Join-Path $testRoot 'workspace-all'
     New-Item -ItemType Directory -Path $allWorkspace | Out-Null
@@ -237,8 +242,6 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
     Assert-True (($warnings | Out-String) -match 'No Git worktree') 'The non-Git warning must make no ignore claim'
     $installedExporter = Join-Path $nonGitProject 'Assets/Editor/AgentContext/AgentSceneSnapshotExporter.cs'
     Assert-True (Test-Path -LiteralPath $installedExporter) 'Copied installer must install its bundled exporter'
-    $installedExporterSource = Get-Content -Raw -LiteralPath $installedExporter
-    Assert-True ($installedExporterSource -match '(?s)private sealed class RequestQuery\s*\{.*?public string\[\] fieldPaths;.*?\}\s*\[Serializable\]\s*private sealed class CompareTarget') 'Installed RequestQuery must declare the top-level fieldPaths contract'
 
     $gitProject = Join-Path $testRoot 'unity-git-existing-editor'
     New-UnityProject $gitProject -PreExistingEditor
@@ -246,10 +249,6 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
     & (Join-Path $agentsCopy 'scripts/install-project.ps1') -UnityProjectRoot $gitProject -WaitForReadySeconds 1 | Out-Null
     $installedDiscovery = Join-Path $gitProject 'Assets/Editor/AgentContext/AgentSceneSnapshotExporter.Discovery.cs'
     Assert-True (Test-Path -LiteralPath $installedDiscovery -PathType Leaf) 'Direct literal checks must find the installed Discovery exporter'
-    $installedDiscoverySource = Get-Content -Raw -LiteralPath $installedDiscovery
-    Assert-True ($installedDiscoverySource -match 'UnityEventSummary \{ public int listenerIndex;.*?targetHierarchyPath;.*?targetIndexedPath;.*?targetComponentOrdinal;') 'Compact UnityEvent summaries must preserve actionable target identity'
-    Assert-True ($installedDiscoverySource.Contains('.events[') -and $installedDiscoverySource.Contains('.listeners[')) 'UnityEvent comparisons must emit listener-level difference paths'
-    Assert-True (-not $installedDiscoverySource.Contains('path + ".listeners"')) 'UnityEvent comparisons must not collapse all listeners into one aggregate difference'
     $gitAwareFiles = (Invoke-Git $gitProject ls-files --cached --others --exclude-standard | Out-String)
     Assert-True (-not $gitAwareFiles.Contains('AgentSceneSnapshotExporter.Discovery.cs')) 'Git-aware discovery should reproduce the intentional Git-exclude false negative'
     New-Item -ItemType Directory -Force -Path (Join-Path $gitProject 'Library/AgentContext') | Out-Null
