@@ -12,6 +12,7 @@ The portable installer provides destinations for Codex, Claude Code, Gemini CLI,
 
 | Plugin | What it does | Setup |
 | --- | --- | --- |
+| [Documentation](plugins/documentation/README.md) | Write, review, audit, and maintain software documentation grounded in repository evidence. | [Installation and first use](plugins/documentation/README.md#installation) |
 | [Unity Scene Context](plugins/unity-scene-context/README.md) | Read-only live Inspector queries, saved Unity asset inspection, diffs, commit summaries, and conflict analysis. | [Installation and requirements](plugins/unity-scene-context/README.md#installation) |
 
 ## Install skills

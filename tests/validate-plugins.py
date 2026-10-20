@@ -16,7 +16,10 @@ for directory in (root / 'plugins').iterdir():
     assert re.fullmatch(r'\d+\.\d+\.\d+', manifest['version'])
     assert directory.name in published, f'{directory.name} absent from marketplace'
     assert published[directory.name]['source']['path'] == f'./plugins/{directory.name}'
-    assert manifest['interface']['capabilities'] == ['Read']
+    capabilities = manifest['interface']['capabilities']
+    assert isinstance(capabilities, list) and capabilities
+    assert len(capabilities) == len(set(capabilities))
+    assert set(capabilities) <= {'Read', 'Write'}
     descriptor_path = directory / 'installation.json'
     if descriptor_path.exists():
         descriptor = json.loads(descriptor_path.read_text(encoding='utf-8'))

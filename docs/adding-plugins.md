@@ -66,7 +66,7 @@ Put this in `.codex-plugin/plugin.json`, replacing the author and repository val
 }
 ```
 
-The current repository validator requires a numeric `major.minor.patch` version and exactly `["Read"]` capabilities. A capability that writes user content requires a deliberate change to repository policy and validation; copying this metadata would misrepresent it.
+The repository validator requires a numeric `major.minor.patch` version and a nonempty, unique subset of `["Read", "Write"]` capabilities. Declare the plugin's actual behavior: use `["Read"]` for read-only workflows and `["Read", "Write"]` for workflows that also edit user content, such as the [Documentation plugin](../plugins/documentation/README.md).
 
 Append the following object to the existing `plugins` array in [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json), preserving the other entries and valid JSON commas:
 
