@@ -4,7 +4,7 @@ Write, improve, review, audit, and maintain software documentation using reposit
 
 ## Installation
 
-Use an Agent Skills-compatible client with access to the repository being documented. This instruction-only skill needs no runtime helpers or project setup. The portable terminal installer requires PowerShell 7.6+; see the [shared installation guide](../../docs/installation.md) for client destinations and other installation routes.
+Use an Agent Skills-compatible client with access to the repository being documented. This instruction-only skill needs no runtime helpers or project setup. Its recommended scope is **User**, so it is available across the current account's projects. The portable terminal installer requires PowerShell 7.6+; see the [shared installation guide](../../docs/installation.md) for client destinations and other installation routes.
 
 From this checkout's root, preview and install for Codex:
 

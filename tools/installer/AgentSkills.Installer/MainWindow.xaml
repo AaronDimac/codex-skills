@@ -58,6 +58,8 @@
             <StackPanel Margin="0,4"><CheckBox IsChecked="{Binding Selected}" Content="{Binding Title}" Checked="CapabilityChanged" Unchecked="CapabilityChanged" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}"/><TextBlock Text="{Binding Installed}" FontSize="12"/></StackPanel>
           </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
 </StackPanel></Expander>
+          <TextBlock Text="Recommended scope: Documentation — User (across projects); Unity Scene Context and Windows Wizard UX — Workspace (this repository)." TextWrapping="Wrap" Margin="0,8,0,0"/>
+          <TextBlock Text="One scope covers selected skills; install mixed recommendations separately. Codex workspace installs use portable copies." TextWrapping="Wrap" Margin="0,4,0,0"/>
           <Expander Header="Advanced client installation" Margin="0,12"><StackPanel>          <Label Content="Installation _scope" Target="{Binding ElementName=Scope}"/>
           <ComboBox x:Name="Scope" SelectedIndex="0" SelectionChanged="ScopeChanged" AutomationProperties.Name="Installation scope"><ComboBoxItem Content="User — across projects"/><ComboBoxItem Content="Workspace — this repository"/></ComboBox>
 

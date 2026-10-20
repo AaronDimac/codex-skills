@@ -2,12 +2,12 @@
 
 Design, implement, refactor, and review Windows 11 desktop setup and provisioning wizards in C# and WPF. The skill focuses on clear task flow, prerequisite detection, configuration, installation, accessibility, and recovery.
 
-The skill has no runtime dependencies. Use an Agent Skills-compatible client; the portable terminal installer requires PowerShell 7.6+. For Codex marketplace installation, see the [shared installation guide](../../docs/installation.md#install-through-the-codex-marketplace).
+The skill has no runtime dependencies. Use an Agent Skills-compatible client; the portable terminal installer requires PowerShell 7.6+. Its recommended scope is **Workspace**, so it is available in the repository containing the wizard. For Codex marketplace installation, see the [shared installation guide](../../docs/installation.md#install-through-the-codex-marketplace); marketplace installs are user-scoped.
 
-Install a portable copy for Codex from this checkout's root:
+From this checkout's root, install a portable copy for Codex into the target repository:
 
 ```powershell
-pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name windows-wizard-ux -Provider Codex -Scope User
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name windows-wizard-ux -Provider Codex -Scope Workspace -RepoRoot '<absolute-workspace-path>'
 ```
 
 ## First use

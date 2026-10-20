@@ -12,6 +12,18 @@ Use this guide for any skill packaged in this repository, including skills you a
 
 Install and sign in to the client application separately. Terminal installers require PowerShell **7.6+ Core** on Windows x64, Linux x64, or macOS ARM64; install PowerShell separately on macOS/Linux. Windows PowerShell 5.1 is unsupported. Unity Scene Context supports saved workflows on these platforms; macOS/Linux project setup and live queries are experimental. Automatic Unity CLI installation remains Windows-only; elsewhere supply an existing CLI through PATH or `-UnityCliPath`. The desktop wizard targets Windows 11 x64 and can offer a PowerShell installation. Terminal installation from source also needs Git to clone the repository. Individual skills may need other tools; installing instructions alone does not install those dependencies.
 
+## Recommended install scope
+
+`User` installs for the current account across its projects; it is not a machine-wide install. `Workspace` installs into one repository. These are recommendations, and users can choose either scope.
+
+| Skill | Recommended scope |
+| --- | --- |
+| Documentation | User |
+| Unity Scene Context | Workspace |
+| Windows Wizard UX | Workspace |
+
+Each portable installer invocation installs one skill. The wizard applies one scope to all selected skills, so install separately to follow mixed recommendations. Codex marketplace plugin installs are user-scoped; use the portable skill route for a workspace install.
+
 ## Prepare a source checkout
 
 For either terminal route, open PowerShell 7 (`pwsh`), clone once, and run subsequent commands from the clone's root. The desktop wizard can use a bundled release without a clone.
@@ -23,11 +35,18 @@ cd codex-skills
 
 ## Install a portable skill
 
-Choose a skill directory name from `plugins/<plugin>/skills/<name>/`, and a provider from the [destination table](#provider-destinations). For example, preview and then install Unity Scene Context for Codex across projects:
+Choose a skill directory name from `plugins/<plugin>/skills/<name>/`, and a provider from the [destination table](#provider-destinations). Unity Scene Context is recommended for one workspace. Preview and then install it for Codex with the target repository path:
 
 ```powershell
-pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope User -WhatIf
-pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope User
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot '<absolute-workspace-path>' -WhatIf
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Codex -Scope Workspace -RepoRoot '<absolute-workspace-path>'
+```
+
+For Documentation, use the recommended User scope:
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name documentation -Provider Codex -Scope User -WhatIf
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name documentation -Provider Codex -Scope User
 ```
 
 For a skill added to your checkout, substitute its skill name. The terminal installer requires a matching `SKILL.md` under exactly one plugin and that plugin's manifest. The wizard and release bundle additionally discover entries through the marketplace catalog; follow [Add a plugin or skill](adding-plugins.md) to make a new capability available through every route.

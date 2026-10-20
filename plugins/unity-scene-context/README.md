@@ -64,6 +64,8 @@ Choose one route below. All repository-relative commands assume your terminal is
 
 For client selection, general installation checks, and setup troubleshooting shared by all skills, use the [repository installation guide](../../docs/installation.md). The instructions below cover Unity project setup and its additional effects.
 
+The recommended scope for Unity Scene Context is **Workspace**, keeping the skill available in the repository where you use it. Codex marketplace installs are user-scoped; choose a portable skill installation to follow this workspace recommendation.
+
 Two paths have different purposes:
 
 - **`RepoRoot`**: the target repository in which a workspace skill is installed. In GitHub Desktop, right-click its repository name and choose **Copy repo path**.
@@ -114,10 +116,10 @@ Skill and exporter customization checks run before installation writes. Add `-Wh
 
 ### Skill-only installation
 
-Omit `-SetupProject` and project-specific options. For example, install for Gemini CLI across projects:
+Omit `-SetupProject` and project-specific options. For example, install for Gemini CLI in one workspace:
 
 ```powershell
-./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Gemini -Scope User
+./scripts/install-agent-skill.ps1 -Name unity-scene-context -Provider Gemini -Scope Workspace -RepoRoot '<absolute-repository-path>'
 ```
 
 Use `-Provider Agents` for the shared interoperable location. Workspace installs require `-Scope Workspace -RepoRoot '<repository-path>'`. Provider-native `gh skill install` is another skill-only route.
