@@ -56,6 +56,24 @@ MonoBehaviour:
         $answer=@{taskId=$task.id;assetPath=$task.assetPath;objectPath=$task.objectPath;component=$task.component;fieldPath=$task.fieldPath;source='saved';evidence=($task.evidenceFragments -join "`n")}
         foreach ($key in $task.expected.Keys) { $answer[$key]=$task.expected[$key] }
         Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Known answer grades correct'
+        $relevant=switch ($task.category) {scalar{@('fileID','value')}reference{@('fileID','targetFileID','targetObjectPath')}event{@('fileID','targetFileID','targetObjectPath','method')}}
+        foreach ($key in $task.expected.Keys | Where-Object { $_ -notin $relevant }) { $answer[$key]='extra information' }
+        Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Unused answer fields do not invalidate correct facts'
+        foreach ($key in $task.expected.Keys | Where-Object { $_ -notin $relevant }) { $answer.Remove($key) }
+        Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Unused answer fields may be absent'
+        foreach ($key in $relevant) {
+            $original=$answer[$key];$answer[$key]='wrong'
+            Check ((Test-BenchmarkAnswer $task $answer) -eq 'incorrect') "Incorrect applicable field $key is rejected"
+            $answer.Remove($key)
+            Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') "Missing applicable field $key is rejected"
+            $answer[$key]=$original
+        }
+        if ($task.category -eq 'reference') {
+            foreach ($value in @($task.expected.targetFileID,('{fileID: '+$task.expected.targetFileID+'}'))) {
+                $answer.value=$value
+                Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Reference regression: redundant scalar or serialized reference value is accepted'
+            }
+        }
         $answer.source='live';Check ((Test-BenchmarkAnswer $task $answer) -eq 'incorrect') 'Live source rejected'
         $answer.source='saved';$answer.evidence='';Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') 'Missing evidence rejected'
         $answer.Remove('fileID');Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') 'Missing identity rejected'

@@ -52,6 +52,8 @@ Savings use `100 × (baseline − skill) / baseline`. Negative savings are retai
 
 Each answer must identify the component fileID, requested value or target, saved provenance, and literal source fragments. Incorrect, incomplete, timed-out, failed, and invalid runs remain visible. The oracle uses the existing serialized parser plus literal raw-record verification; it is not independent certification that every parser behavior is correct. V1 does not test the complete skill operation surface.
 
+The grader checks only answer fields applicable to the task category: scalar value, reference target, or event target and method, plus common identity/provenance/evidence fields. Unused fields may be omitted or populated without affecting correctness. Version 4.5.1 fixes earlier false failures caused by requiring unused fields to be empty.
+
 Exit codes are `0` for all scheduled runs correct and valid, `1` for an unsuccessful or interrupted batch, and `2` for preparation failure. Partial results are retained. Worker workspaces are retained in the temporary directory identified by `workerRoot` in the report; they can be removed manually after the batch. Credentials are not copied into reports. Transcripts and manifests contain local paths and project facts, so review them before sharing.
 
 ## Isolation and interpretation

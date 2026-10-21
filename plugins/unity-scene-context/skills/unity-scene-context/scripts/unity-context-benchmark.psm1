@@ -280,11 +280,17 @@ function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$Wo
 
 function Test-BenchmarkAnswer($Task, $Answer) {
     if (-not $Answer) { return 'incomplete' }
-    foreach ($key in @('taskId','assetPath','objectPath','component','fieldPath','fileID','value','targetFileID','targetObjectPath','method','source','evidence')) {
+    $answerFields=switch ($Task.category) {
+        'scalar' { @('fileID','value') }
+        'reference' { @('fileID','targetFileID','targetObjectPath') }
+        'event' { @('fileID','targetFileID','targetObjectPath','method') }
+        default { return 'incorrect' }
+    }
+    foreach ($key in @('taskId','assetPath','objectPath','component','fieldPath','source','evidence')+$answerFields) {
         if (-not $Answer.ContainsKey($key)) { return 'incomplete' }
     }
     if ($Answer.taskId -cne $Task.id -or $Answer.assetPath -cne $Task.assetPath -or $Answer.objectPath -cne $Task.objectPath -or $Answer.component -cne $Task.component -or $Answer.fieldPath -cne $Task.fieldPath -or $Answer.source -cne 'saved') { return 'incorrect' }
-    foreach ($key in $Task.expected.Keys) { if ([string]$Answer[$key] -cne [string]$Task.expected[$key]) { return 'incorrect' } }
+    foreach ($key in $answerFields) { if ([string]$Answer[$key] -cne [string]$Task.expected[$key]) { return 'incorrect' } }
     if (@($Task.evidenceFragments | Where-Object { -not ([string]$Answer.evidence).Contains($_, [StringComparison]::Ordinal) }).Count) { return 'incomplete' }
     return 'correct'
 }
