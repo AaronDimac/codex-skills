@@ -120,6 +120,10 @@ pwsh -NoProfile -File tests/unity-cli-benchmark.tests.ps1
 
 The release-review skill and benchmark are excluded from installation; the benchmark is also excluded from ordinary regression execution.
 
+The separate [agent benchmark launcher](plugins/unity-scene-context/skills/unity-scene-context/references/benchmark.md) is bundled with the skill. Its offline fake-Codex/bridge checks run in ordinary regression through `tests/unity-context-benchmark.ps1`; real model sessions are explicit manual checks and consume Codex usage. The agent benchmark does not replace the CLI transport benchmark or Editor integration tests.
+
+For one billable task pair with a disposable Windows Editor project, run `pwsh -NoProfile -File tests/unity-context-benchmark.live.ps1 -EditorPath '<Editor-executable>' -EditorVersion '<installed-version>'`. This compiles and saves only its own fixture, installs a portable skill there, launches its own Editor, and shuts that Editor down afterward. It retains the fixture and reports under the temporary directory without touching an already-open project.
+
 ## Prepare a pull request
 
 Review `git diff` and `git status` for unintended files. Keep generated project context, credentials, caches, build outputs, and machine-specific paths out of commits. Update the documentation nearest the changed contract and link to it instead of duplicating it. Report checks actually run, their results, and unavailable Editor/client verification.

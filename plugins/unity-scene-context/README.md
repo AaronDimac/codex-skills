@@ -167,6 +167,8 @@ Ask your agent to inspect scene wiring, compare prefabs, summarize staged change
 
 Runtime parameters and examples live in the [skill instructions](skills/unity-scene-context/SKILL.md), [request contract](skills/unity-scene-context/references/request-contract.md), [examples](skills/unity-scene-context/references/examples.md), and [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md).
 
+To measure agent token usage and elapsed time with and without the skill, use the explicitly invoked Windows [benchmark launcher](skills/unity-scene-context/references/benchmark.md). It selects saved-state questions from an existing project and runs fresh Codex workers sequentially, retaining correctness grades and actual usage. Unity must be open with the exporter activated. The default batch uses up to 18 worker sessions and consumes normal Codex usage.
+
 ## Update, customization, and removal
 
 Follow the [shared update and customization workflow](../../docs/installation.md#update-and-preserve-customizations) for portable copies. Rerun project setup to update the exporter too; use `-Force` only when intentionally replacing differing exporter files. Legacy installation metadata is handled conservatively.

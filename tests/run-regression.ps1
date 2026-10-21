@@ -19,6 +19,7 @@ $suites = @('toolchain.regression.ps1', 'installers.regression.ps1', 'uninstalle
     'unity-serialized-context.ps1', 'unity-dependency-free.ps1', 'unity-vcs-diff.ps1', 'unity-cli-support.ps1', 'unity-pipeline-installer.ps1')
 $failed = @()
 $suites += 'unity-portability.ps1'
+$suites += 'unity-context-benchmark.ps1'
 if ($IsWindows) { $suites += @('unity-cli-installer.ps1', 'installer-wizard.regression.ps1', 'unity-wizard-setup.ps1') }
 else { Write-Host 'Skipping Windows-only automatic CLI installer and desktop wizard suites.' }
 Push-Location $root

@@ -109,4 +109,6 @@ Every session and one-shot summary includes `clientSummaryVersion: "1"`, provena
 
 ## Safety boundary
 
+For an explicitly requested performance benchmark, use the Windows launcher in `scripts/invoke-unity-context-benchmark.ps1`; read [references/benchmark.md](references/benchmark.md) for prerequisites, usage costs, isolation limits, and report interpretation. It runs paired Codex sessions sequentially against saved project facts. Do not launch a benchmark during ordinary inspection or from a benchmark worker.
+
 Do not create, modify, move, rename, save, or delete authored Unity content while gathering context. Do not use batch mode against an already-open project. If the Editor is compiling, updating, playing, or unavailable, report the state and wait for a fresh status response.
