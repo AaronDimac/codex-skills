@@ -1,5 +1,7 @@
 # Measure agent token and time savings
 
+For related questions about a specific scene, feature wiring, scene comparisons, and commit explanations, use the [three-turn workflow benchmark](#measure-complete-workflow-conversations). The single-question benchmark below remains available for protocol-v2 comparisons.
+
 The Windows benchmark launcher compares fresh Codex CLI sessions answering the same saved-state questions. Only one condition receives Unity Scene Context; both may search YAML, read C#, run ordinary installed executables, and write temporary analysis scripts. Unity must remain open and idle with the exporter activated. Questions concern saved working-tree bytes, including uncommitted changes, rather than unsaved Inspector state.
 
 ## Run a batch
@@ -84,3 +86,64 @@ Workers have a writable scratch directory and bridge transport directory. Author
 This is **audited isolation, not an OS-enforced read boundary**. Indirect shell access, obfuscated paths, and undisclosed tool behavior may escape command inspection. User/managed Codex configuration can also affect tool availability; unsupported preflights must fail rather than bypass organizational controls. Authentication is reused for the execution account; running under a different Windows account may require `codex login` there.
 
 Workers run sequentially in fresh sessions with alternating condition order. Pre-existing bridge outputs are prohibited as inputs, but shared operating-system, prompt, and Editor caches are not reset. These are pilot results for selected questions on this machine, not statistical-significance claims or general savings guarantees. Broaden tasks and projects before publishing broad claims.
+
+## Measure complete workflow conversations
+
+Plugin 4.6.0 adds a separate saved-state launcher, `scripts/invoke-unity-workflow-benchmark.ps1`. It uses workflow protocol `1` and report format `3`; the single-question launcher and its format remain unchanged. It needs Windows, PowerShell 7.6+, Git, and an authenticated Codex CLI supporting explicit `exec resume <session-id>`, JSON events, and output schemas. It needs no Unity Editor, exporter, Pipeline, or extra Python dependency.
+
+Each scenario has three fixed user turns in one conversation. Each condition/repetition starts a fresh session and scratch directory. Follow-ups resume the exact captured session ID and repeat the same model, skill-isolation, and tool restrictions. Incorrect or incomplete answers receive the next scripted question without grading feedback. Execution failure, invalid telemetry, isolation violations, and timeouts stop that conversation. Shared caches remain uncontrolled; report first-turn and follow-up costs separately rather than calling them cold and warm measurements.
+
+### Prepare and review scenarios without model usage
+
+Keep project-specific definitions and answer keys outside the repository and Unity project. Independently author the expected facts from serialized records, GUID metadata, Git blobs, and relevant C# contracts. The evaluated helper must not be the sole answer key. Use a local definition JSON with these fields:
+
+| Field | Contract |
+| --- | --- |
+| `workflowProtocolVersion` | `1` |
+| `inputPaths` | Project-relative files to hash, including selected scenes and evidence dependencies |
+| `revisions` | Full immutable Git commit hashes used by historical evidence; otherwise an empty array |
+| `scenarios` | Objects with unique safe `id`, `assetPaths`, `brief`, and exactly three `turns` |
+| Turn `prompt` | Fixed user question; no expected values or grading feedback |
+| Turn `responseSchema` | JSON Schema requiring normal prose `answer` and structured `facts`; describe every requested field without expected values |
+| Turn `checks` | Private checks with unique `id`, RFC 6901 `pointer` under `/facts`, Boolean `required`, `comparison`, `expected`, and `evidence` |
+| Check `comparison` | `exact` for scalars/ordered listeners; `unordered` for complete inventories; `oneOf` for approved equivalent answers; `numeric` with explicit nonnegative `absoluteTolerance` |
+| Check `evidence` | Array of `{path, source, quote}`; source is `worktree` or `revision`; historical evidence also supplies a pinned `revision` |
+| Check `reviewReason` | Optional ambiguity explanation; a required check with this field yields `needsReview` |
+
+IDs use letters, digits, underscores, and hyphens. `exact` compares types, case, complete object contents, and array order; object property order is ignored. `unordered` compares complete arrays and retains duplicate counts, so an extra listener cannot disappear. Numeric comparisons do not coerce string values. Encode component identities and numeric serialized spellings as strings when the task requires their exact representation. Give before/after sides and transfer direction explicit names in comparison schemas.
+
+Run preparation locally; it validates source quotations, pins byte hashes, and creates a new private `scenarios.json` plus `review.md`. It does not call a model or mutate the project:
+
+```powershell
+pwsh -NoProfile -File '<installed-skill>/scripts/prepare-unity-workflow-benchmark.ps1' `
+  -UnityProjectRoot 'C:/Projects/MyGame' `
+  -DefinitionPath 'C:/Benchmarks/private/definition.json' `
+  -OutputDirectory 'C:/Benchmarks/private/review-01'
+```
+
+Review all questions, response schemas, expected collections, accepted equivalents, numeric tolerances, and quoted evidence once before running. Preparation validates that quotations exist; it does not prove that every expected interpretation is correct. The review document prints the pack SHA256. A changed pack requires another review and a new hash; changed source files require preparing a new pack. Critical unresolved facts must be resolved before approving the pilot.
+
+Only prompts, briefs, and response schemas go to workers. Expected facts, check IDs, private evidence, and review documents do not. Do not use schema constants, enums, or descriptions to disclose expected task answers. The schema may define a public action vocabulary but cannot select the expected action for the worker.
+
+### Run the reviewed pilot explicitly
+
+```powershell
+pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-workflow-benchmark.ps1' `
+  -UnityProjectRoot 'C:/Projects/MyGame' `
+  -ScenarioPath 'C:/Benchmarks/private/review-01/scenarios.json' `
+  -ReviewedScenarioSha256 '<SHA256-from-reviewed-pack>'
+```
+
+Defaults are `-Model gpt-6-luna -ReasoningEffort high -Repeats 2 -TimeoutSeconds 300 -ConversationTimeoutSeconds 600`. Five scenarios schedule 20 conversations and up to 60 model turns. Allow up to 200 minutes of worker-conversation deadlines plus preparation and input checks. Supply `-CodexPath` or a new `-OutputDirectory` when needed. Other models can be selected explicitly, but keep them identical across conditions. Normal Codex usage applies; no dollar conversion is estimated.
+
+Keep the source project idle. The launcher shares the existing per-project benchmark lock, hashes authored project files, records Git state, relevant repository instructions, the reviewed pack and skill payload, and checks them around each conversation. New instruction files are detected too. Persistent changes invalidate the affected pair and stop the batch without restoring files. Changes made and reverted between checkpoints are not detected. Workers use scratch space and saved helpers; live/bridge queries are excluded. Commit-summary tasks must derive wording from the changes, without reading the selected commit's original message.
+
+### Interpret workflow results
+
+The report labels its score **verified factual/checklist accuracy**. Structured facts are scored; prose readability, gameplay correctness, unsupported narrative claims, and the quality of commit wording remain unscored. Full conversation success requires every required check on all three turns. A correct later answer does not erase an earlier failure. Missing fields are incomplete, different facts are incorrect, and unresolved checks need review; optional checks do not compensate for required failures. Schema failures also prevent success. Runtime and isolation failures take precedence over answer grades.
+
+`report.md` shows accuracy by workflow/turn/conversation, required checks passed, all-attempt tokens and worker time, first-turn versus follow-up costs, per-turn links, and failure details. `report.json` retains expected/actual diagnostics, telemetry, session IDs, snapshot fingerprints, report/protocol versions, and the reviewed pack hash. The local `private-scenarios.json` retains the exact rubric. Keep these artifacts private.
+
+Savings include only pairs with two completely correct conversations and completed final input checks. All unsuccessful attempts remain in totals. Cached input is already included in input tokens; exposed reasoning tokens are not added again. Missing usage is counted rather than estimated. Worker time covers process execution; preparation, grading, input checks, and orchestration are outside paired worker-time savings. With no qualifying pairs, savings show `N/A — no correct validated pairs`.
+
+Tests use fake workers and isolated fixtures; they cannot certify compatibility with every CLI release or prove that the scene advice works in play mode. Run a billable pilot only after reviewing the scenario pack. Interpret findings per workflow and disclose the new protocol when comparing older benchmark results.
