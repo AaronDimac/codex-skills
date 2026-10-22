@@ -31,7 +31,7 @@ namespace UnitySerialized {
   string Unquote(string s) {
    if(s[0]=='\''){if(s.Length<2||s[s.Length-1]!='\'')throw Bad("Unclosed scalar");return s.Substring(1,s.Length-2).Replace("''","'");}
    if(s.Length<2||s[s.Length-1]!='"')throw Bad("Unclosed scalar");
-   var b=new StringBuilder();for(int i=1;i<s.Length-1;i++){char c=s[i];if(c!='\\'){b.Append(c);continue;}if(++i>=s.Length-1)throw Bad("Malformed escape");c=s[i]; string codes="0abtnvfre \"/\\"; string values="\0\a\b\t\n\v\f\r\u001b \"/\\";int k=codes.IndexOf(c);if(k>=0)b.Append(values[k]);else if(c=='u'||c=='U'||c=='x'){int len=c=='U'?8:c=='u'?4:2;if(i+len>=s.Length)throw Bad("Malformed Unicode escape");int code=Int32.Parse(s.Substring(i+1,len),NumberStyles.HexNumber);b.Append(Char.ConvertFromUtf32(code));i+=len;}else throw Bad("Unsupported escape");}return b.ToString();
+   var b=new StringBuilder();for(int i=1;i<s.Length-1;i++){char c=s[i];if(c!='\\'){b.Append(c);continue;}if(++i>=s.Length-1)throw Bad("Malformed escape");c=s[i]; string codes="0abtnvfre_ \"/\\"; string values="\0\a\b\t\n\v\f\r\u001b\u00a0 \"/\\";int k=codes.IndexOf(c);if(k>=0)b.Append(values[k]);else if(c=='u'||c=='U'||c=='x'){int len=c=='U'?8:c=='u'?4:2;if(i+len>=s.Length)throw Bad("Malformed Unicode escape");int code=Int32.Parse(s.Substring(i+1,len),NumberStyles.HexNumber);b.Append(Char.ConvertFromUtf32(code));i+=len;}else throw Bad("Unsupported escape");}return b.ToString();
   }
   static string StripComment(string s) {char q='\0';for(int i=0;i<s.Length;i++){char c=s[i];if(q!='\0'){if(c=='\\'&&q=='"'){i++;continue;}if(c==q){if(q=='\''&&i+1<s.Length&&s[i+1]=='\''){i++;continue;}q='\0';}continue;}if(c=='\''||c=='"')q=c;else if(c=='#'&&(i==0||Char.IsWhiteSpace(s[i-1])))return s.Substring(0,i).TrimEnd();}return s;}
   Node Inline(string text,int depth) {
@@ -47,7 +47,14 @@ namespace UnitySerialized {
   static bool Closed(string s) {char q='\0';int nest=0;for(int i=0;i<s.Length;i++){char c=s[i];if(q!='\0'){if(c=='\\'&&q=='"'){i++;continue;}if(c==q){if(q=='\''&&i+1<s.Length&&s[i+1]=='\''){i++;continue;}q='\0';}continue;}if(c=='\''||c=='"')q=c;else if(c=='{'||c=='[')nest++;else if(c=='}'||c==']')nest--;}return q=='\0'&&nest==0;}
   Node Value(string text,int indent,int depth) {
    text=StripComment(text.Trim());if((text.StartsWith("\"")||text.StartsWith("'")||text.StartsWith("{")||text.StartsWith("["))&&!Closed(text)){
-    var continuation=new StringBuilder(text);while(!Closed(continuation.ToString())){if(pos>=lines.Length||lines[pos].StartsWith("---")||(lines[pos].Trim().Length>0&&Indent(lines[pos])<=indent))throw Bad("Unclosed multiline value");string next=lines[pos].Trim();pos++;if(continuation.Length>0&&continuation[continuation.Length-1]=='\\'){continuation.Length--;continuation.Append(next);}else continuation.Append(next.Length==0?"\n":" "+next);}text=continuation.ToString();
+    var continuation=new StringBuilder(text);while(!Closed(continuation.ToString())){
+     if(pos>=lines.Length||lines[pos].StartsWith("---"))throw Bad("Unclosed multiline value");
+     string next=lines[pos].Trim();
+     // Unity can emit a standalone closing quote at column zero.
+     bool closingQuote=(text[0]=='\''||text[0]=='"')&&next==text.Substring(0,1)&&Closed(continuation.ToString()+" "+next);
+     if(!closingQuote&&next.Length>0&&Indent(lines[pos])<=indent)throw Bad("Unclosed multiline value");
+     pos++;if(continuation.Length>0&&continuation[continuation.Length-1]=='\\'){continuation.Length--;continuation.Append(next);}else continuation.Append(next.Length==0?"\n":" "+next);
+    }text=continuation.ToString();
    }
    if(Regex.IsMatch(text,@"^[|>][+-]?[1-9]?$")||Regex.IsMatch(text,@"^[|>][1-9][+-]?$$")) {
     bool fold=text[0]=='>';var parts=new List<string>();int contentIndent=-1;while(pos<lines.Length){string line=lines[pos];if(line.Trim().Length!=0&&Indent(line)<=indent)break;if(line.Trim().Length!=0&&contentIndent<0)contentIndent=Indent(line);if(line.Trim().Length!=0&&Indent(line)<contentIndent)throw Bad("Malformed multiline indentation");parts.Add(line.Trim().Length==0?"":line.Substring(contentIndent));pos++;}

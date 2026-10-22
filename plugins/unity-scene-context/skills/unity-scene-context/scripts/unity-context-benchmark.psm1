@@ -7,7 +7,7 @@ function Write-BenchmarkJson($Path, $Value) {
     [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 90), [Text.UTF8Encoding]::new($false))
 }
 
-function New-BenchmarkProcess($Executable, [string[]]$Arguments, $Directory) {
+function New-BenchmarkProcess($Executable, [string[]]$Arguments, $Directory, [hashtable]$Environment = @{}) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     if ([IO.Path]::GetExtension($Executable) -eq '.ps1') {
         $start.FileName = (Get-Process -Id $PID).Path
@@ -25,6 +25,7 @@ function New-BenchmarkProcess($Executable, [string[]]$Arguments, $Directory) {
     $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($key in $Environment.Keys) { $start.Environment[$key]=[string]$Environment[$key] }
     return [Diagnostics.Process]::Start($start)
 }
 
@@ -207,11 +208,11 @@ function New-BenchmarkOverrides($State, $SkillPath, [bool]$Enabled, $Model, $Rea
     return ,$overrides.ToArray()
 }
 
-function Invoke-BenchmarkWorker($Executable, [string[]]$Arguments, $Directory, $Prompt, $LogPath, $ErrorPath, [int]$TimeoutSeconds) {
+function Invoke-BenchmarkWorker($Executable, [string[]]$Arguments, $Directory, $Prompt, $LogPath, $ErrorPath, [int]$TimeoutSeconds, [hashtable]$Environment = @{}) {
     $process=$null; $stdout=$null; $stderr=$null; $watch=[Diagnostics.Stopwatch]::StartNew(); $status='completed'
     try {
         $stdout=[IO.File]::Create($LogPath); $stderr=[IO.File]::Create($ErrorPath)
-        $process=New-BenchmarkProcess $Executable $Arguments $Directory
+        $process=New-BenchmarkProcess $Executable $Arguments $Directory $Environment
         $outTask=$process.StandardOutput.BaseStream.CopyToAsync($stdout)
         $errTask=$process.StandardError.BaseStream.CopyToAsync($stderr)
         $inputTask=$process.StandardInput.WriteAsync($Prompt);$inputClosed=$false
@@ -237,7 +238,7 @@ function Invoke-BenchmarkWorker($Executable, [string[]]$Arguments, $Directory, $
 
 function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$WorkspacePath) {
     $usage=$null; $violations=[Collections.Generic.List[string]]::new();$toolCalls=0;$helperTimings=@();$failed=$false;$toolOutputBytes=0;$commands=@{};$repeatedCommands=0
-    foreach ($line in [IO.File]::ReadLines($LogPath)) {
+    foreach ($line in [IO.File]::ReadAllLines($LogPath)) {
         try { $event=$line | ConvertFrom-Json -AsHashtable } catch { $failed=$true;continue }
         if ($event.type -eq 'turn.completed') {
             if ($event.usage -isnot [Collections.IDictionary]) { $failed=$true;continue }

@@ -5,7 +5,7 @@
 Validates independently authored scenario facts and writes a private pack for human review.
 .DESCRIPTION
 Does not call a model, use the evaluated parser, drive Unity, or change project files.
-The definition supplies workflowProtocolVersion=1, inputPaths, revisions and scenarios.
+The definition supplies workflowProtocolVersion=3, workflowAnswerContractVersion=2, inputPaths, revisions and scenarios.
 #>
 [CmdletBinding()]
 param(
@@ -22,6 +22,7 @@ $output=ConvertTo-AgentFullPath $OutputDirectory
 if ($output.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or $output.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Keep private packs outside the project.' }
 if (Test-Path -LiteralPath $output) { throw 'OutputDirectory already exists; earlier review packs are never overwritten.' }
 $pack=Get-Content -LiteralPath $DefinitionPath -Raw | ConvertFrom-Json -AsHashtable
+$pack.repositoryRoot=Get-WorkflowBenchmarkRepository $root
 $pack.inputs=[ordered]@{}
 foreach ($relative in @($pack.inputPaths | Sort-Object -Unique)) { $pack.inputs[$relative]=Get-BenchmarkHash (Get-WorkflowBenchmarkPath $root $relative) }
 $pack.Remove('inputPaths')
@@ -64,6 +65,7 @@ $hash=Get-BenchmarkHash $packPath
 $lines=@('# Workflow pilot review','',"Pack SHA256: $hash",'',
     'Review the questions, complete expected collections, required checks, accepted alternatives, and evidence before launching a paid batch.',
     'Only structured facts are scored. Prose is retained but ungraded. A needsReview check cannot produce a successful conversation.',
+    'Protocol 3 / workflow answer contract 2 / report format 5: exact-output compliance is scored; prose usefulness is unscored. Required unresolved expectations block readiness.',
     'Inputs must remain unchanged. The launcher requires this reviewed pack hash; editing the pack requires a new review.','')
 $evidenceIndex=@{};$evidenceEntries=@()
 foreach ($scenario in $pack.scenarios) {
@@ -71,7 +73,7 @@ foreach ($scenario in $pack.scenarios) {
     $number=0
     foreach ($turn in $scenario.turns) {
         $number++
-        $lines+=@("### Turn $number",'',$turn.prompt,'','Response schema:','```json',($turn.responseSchema | ConvertTo-Json -Depth 90),'```','')
+        $lines+=@("### Turn $number",'',$turn.prompt,'','Public answer contract:',(@(Get-WorkflowBenchmarkContract $turn.responseSchema) -join "`n"),'','Response schema:','```json',($turn.responseSchema | ConvertTo-Json -Depth 90),'```','')
         foreach ($check in $turn.checks) {
             $lines+=@("#### $($check.id)",'',"Required: $($check.required). Comparison: $($check.comparison). Answer location: $($check.pointer).",'','Expected:','```json',(ConvertTo-Json -InputObject $check.expected -Depth 90),'```','')
             if ($check.Contains('absoluteTolerance')) { $lines+="Absolute tolerance: $($check.absoluteTolerance)." }
@@ -91,10 +93,13 @@ for ($i=0;$i -lt $evidenceEntries.Count;$i++) {
     $evidence=$evidenceEntries[$i]
     $lines+=@("### E$($i+1)",'',"$($evidence.path) [$($evidence.source) $($evidence.revision)]",'','```text',$evidence.quote,'```','')
 }
+$unresolved=@($pack.scenarios | ForEach-Object { $_.turns } | ForEach-Object { $_.checks } | Where-Object { $_.required -and $_.reviewReason })
+$lines+=@('## Readiness','',$(if ($unresolved.Count) { 'BLOCKED: unresolved required expectations. Resolve them and regenerate before review for a run.' } else { 'Evidence prepared; no unresolved required expectations. Offline parsing and sandbox Git checks must pass before marking a pilot ready for human review. Not a runtime certification.' }),"Repository root: $($pack.repositoryRoot)",'')
 $lines+=@('## Inputs','', '```json',($pack.inputs | ConvertTo-Json -Depth 10),'```','',
     'After reviewing, run the workflow launcher with -ScenarioPath pointing to scenarios.json and -ReviewedScenarioSha256 set to the hash above. Defaults: gpt-6-luna/high, 2 repetitions, 300 seconds per turn, 600 seconds per conversation. No model was called during preparation.')
 [IO.File]::WriteAllLines((Join-Path $output 'review.md'),$lines,[Text.UTF8Encoding]::new($false))
 $overview=@('# Workflow pilot overview','',"Pack SHA256: $hash",'',
+    $(if ($unresolved.Count) { 'BLOCKED: unresolved required expectations; resolve and regenerate before approving a run.' } else { 'Evidence prepared; see review.md and the pilot readiness checks before approving a run.' }), '',
     "$($pack.scenarios.Count) workflows, three fixed turns each. Defaults: two conditions and two repetitions; $($pack.scenarios.Count*12) model turns.",'',
     'Review these questions first, then [review.md](review.md) for full schemas, expected facts and independent evidence. Complex facts below show their size, not a substitute for their full expected values.',
     'This scores structured facts only; prose usefulness is unscored. Preparation did not call a model.','')

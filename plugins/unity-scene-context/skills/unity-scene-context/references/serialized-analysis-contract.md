@@ -17,6 +17,31 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-chang
 pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
 ```
 
+For a known component ID, put the query in a scratch file to avoid shell quoting problems. This synthetic example selects component `3` in `Assets/Test.unity`; substitute an ID returned by discovery in your project. A GameObject ID selects that record, not all of its components.
+
+```powershell
+Set-Content -LiteralPath ./component-query.json -Value '{"identities":["3"],"projections":["events","references"]}'
+pwsh -NoProfile -File '<skill>/scripts/invoke-unity-asset-context.ps1' `
+  -UnityProjectRoot '<project>' -AssetPath Assets/Test.unity -QueryJsonPath ./component-query.json
+```
+
+Query limits only narrow command limits. To retrieve up to 40 fields from the same component, raise the command limit explicitly too:
+
+```powershell
+Set-Content -LiteralPath ./fields-query.json -Value '{"identities":["3"],"projections":["properties"],"limits":{"MaxPropertiesPerGroup":40}}'
+pwsh -NoProfile -File '<skill>/scripts/invoke-unity-asset-context.ps1' `
+  -UnityProjectRoot '<project>' -AssetPath Assets/Test.unity -QueryJsonPath ./fields-query.json `
+  -MaxPropertiesPerGroup 40 -MaxOutputBytes 65536
+```
+
+Interpret the envelope before deciding the next step:
+
+- `coverage: incomplete` or `success: false`: analysis failed or parsing stopped. Earlier records may be available, but cannot establish that a later object is absent. Read the bounded errors/warnings; correct the source/limit issue or inspect the narrowly selected raw record with ordinary tools. Do not skip malformed records or treat the partial parse as complete.
+- `coverage: partial`: parsing succeeded but output omitted groups, properties, or values. Use `omissions` and truncation metadata to narrow identities/fieldPaths first, then raise the relevant command limit if necessary.
+- `coverage: complete`, `success: true`, zero matching groups: the selected source was analyzed completely and the query matched no records. Check source/revision, component ID, and filters before concluding absence from that source.
+
+Ordinary tools remain available for narrowly scoped raw-record inspection when a helper cannot answer the question. Keep source/revision provenance explicit; read only the needed record and nearby delimiter context when troubleshooting parsing.
+
 ## Envelope and values
 
 Responses contain `serializedAnalysisVersion`, `provider`, `operation`, `projectPath`, and `assetPath` once. Source identities contain `kind`, requested `ref`, resolved `revision`, `blobSha`, `sha256`, and `exists`. Snapshots use exact bytes; external references retain GUID/fileID and never borrow historical names from current assets. Local references resolve only within the selected asset. Asset identity plus fileID/classId is the identity key; display names are non-unique.

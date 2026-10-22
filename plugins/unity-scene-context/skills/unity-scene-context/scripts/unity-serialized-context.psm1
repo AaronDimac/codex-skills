@@ -57,12 +57,12 @@ function New-SerializedContext {param([string]$UnityProjectRoot,[string]$AssetPa
     }
     $git=Get-Command git -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
     if($git){$ctx.Git=$git.Source;$run=Invoke-ContextGit $ctx @('rev-parse','--show-toplevel') -AllowFailure;if($run.ExitCode -eq 0){$ctx.Repo=ConvertTo-AgentFullPath ($run.Text.Trim());$ctx.Prefix=if($project.Length -eq $ctx.Repo.Length){''}else{$project.Substring($ctx.Repo.Length+1).Replace('\','/')+'/'};if($ctx.Asset){$ctx.RepoPath=$ctx.Prefix+$ctx.Asset}}}
-    if($RequireGit -and -not $ctx.Repo){throw 'This workflow requires a Git worktree'};return $ctx
+    if($RequireGit -and -not $ctx.Repo){$reason=if($git){$run.Error}else{'Git executable unavailable'};throw "This workflow requires an accessible Git worktree: $reason"};return $ctx
 }
 function Resolve-ContextRevision {param($Context,[string]$Revision,[switch]$AllowUnborn)
     if(-not $Revision -or $Revision.StartsWith('-')){throw 'A revision must be a non-option Git revision'}
     $r=Invoke-ContextGit $Context @('rev-parse','--verify',"$Revision^{commit}") -AllowFailure
-    if($r.ExitCode -ne 0){if($AllowUnborn -and $Revision -eq 'HEAD'){return $null};throw 'Revision does not resolve to a commit'};return $r.Text.Trim()
+    if($r.ExitCode -ne 0){if($AllowUnborn -and $Revision -eq 'HEAD'){return $null};throw "Revision does not resolve to a commit: $($r.Error)"};return $r.Text.Trim()
 }
 function Get-AssetSnapshot {param($Context,[string]$Source='Worktree',[string]$Revision,[int]$MaxInputBytes=67108864)
     $bytes=$null;$sha=$null;$revisionId=$null

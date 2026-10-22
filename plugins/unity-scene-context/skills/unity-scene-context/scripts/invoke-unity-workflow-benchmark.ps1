@@ -48,7 +48,7 @@ try {
     }
     if (Test-Path -LiteralPath $directory) { throw 'OutputDirectory already exists; earlier reports are never overwritten.' }
     [void][IO.Directory]::CreateDirectory($directory)
-    $report=@{benchmarkReportVersion=3;workflowProtocolVersion=1;status='preparing';scenarioSha256=$ReviewedScenarioSha256.ToUpperInvariant();instructionPrecedencePolicy=(Get-BenchmarkInstructionPrecedence);projectPath=$root;model=$Model;reasoningEffort=$ReasoningEffort;repeats=$Repeats;timeoutSeconds=$TimeoutSeconds;conversationTimeoutSeconds=$ConversationTimeoutSeconds;scheduledConversations=$pack.scenarios.Count*$Repeats*2;conversations=@();pairs=@();preparationMs=0;gradingMs=0;error=$null;startedAtUtc=[DateTime]::UtcNow.ToString('o');isolation='controlled-and-audited';score='verified factual/checklist accuracy; prose unscored'}
+    $report=@{benchmarkReportVersion=5;workflowProtocolVersion=3;workflowAnswerContractVersion=2;status='preparing';repositoryRoot=$pack.repositoryRoot;gitProbes=@();scenarioSha256=$ReviewedScenarioSha256.ToUpperInvariant();instructionPrecedencePolicy=(Get-BenchmarkInstructionPrecedence);projectPath=$root;model=$Model;reasoningEffort=$ReasoningEffort;repeats=$Repeats;timeoutSeconds=$TimeoutSeconds;conversationTimeoutSeconds=$ConversationTimeoutSeconds;scheduledConversations=$pack.scenarios.Count*$Repeats*2;conversations=@();pairs=@();preparationMs=0;gradingMs=0;error=$null;startedAtUtc=[DateTime]::UtcNow.ToString('o');isolation='controlled-and-audited';score='verified factual/checklist accuracy; prose unscored'}
     Write-BenchmarkJson (Join-Path $directory 'private-scenarios.json') $pack
     if (-not $CodexPath) { $CodexPath=(Get-Command codex -ErrorAction Stop).Source }
     $CodexPath=(Resolve-Path -LiteralPath $CodexPath).Path
@@ -77,10 +77,22 @@ try {
         $local=Get-BenchmarkCodexState $CodexPath $workspace -DiagnosticPath (Join-Path $directory "$condition-discovery.stderr.txt")
         $local.skills=@($state.skills)+@($local.skills)
         $overrides=New-BenchmarkOverrides $local $linkedSkill ($condition -eq 'skill') $Model $ReasoningEffort
+        $gitEnvironment=New-WorkflowBenchmarkGitEnvironment $pack.repositoryRoot $local.config
+        if ($condition -eq 'skill' -and -not (Test-WorkflowBenchmarkEqual $gitEnvironment $conditions.baseline.gitEnvironment)) { throw 'Conditions resolve different Git environment settings.' }
+        $overrides+=Get-WorkflowBenchmarkGitOverrides $gitEnvironment
         $checked=Get-BenchmarkCodexState $CodexPath $workspace $overrides -DiagnosticPath (Join-Path $directory "$condition-validation.stderr.txt")
         $enabled=@($checked.skills | Where-Object enabled)
         if (@($enabled | Where-Object { $_.name -notmatch '(^|:)unity-scene-context$' -or $condition -eq 'baseline' }).Count -or ($condition -eq 'skill' -and $enabled.Count -ne 1)) { throw "Skill isolation failed for $condition" }
-        $conditions[$condition]=@{workspace=$workspace;skillPath=$linkedSkill;overrides=$overrides}
+        $conditions[$condition]=@{workspace=$workspace;skillPath=$linkedSkill;overrides=$overrides;gitEnvironment=$gitEnvironment}
+        foreach ($scenario in $pack.scenarios) {
+            for ($repetition=1;$repetition -le $Repeats;$repetition++) {
+                $id="$($scenario.id)-$repetition-$condition"
+                $workerWorkspace=Join-Path $workspace $id
+                [void][IO.Directory]::CreateDirectory($workerWorkspace)
+                $probe=Test-WorkflowBenchmarkGitAccess $CodexPath $workerWorkspace $root $pack.repositoryRoot $pack.revisions $overrides $gitEnvironment (Join-Path $directory "$id.git-probe.json")
+                $report.gitProbes+=@{condition=$condition;workspace=$workerWorkspace;result=$probe}
+            }
+        }
     }
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot
     $fingerprint=Get-BenchmarkStateFingerprint $snapshot
@@ -115,14 +127,16 @@ try {
                     $arguments+=@('--json','--skip-git-repo-check','--output-schema',$schemaPath,'--output-last-message',(Join-Path $directory "$prefix.answer.json"),'-')
                     Write-Host "[$prefix] Starting $Model ($ReasoningEffort)"
                     $budget=[int][Math]::Ceiling([Math]::Min($TimeoutSeconds,$remaining))
-                    $run=Invoke-BenchmarkWorker $CodexPath $arguments $workspace $prompt (Join-Path $directory "$prefix.jsonl") (Join-Path $directory "$prefix.stderr.txt") $budget
+                    $run=Invoke-BenchmarkWorker $CodexPath $arguments $workspace $prompt (Join-Path $directory "$prefix.jsonl") (Join-Path $directory "$prefix.stderr.txt") $budget $environment.gitEnvironment
                     $run.number=$number;$run.answerPath="$prefix.answer.json";$run.promptPath="$prefix.prompt.txt";$run.transcript="$prefix.jsonl";$run.answerDiagnostics=@();$run.checks=@()
                     $conversation.turns+=$run
                     $forbidden=@($directory,(Split-Path $ScenarioPath),'private-scenarios.json','report.json','report.md')
                     $forbidden+=@($report.conversations | Where-Object workspace -ne $workspace | ForEach-Object workspace)
                     $forbidden+=@($conditions.Values.workspace | Where-Object { $_ -ne $environment.workspace })
                     if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,'SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','unity-serialized-context') }
-                    $run.telemetry=Get-BenchmarkTelemetry (Join-Path $directory $run.transcript) $forbidden -WorkspacePath $workspace
+                    $previous=if ($i -gt 0) { $conversation.turns[$i-1].telemetry } else { $null }
+                    $run.telemetry=Get-WorkflowBenchmarkTelemetry (Join-Path $directory $run.transcript) $forbidden $workspace $previous
+                    if ($run.telemetry.telemetryFailed) { $run.error=$run.telemetry.telemetryError }
                     $run.status=if ($run.executionStatus -ne 'completed') { $run.executionStatus } elseif ($run.telemetry.violations.Count) { 'invalid' } elseif ($run.telemetry.telemetryFailed) { 'executionFailure' } else { 'completed' }
                     if ($conversationWatch.Elapsed.TotalSeconds -gt $ConversationTimeoutSeconds) { $run.status='timeout';$run.error='Conversation deadline exceeded.' }
                     if ($run.status -eq 'completed') {
@@ -139,7 +153,7 @@ try {
                     $run.answerGrade=$evaluation.status;$run.answerDiagnostics=$evaluation.diagnostics;$run.checks=$evaluation.checks
                     if ($run.status -eq 'completed') {
                         $run.status=$evaluation.status
-                        if ($answer -and -not (Test-Json -Json (ConvertTo-Json -InputObject $answer -Depth 90) -Schema (ConvertTo-Json -InputObject $turn.responseSchema -Depth 90) -ErrorAction SilentlyContinue)) {
+                        if ($null -eq $answer -or -not (Test-Json -Json (ConvertTo-Json -InputObject $answer -Depth 90) -Schema (ConvertTo-Json -InputObject $turn.responseSchema -Depth 90) -ErrorAction SilentlyContinue)) {
                             $run.status='incomplete';$run.error='Answer does not match the public response schema.'
                             $run.answerDiagnostics+=@{checkId='responseSchema';pointer='/';reason='invalidAnswerShape';required=$true;expected=$turn.responseSchema;actual=$answer}
                             if ($evaluation.status -eq 'incorrect') { $run.status='incorrect' }

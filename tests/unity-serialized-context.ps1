@@ -98,8 +98,28 @@ Transform:
  git -C $root commit -qm base
  $first=(git -C $root rev-parse HEAD).Trim()
  $overview=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'};Check ($overview.totalObjects -eq 5) 'Object overview';Check ($overview.groups[0].properties.Count -eq 0) 'Discovery must be compact'
+ # Execute the exact synthetic QueryJsonPath examples from the saved-analysis guide.
+ $guide=[IO.File]::ReadAllText((Join-Path $helpers '../references/serialized-analysis-contract.md'))
+ $queries=@([regex]::Matches($guide,"Set-Content -LiteralPath ./[^ ]+ -Value '([^']+)'"))
+ Check ($queries.Count -eq 2) 'Guide exposes both synthetic query examples'
+ $queryPath=Join-Path $root 'component-query.json'
+ [IO.File]::WriteAllText($queryPath,$queries[0].Groups[1].Value)
+ $events=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJsonPath=$queryPath}
+ Check ($events.coverage -eq 'complete' -and $events.groups.Count -eq 1 -and $events.groups[0].object.fileID -eq '3') 'Documented known component selection'
+ Check (@($events.groups[0].properties | Where-Object { $_.property -like '*.m_PersistentCalls.m_Calls*' }).Count -gt 0 -and @($events.groups[0].properties | Where-Object { $_.data.state -eq 'reference' }).Count -gt 0) 'Documented event/reference projections'
+ [IO.File]::WriteAllText($queryPath,$queries[1].Groups[1].Value)
+ $fields=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJsonPath=$queryPath;MaxPropertiesPerGroup=40;MaxOutputBytes=65536}
+ Check ($fields.coverage -eq 'complete' -and $fields.groups[0].properties.Count -gt 0) 'Documented raised command limit executes'
  $detail=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["3"],"fieldPaths":["count","blank","nil","text"]}'}
  Check ($detail.groups[0].properties.Count -eq 4) 'Focused fields';Check (($detail.groups[0].properties|Where-Object property -eq nil).data.state -eq 'null') 'Null distinction'
+ $oldOwnerFlag=$env:GIT_TEST_ASSUME_DIFFERENT_OWNER
+ try {
+  $env:GIT_TEST_ASSUME_DIFFERENT_OWNER='1'
+  $failed=$false;try { $null=New-SerializedContext $root -RequireGit } catch { $failed=$_.Exception.Message -match 'dubious ownership' }
+  Check $failed 'Git ownership failures retain the underlying explanation'
+  $saved=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'}
+  Check ($saved.success -and $saved.coverage -eq 'complete') 'Standalone saved inspection survives inaccessible Git'
+ } finally { $env:GIT_TEST_ASSUME_DIFFERENT_OWNER=$oldOwnerFlag }
  WriteAsset 'Assets/Test.unity' ($asset.Replace('count: 1','count: 2').Replace('x: 0','x: 0.000001'))
  git -C $root add Assets/Test.unity
  $index=(git -C $root rev-parse ':Assets/Test.unity').Trim()
@@ -219,6 +239,38 @@ Transform:
  $multiline="--- !u!114 &1`nMonoBehaviour:`n  quoted: 'hello`n    world'`n  folded: >-`n    hello`n    world`n  flow: [1,`n    2]`n"
  $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($multiline),67108864,64,1000000)
  Check ($doc.Complete -and $doc.Objects[0].Fields['quoted'].Value -eq 'hello world' -and $doc.Objects[0].Fields['folded'].Value -eq 'hello world') 'Multiline string fixtures'
+ # Anonymized observed layout: the closing quote is at column zero, before later records.
+ $observed=@'
+--- !u!114 &10
+MonoBehaviour:
+  message: "Line\_one\n
+    Line two with \"quoted\" text
+
+"
+  enabled: 1
+--- !u!1 &11
+GameObject:
+  m_Name: Later object
+--- !u!114 &12
+MonoBehaviour:
+  m_GameObject: {fileID: 11}
+  count: 7
+'@
+ $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($observed),67108864,64,1000000)
+ Check ($doc.Complete -and $doc.Objects.Count -eq 3 -and $doc.ByID['12'].Fields['count'].Value -eq 7) 'Column-zero delimiter preserves subsequent records'
+ Check ($doc.ByID['10'].Fields['message'].Value.Contains('"quoted"') -and $doc.ByID['10'].Fields['message'].Value.Contains("`n")) 'Escaped quotes and blank lines keep existing decoding'
+ Check ($doc.ByID['10'].Fields['message'].Value.Contains("Line$([char]0x00a0)one")) 'Observed YAML nonbreaking-space escape decodes exactly'
+ foreach ($text in @(
+  "--- !u!114 &1`nMonoBehaviour:`n  text: 'first`n    second`n'`n  next: 1`n",
+  "--- !u!114 &1`nMonoBehaviour:`n  text: `"first`n    second`"`n  next: 1`n"
+ )) {
+  $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes($text),67108864,64,1000000)
+  Check ($doc.Complete -and $doc.Objects[0].Fields['next'].Value -eq 1) 'Single and double quoted multiline delimiters'
+ }
+ foreach ($tail in @('', "`n--- !u!1 &2`nGameObject:`n  m_Name: Later", "`n  next: 1", "`n`" trailing", "`n]")) {
+  $doc=[UnitySerialized.Reader]::Parse([Text.Encoding]::UTF8.GetBytes("--- !u!114 &1`nMonoBehaviour:`n  text: `"unfinished"+$tail),67108864,64,1000000)
+  Check (-not $doc.Complete -and -not $doc.ByID.ContainsKey('2')) 'Malformed multiline input is never skipped or certified complete'
+ }
  # Linked worktree uses the common object database, not a .git directory assumption.
  $linked=Join-Path $root 'linked-fixture'
  git -C $root worktree add --detach -q $linked HEAD

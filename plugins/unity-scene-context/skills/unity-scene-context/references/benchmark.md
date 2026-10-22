@@ -89,9 +89,15 @@ Workers run sequentially in fresh sessions with alternating condition order. Pre
 
 ## Measure complete workflow conversations
 
-Plugin 4.6.0 adds a separate saved-state launcher, `scripts/invoke-unity-workflow-benchmark.ps1`. It uses workflow protocol `1` and report format `3`; the single-question launcher and its format remain unchanged. It needs Windows, PowerShell 7.6+, Git, and an authenticated Codex CLI supporting explicit `exec resume <session-id>`, JSON events, and output schemas. It needs no Unity Editor, exporter, Pipeline, or extra Python dependency.
+Plugin 4.6.2 revises the separate saved-state launcher, `scripts/invoke-unity-workflow-benchmark.ps1`. It uses workflow protocol `3`, workflow answer-contract version `2`, and report format `5`; the single-question launcher and its format remain unchanged. It needs Windows, PowerShell 7.6+, Git, and an authenticated Codex CLI supporting explicit `exec resume <session-id>`, JSON events, and output schemas. It needs no Unity Editor, exporter, Pipeline, or extra Python dependency.
 
 Each scenario has three fixed user turns in one conversation. Each condition/repetition starts a fresh session and scratch directory. Follow-ups resume the exact captured session ID and repeat the same model, skill-isolation, and tool restrictions. Incorrect or incomplete answers receive the next scripted question without grading feedback. Execution failure, invalid telemetry, isolation violations, and timeouts stop that conversation. Shared caches remain uncontrolled; report first-turn and follow-up costs separately rather than calling them cold and warm measurements.
+
+Workflow reports through format 4 summed cumulative session counters as if they were per-turn usage. That overcounts later turns, all-attempt totals, and first-turn/follow-up comparisons, and can distort successful-pair token savings. Historical reports remain unchanged and must not be used as corrected token measurements. Format 5 preserves each CLI usage event as `telemetry.cumulativeUsage`; `telemetry.usage` contains the first reported counters or the difference from the previous verified turn in the same session. Missing required counters, decreasing counters, and inconsistent cached/input counts fail telemetry and exclude the conversation from savings. Raw logs remain available; invalid usage is never clamped or estimated. The single-question benchmark accounting is unchanged.
+
+Both conditions receive process-scoped `safe.directory` trust for the exact prepared repository root, including resumed workers. Existing Git environment settings are preserved; no wildcard trust is added and no global Git configuration is written. Before any paid worker starts, a non-model `codex sandbox` probe runs from every scheduled worker workspace with the same configuration and restrictions, verifies repository identity, and reads selected pinned commits. Unsupported probing or failed Git access stops preparation. The sandbox helper receives the same explicit Git environment as worker shell commands; a policy that filters that environment stops preparation.
+
+Disclose the accounting correction, worker Git environment, reader repair, and query guidance changes when comparing batches. Performance improvements remain unproven until a reviewed pilot is run.
 
 ### Prepare and review scenarios without model usage
 
@@ -99,12 +105,13 @@ Keep project-specific definitions and answer keys outside the repository and Uni
 
 | Field | Contract |
 | --- | --- |
-| `workflowProtocolVersion` | `1` |
+| `workflowProtocolVersion` | `3`; regenerate older workflow packs before preparation or execution |
+| `workflowAnswerContractVersion` | `2` |
 | `inputPaths` | Project-relative files to hash, including selected scenes and evidence dependencies |
 | `revisions` | Full immutable Git commit hashes used by historical evidence; otherwise an empty array |
 | `scenarios` | Objects with unique safe `id`, `assetPaths`, `brief`, and exactly three `turns` |
 | Turn `prompt` | Fixed user question; no expected values or grading feedback |
-| Turn `responseSchema` | JSON Schema requiring normal prose `answer` and structured `facts`; describe every requested field without expected values |
+| Turn `responseSchema` | JSON Schema requiring normal prose `answer` and structured `facts`; give every schema node (including root, objects, arrays and collection items) a nonblank `description` defining its representation, without expected values; use inline fields rather than schema references or composition |
 | Turn `checks` | Private checks with unique `id`, RFC 6901 `pointer` under `/facts`, Boolean `required`, `comparison`, `expected`, and `evidence` |
 | Check `comparison` | `exact` for scalars/ordered listeners; `unordered` for complete inventories; `oneOf` for approved equivalent answers; `numeric` with explicit nonnegative `absoluteTolerance` |
 | Check `evidence` | Array of `{path, source, quote}`; source is `worktree` or `revision`; historical evidence also supplies a pinned `revision` |
@@ -112,7 +119,11 @@ Keep project-specific definitions and answer keys outside the repository and Uni
 
 IDs use letters, digits, underscores, and hyphens. `exact` compares types, case, complete object contents, and array order; object property order is ignored. `unordered` compares complete arrays and retains duplicate counts, so an extra listener cannot disappear. Numeric comparisons do not coerce string values. Encode component identities and numeric serialized spellings as strings when the task requires their exact representation. Give before/after sides and transfer direction explicit names in comparison schemas.
 
-Run preparation locally; it validates source quotations, pins byte hashes, and creates a new private `scenarios.json` plus `review.md`. It does not call a model or mutate the project:
+Preparation rejects missing descriptions and checked JSON pointers that do not resolve into the schema, before any model usage. It generates the same public answer-contract section from these descriptions for both conditions, including nested fields. Use bare signed decimal ID strings (no `&`, `fileID:` or labels), concrete script class names for MonoBehaviours, full project-relative asset paths with `/`, exact serialized numeric strings, method names without parentheses, and serialized listener mode/call-state numbers as strings. Distinguish the source component from its owning GameObject and reference targets. Declare collection ordering, empty strings, absent-value nulls, and any approved alternatives explicitly. Keep explanations in `answer`; `facts` contains only declared representations. The public provenance vocabulary is `saved` (working tree), `staged` (Git index), and `revision` (pinned Git revision); it does not choose the answer.
+
+For feature advice, ask the worker to inspect the saved listener and assess a stated behavior. Object numbering alone does not establish the intended manager.
+
+Run preparation locally; it resolves and records the exact Git repository root (including for nested Unity projects), validates source quotations, pins byte hashes, and creates a new private `scenarios.json` plus `review.md`. It does not call a model or mutate the project:
 
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/prepare-unity-workflow-benchmark.ps1' `
@@ -140,10 +151,21 @@ Keep the source project idle. The launcher shares the existing per-project bench
 
 ### Interpret workflow results
 
-The report labels its score **verified factual/checklist accuracy**. Structured facts are scored; prose readability, gameplay correctness, unsupported narrative claims, and the quality of commit wording remain unscored. Full conversation success requires every required check on all three turns. A correct later answer does not erase an earlier failure. Missing fields are incomplete, different facts are incorrect, and unresolved checks need review; optional checks do not compensate for required failures. Schema failures also prevent success. Runtime and isolation failures take precedence over answer grades.
+The report labels its score **verified factual/checklist accuracy**. Structured facts are scored; prose readability, gameplay correctness, unsupported narrative claims, and the quality of commit wording remain unscored. Full conversation success requires every required check on all three turns. A correct later answer does not erase an earlier failure. Missing fields are incomplete, value mismatches against the declared representation are incorrect, and unresolved checks need review; optional checks do not compensate for required failures. Schema failures are reported separately and also prevent success. A value mismatch alone does not establish a factual misunderstanding: exact-output compliance is part of this benchmark constraint, not a requirement for ordinary requests. Runtime and isolation failures take precedence over answer grades.
 
-`report.md` shows accuracy by workflow/turn/conversation, required checks passed, all-attempt tokens and worker time, first-turn versus follow-up costs, per-turn links, and failure details. `report.json` retains expected/actual diagnostics, telemetry, session IDs, snapshot fingerprints, report/protocol versions, and the reviewed pack hash. The local `private-scenarios.json` retains the exact rubric. Keep these artifacts private.
+`report.md` shows accuracy by workflow/turn/conversation, required checks passed, all-attempt tokens and worker time, first-turn versus follow-up costs, per-turn answer links, and failure details. Collection diagnostics show unmatched complete inventory entries and nested field differences in ordered records; they do not add checks or inflate failure counts. Recognized saved-helper command responses are counted as complete, partial, or failed/incomplete; combined or unrecognized output remains unknown. These observations are diagnostic only: they cannot affect accuracy, and do not infer retries or fallbacks. `report.json` retains expected/actual diagnostics, telemetry, session IDs, snapshot fingerprints, report/protocol versions, and the reviewed pack hash. The local `private-scenarios.json` retains the exact rubric. Keep these artifacts private.
 
-Savings include only pairs with two completely correct conversations and completed final input checks. All unsuccessful attempts remain in totals. Cached input is already included in input tokens; exposed reasoning tokens are not added again. Missing usage is counted rather than estimated. Worker time covers process execution; preparation, grading, input checks, and orchestration are outside paired worker-time savings. With no qualifying pairs, savings show `N/A — no correct validated pairs`.
+Savings include only pairs with two completely correct conversations and completed final input checks. Each savings figure shows the successful-pair sample size, and a separate table identifies contributing workflows and repetitions. All-attempt tokens and worker time are displayed separately; all unsuccessful attempts remain in those totals. Cached input is already included in input tokens; exposed reasoning tokens are not added again. Missing usage is counted rather than estimated. Worker time covers process execution; preparation, grading, input checks, and orchestration are outside paired worker-time savings. With no qualifying pairs, savings show `N/A — no correct validated pairs`.
 
 Tests use fake workers and isolated fixtures; they cannot certify compatibility with every CLI release or prove that the scene advice works in play mode. Run a billable pilot only after reviewing the scenario pack. Interpret findings per workflow and disclose the new protocol when comparing older benchmark results.
+
+### Update and rerun after review
+
+From this checkout, update a workspace installation without changing Unity-project files:
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context `
+  -Provider Agents -Scope Workspace -RepoRoot 'C:/Work/AgentWorkspace'
+```
+
+The installer refuses differing existing files. After reviewing local customizations, add `-Force` to explicitly replace that skill installation. Do not run project setup for this benchmark update. Prepare a new protocol-3 pack using the command above, review its new hash, and run the workflow launcher with that pack and hash. Historical packs/reports stay unchanged; older packs cannot be reused under protocol 3 or regraded as new results. For the smaller review pilot, keep the three unchanged scenarios hierarchy-fields, dev-to-main, and commit-explanation and pass `-Repeats 1 -Model gpt-6-luna -ReasoningEffort high -TimeoutSeconds 300 -ConversationTimeoutSeconds 600`: both conditions schedule six conversations, up to 18 turns. Mark the pilot ready for human review only after offline scene parsing and sandbox Git checks pass. Current launcher defaults remain unchanged. No runtime validation or prose-usefulness score is added.
