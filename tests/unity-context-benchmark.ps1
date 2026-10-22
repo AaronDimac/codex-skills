@@ -56,6 +56,7 @@ MonoBehaviour:
         $answer=@{taskId=$task.id;assetPath=$task.assetPath;objectPath=$task.objectPath;component=$task.component;fieldPath=$task.fieldPath;source='saved';evidence=($task.evidenceFragments -join "`n")}
         foreach ($key in $task.expected.Keys) { $answer[$key]=$task.expected[$key] }
         Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Known answer grades correct'
+        Check ((Get-BenchmarkAnswerEvaluation $task $answer).diagnostics.Count -eq 0) 'Correct answer has no diagnostics'
         $relevant=switch ($task.category) {scalar{@('fileID','value')}reference{@('fileID','targetFileID','targetObjectPath')}event{@('fileID','targetFileID','targetObjectPath','method')}}
         foreach ($key in $task.expected.Keys | Where-Object { $_ -notin $relevant }) { $answer[$key]='extra information' }
         Check ((Test-BenchmarkAnswer $task $answer) -eq 'correct') 'Unused answer fields do not invalidate correct facts'
@@ -64,9 +65,20 @@ MonoBehaviour:
         foreach ($key in $relevant) {
             $original=$answer[$key];$answer[$key]='wrong'
             Check ((Test-BenchmarkAnswer $task $answer) -eq 'incorrect') "Incorrect applicable field $key is rejected"
+            $evaluation=Get-BenchmarkAnswerEvaluation $task $answer
+            Check ($evaluation.diagnostics.Count -eq 1 -and $evaluation.diagnostics[0].field -eq $key -and $evaluation.diagnostics[0].reason -eq 'mismatchedValue' -and $evaluation.diagnostics[0].expected -ceq $original -and $evaluation.diagnostics[0].actual -ceq 'wrong') "Mismatch details for $key"
             $answer.Remove($key)
             Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') "Missing applicable field $key is rejected"
+            Check ((Get-BenchmarkAnswerEvaluation $task $answer).diagnostics[0].reason -eq 'absentField') "Absent field details for $key"
             $answer[$key]=$original
+        }
+        if ($task.category -in @('reference','event')) {
+            $answer.fileID=$task.expected.targetFileID
+            Check ((Get-BenchmarkAnswerEvaluation $task $answer).diagnostics[0].field -eq 'fileID') 'Target ID cannot stand in for source component ID'
+            $answer.fileID=$task.expected.fileID
+            $answer.targetObjectPath='Wrong/Hierarchy'
+            Check ((Get-BenchmarkAnswerEvaluation $task $answer).diagnostics[0].field -eq 'targetObjectPath') 'Wrong full target hierarchy is diagnosed'
+            $answer.targetObjectPath=$task.expected.targetObjectPath
         }
         if ($task.category -eq 'reference') {
             foreach ($value in @($task.expected.targetFileID,('{fileID: '+$task.expected.targetFileID+'}'))) {
@@ -77,6 +89,19 @@ MonoBehaviour:
         $answer.source='live';Check ((Test-BenchmarkAnswer $task $answer) -eq 'incorrect') 'Live source rejected'
         $answer.source='saved';$answer.evidence='';Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') 'Missing evidence rejected'
         $answer.Remove('fileID');Check ((Test-BenchmarkAnswer $task $answer) -eq 'incomplete') 'Missing identity rejected'
+        $answer.objectPath='Child'
+        $evaluation=Get-BenchmarkAnswerEvaluation $task $answer
+        Check ($evaluation.status -eq 'incorrect' -and $evaluation.diagnostics.Count -eq (2+$task.evidenceFragments.Count)) 'All simultaneous failures collected; mismatch takes precedence'
+        Check (@($evaluation.diagnostics | Where-Object reason -eq 'missingEvidenceFragment').Count -eq $task.evidenceFragments.Count) 'Each missing raw fragment diagnosed'
+        $answer.Remove('evidence')
+        Check (@((Get-BenchmarkAnswerEvaluation $task $answer).diagnostics | Where-Object { $_.field -eq 'evidence' -and $_.reason -eq 'absentField' }).Count -eq 1) 'Absent evidence distinguished from missing fragments'
+    }
+    Check ((Get-BenchmarkAnswerEvaluation $manifest.tasks[0] $null).status -eq 'incomplete') 'Missing answer is incomplete'
+    Check ((Get-BenchmarkAnswerEvaluation $manifest.tasks[0] 'not an object').status -eq 'incomplete') 'Non-object answer is incomplete'
+    $contract=Get-BenchmarkAnswerContract
+    Check ($contract.version -eq 2 -and $contract.schema.properties.fileID.description -match 'Source component') 'Schema explains source identity'
+    foreach ($key in $contract.schema.required) {
+        Check ($contract.text.Contains("${key}: $($contract.schema.properties[$key].description)")) "Prompt and schema share $key meaning"
     }
     [IO.File]::AppendAllText($asset,"`n# changed")
     $rejected=$false;try { Assert-BenchmarkManifest $manifest $fixture } catch { $rejected=$true }
@@ -160,13 +185,20 @@ if ($prompt -eq 'fail') { exit 4 }
     foreach ($condition in @('baseline','skill')) {
         $report.runs+=@{taskId='scalar';repetition=1;condition=$condition;status='correct';pairValidated=$true;executionStatus='completed';elapsedMs=100;telemetry=@{usage=@{input_tokens=100;cached_input_tokens=80;output_tokens=20}}}
     }
-    $report.runs+=@{taskId='scalar';repetition=2;condition='skill';status='incorrect';executionStatus='completed';elapsedMs=100;telemetry=@{usage=@{input_tokens=500;cached_input_tokens=0;output_tokens=20}}}
+    $report.runs+=@{taskId='scalar';repetition=2;condition='skill';status='incorrect';answerPath='scalar-2-skill.answer.json';answerDiagnostics=$evaluation.diagnostics;executionStatus='completed';elapsedMs=100;telemetry=@{usage=@{input_tokens=500;cached_input_tokens=0;output_tokens=20}}}
     Write-BenchmarkReport $fixture $report
     Check ($report.pairs.Count -eq 1 -and $report.tokenSavings.median -eq 0) 'Only successful pairs count; no double cached/reasoning accounting'
     Check (($report.conditionSummary | Where-Object condition -eq 'skill').inputTokens -eq 600) 'Failure usage included in totals'
+    $summary=$report.conditionSummary | Where-Object condition -eq 'skill'
+    Check ($summary.totalTokens -eq 640 -and $summary.cachedInputTokens -eq 80 -and $summary.totalWorkerMs -eq 200) 'Total tokens, cache and worker time include failures'
+    $saved=Get-Content -LiteralPath (Join-Path $fixture 'report.json') -Raw | ConvertFrom-Json -AsHashtable
+    Check (($saved.runs[-1].answerDiagnostics | ConvertTo-Json -Depth 20 -Compress) -ceq ($evaluation.diagnostics | ConvertTo-Json -Depth 20 -Compress)) 'Diagnostics survive report serialization'
+    $markdown=Get-Content -LiteralPath (Join-Path $fixture 'report.md') -Raw
+    Check ($markdown.Contains('[Saved answer](scalar-2-skill.answer.json)') -and $markdown.Contains('Source component ID: field absent')) 'Failure details link saved answer and name fields'
     $report.runs[0].pairValidated=$false
     Write-BenchmarkReport $fixture $report
     Check ($report.pairs.Count -eq 0) 'Interrupted pair cannot contribute savings before freshness validation'
+    Check ((Get-Content -LiteralPath (Join-Path $fixture 'report.md') -Raw).Contains('N/A — no correct validated pairs')) 'Zero-pair savings are explicit'
     $installed=Join-Path $fixture 'installed'
     [void][IO.Directory]::CreateDirectory($installed)
     & (Join-Path $PSScriptRoot '../scripts/install-agent-skill.ps1') -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $installed
@@ -174,6 +206,8 @@ if ($prompt -eq 'fail') { exit 4 }
     Check (Test-Path -LiteralPath (Join-Path $installed '.agents/skills/unity-scene-context/scripts/unity-context-benchmark.psm1')) 'Portable installation includes companion runtime'
     if ($IsWindows) {
         # Exercise the complete launcher without billing or depending on a local Editor.
+        $repositoryInstructions='You must use the unity-scene-context skill and MCP for Unity tasks. Keep project content read-only.'
+        [IO.File]::WriteAllText((Join-Path $fixture 'AGENTS.md'),$repositoryInstructions)
         $exporter=Join-Path $fixture 'Assets/Editor/AgentContext'
         [void][IO.Directory]::CreateDirectory($exporter)
         Copy-Item -Path (Join-Path $helpers '../assets/unity/Editor/AgentContext/*.cs') -Destination $exporter
@@ -225,6 +259,9 @@ $field=switch($taskId){scalar{'count'}reference{'target'}event{'clicked.m_Persis
 $evidence=switch($taskId){scalar{$value='7';'  count: 7'}reference{$target='1';$path='Root';'  target: {fileID: 1}'}event{$target='1';$path='Root';$method='Start';"m_Target: {fileID: 1}`nm_MethodName: Start"}}
 $answer=@{taskId=$taskId;assetPath='Assets/Main.unity';objectPath='Root/Child';component='MonoBehaviour';fieldPath=$field;fileID='5';value=$value;targetFileID=$target;targetObjectPath=$path;method=$method;source='saved';evidence=$evidence}
 if ($env:USC_BENCHMARK_TEST_MODE -eq 'incorrect' -and $taskId -eq 'scalar') { $answer.value='wrong' }
+if ($env:USC_BENCHMARK_TEST_MODE -eq 'incomplete') { $answer.Remove('fileID');$answer.evidence='' }
+if ($env:USC_BENCHMARK_TEST_MODE -eq 'zero') { $answer.fileID='wrong' }
+if ($env:USC_BENCHMARK_TEST_MODE -eq 'invalid') { $answer.fileID='wrong';'{"type":"item.completed","item":{"type":"mcp_tool_call"}}' }
 if ($env:USC_BENCHMARK_TEST_MODE -eq 'mutation' -and $taskId -eq 'scalar') {
     $root=[regex]::Match($prompt,'Project: ([^\r\n]+)').Groups[1].Value
     [IO.File]::AppendAllText((Join-Path $root 'Assets/Main.unity'),"`n# mutation")
@@ -241,11 +278,33 @@ $answer|ConvertTo-Json|Set-Content -LiteralPath $args[$answerIndex]
             Check ($batch.runs.Count -eq 6 -and $batch.pairs.Count -eq 3) 'Three pairs completed and graded'
             Check ($batch.runs[0].condition -eq 'baseline' -and $batch.runs[2].condition -eq 'skill') 'Pair order alternates'
             Check ($batch.runs[0].workspace -ne $batch.runs[1].workspace) 'Workers use separate workspaces'
+            Check ($batch.benchmarkReportVersion -eq 2 -and $batch.answerContractVersion -eq 2 -and $batch.instructionPrecedencePolicy -ceq (Get-BenchmarkInstructionPrecedence)) 'Revised protocol recorded'
+            foreach ($run in $batch.runs) {
+                $prompt=Get-Content -LiteralPath (Join-Path $batchOutput "$($run.taskId)-$($run.repetition)-$($run.condition).prompt.txt") -Raw
+                Check ($prompt.Contains($contract.text)) 'Both conditions receive identical full answer contract'
+                Check ($prompt.IndexOf('Benchmark instruction precedence reminder:') -gt $prompt.IndexOf($repositoryInstructions) -and $prompt.Contains((Get-BenchmarkInstructionPrecedence))) 'Tool-selection precedence follows conflicting repository wording'
+                $task=$manifest.tasks | Where-Object id -eq $run.taskId
+                foreach ($fragment in $task.evidenceFragments) { Check (-not $prompt.Contains($fragment)) 'Prompt contains no oracle evidence values' }
+            }
+            $savedSchema=Get-Content -LiteralPath (Join-Path (Split-Path (Split-Path $batch.runs[0].workspace)) 'answer-schema.json') -Raw | ConvertFrom-Json -AsHashtable
+            Check ($savedSchema.properties.fileID.description -ceq $contract.schema.properties.fileID.description) 'Launcher uses described schema'
             $env:USC_BENCHMARK_TEST_MODE='incorrect'
             & $shell -NoProfile -File (Join-Path $helpers 'invoke-unity-context-benchmark.ps1') -UnityProjectRoot $fixture -CodexPath $fakeFull -OutputDirectory "$batchOutput-incorrect" -Repeats 1 -TimeoutSeconds 10
             Check ($LASTEXITCODE -eq 1) 'Incorrect answers produce unsuccessful batch exit'
             $incorrect=Get-Content -LiteralPath "$batchOutput-incorrect/report.json" -Raw | ConvertFrom-Json
             Check ($incorrect.runs.Count -eq 6 -and $incorrect.pairs.Count -eq 2) 'Incorrect pair retained and excluded from savings'
+            Check ($incorrect.runs[0].answerDiagnostics[0].field -eq 'value' -and $incorrect.runs[0].answerDiagnostics[0].expected -ceq '7' -and $incorrect.runs[0].answerDiagnostics[0].actual -ceq 'wrong') 'Batch stores field-level expected and actual values'
+            foreach ($mode in @('incomplete','zero','invalid')) {
+                $env:USC_BENCHMARK_TEST_MODE=$mode
+                & $shell -NoProfile -File (Join-Path $helpers 'invoke-unity-context-benchmark.ps1') -UnityProjectRoot $fixture -CodexPath $fakeFull -OutputDirectory "$batchOutput-$mode" -Repeats 1 -TimeoutSeconds 10
+                Check ($LASTEXITCODE -eq 1) "$mode batch is unsuccessful"
+                $failedBatch=Get-Content -LiteralPath "$batchOutput-$mode/report.json" -Raw | ConvertFrom-Json
+                $expectedStatus=switch($mode){incomplete{'incomplete'}zero{'incorrect'}invalid{'invalid'}}
+                Check ($failedBatch.runs.Count -eq 6 -and @($failedBatch.runs | Where-Object status -ne $expectedStatus).Count -eq 0 -and $failedBatch.pairs.Count -eq 0) "$mode outcomes retained and excluded from savings"
+                Check (@($failedBatch.runs | Where-Object { -not $_.answerDiagnostics.Count }).Count -eq 0) "$mode diagnostics survive serialization, including invalid runs"
+                Check ((Get-Content -LiteralPath "$batchOutput-$mode/report.md" -Raw).Contains('N/A — no correct validated pairs')) "$mode savings display is explicit"
+                Check ($failedBatch.conditionSummary[0].totalTokens -eq 360 -and $failedBatch.conditionSummary[0].cachedInputTokens -eq 240 -and $failedBatch.conditionSummary[0].totalWorkerMs -gt 0) "$mode totals include failed attempts"
+            }
             $env:USC_BENCHMARK_TEST_MODE='mutation'
             & $shell -NoProfile -File (Join-Path $helpers 'invoke-unity-context-benchmark.ps1') -UnityProjectRoot $fixture -CodexPath $fakeFull -OutputDirectory "$batchOutput-mutation" -Repeats 1 -TimeoutSeconds 10
             Check ($LASTEXITCODE -eq 1) 'Input mutation stops batch with unsuccessful exit'
@@ -255,7 +314,7 @@ $answer|ConvertTo-Json|Set-Content -LiteralPath $args[$answerIndex]
         } finally {
             Remove-Item Env:USC_BENCHMARK_TEST_MODE -ErrorAction SilentlyContinue
             Stop-Job $bridge;Remove-Job $bridge -Force
-            foreach ($directory in @($batchOutput,"$batchOutput-incorrect","$batchOutput-mutation")) {
+            foreach ($directory in @($batchOutput,"$batchOutput-incorrect","$batchOutput-incomplete","$batchOutput-zero","$batchOutput-invalid","$batchOutput-mutation")) {
                 if (-not (Test-Path -LiteralPath $directory)) { continue }
                 $batchPath=[IO.Path]::GetFullPath($directory)
                 if (-not $batchPath.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)) { throw 'Report fixture escaped temp root' }

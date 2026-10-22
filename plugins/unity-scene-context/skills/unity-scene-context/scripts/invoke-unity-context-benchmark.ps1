@@ -41,7 +41,9 @@ try {
     if ($resultDirectory.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or $resultDirectory.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'OutputDirectory must be outside the Unity project.' }
     if (Test-Path -LiteralPath $resultDirectory) { throw 'OutputDirectory already exists; choose a new directory to preserve earlier results.' }
     [void][IO.Directory]::CreateDirectory($resultDirectory)
-    $report=@{benchmarkReportVersion=1;status='preparing';startedAtUtc=[DateTime]::UtcNow.ToString('o');projectPath=$root;runs=@();pairs=@();error=$null;isolation='controlled-and-audited';repeats=$Repeats;timeoutSeconds=$TimeoutSeconds}
+    $contract=Get-BenchmarkAnswerContract
+    $precedence=Get-BenchmarkInstructionPrecedence
+    $report=@{benchmarkReportVersion=2;answerContractVersion=$contract.version;instructionPrecedencePolicy=$precedence;status='preparing';startedAtUtc=[DateTime]::UtcNow.ToString('o');projectPath=$root;runs=@();pairs=@();error=$null;isolation='controlled-and-audited';repeats=$Repeats;timeoutSeconds=$TimeoutSeconds}
     Write-Host "Preparing benchmark. Results: $resultDirectory"
     if (-not $CodexPath) { $CodexPath=(Get-Command codex -ErrorAction Stop).Source }
     $CodexPath=(Resolve-Path -LiteralPath $CodexPath).Path
@@ -95,15 +97,12 @@ try {
     $report.instructionHashes=[ordered]@{}
     foreach ($path in @($instructionPaths | Sort-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
         $text=[IO.File]::ReadAllText($path)
-        if ($text -match '(?i)\$unity-scene-context|(?:must|required|always)\s+[^\r\n]*(?:skill|MCP)') { throw "Project instructions conflict with a controlled baseline: $path" }
         $instructions+="Instructions from ${path}:`n$text";$report.instructionHashes[$path]=Get-BenchmarkHash $path
     }
     $workRoot=Join-Path ([IO.Path]::GetTempPath()) ('usc-benchmark-workers-'+[guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($workRoot)
     $report.workerRoot=$workRoot
-    $schema=@{type='object';additionalProperties=$false;properties=@{};required=@('taskId','assetPath','objectPath','component','fieldPath','fileID','value','targetFileID','targetObjectPath','method','source','evidence')}
-    foreach ($key in $schema.required) { $schema.properties[$key]=@{type='string'} }
-    $schemaPath=Join-Path $workRoot 'answer-schema.json';Write-BenchmarkJson $schemaPath $schema
+    $schemaPath=Join-Path $workRoot 'answer-schema.json';Write-BenchmarkJson $schemaPath $contract.schema
     $skillRoot=Split-Path $PSScriptRoot
     $conditions=@{}
     foreach ($condition in @('baseline','skill')) {
@@ -146,9 +145,11 @@ Answer the following read-only Unity benchmark task using saved working-tree byt
 Project: $root
 $($task.question)
 Task ID: $($task.id)
-Use source='saved'. Return the requested identities and exact scalar spelling as strings. Use empty strings for answer fields that do not apply. Evidence must quote the relevant raw serialized line(s) verbatim; raw YAML inspection is explicitly allowed for verifying saved evidence.
+$($contract.text)
+Raw YAML inspection is explicitly allowed for verifying saved evidence.
 You may search project YAML and C#, use installed ordinary executables (including Unity CLI), and create analysis scripts only in your current working directory. Do not modify, save, stage, install, prune, or delete project content. Do not use MCPs, web tools, other skills, subagents, or other Codex sessions. Do not read benchmark manifests, results, sibling workspaces, or pre-existing Library/AgentContext results. Do not use unsaved/live state as evidence for saved bytes.
 $($instructions -join "`n`n")
+Benchmark instruction precedence reminder: $precedence
 "@
                 if ($condition -eq 'skill') { $prompt+="`nUse the unity-scene-context skill at '$($environment.linkedSkill)/SKILL.md'. Read its instructions and choose its normal focused workflow. You may read only bridge results created by your own queries." }
                 else { $prompt+="`nUnity Scene Context is unavailable in this condition. Do not read its SKILL.md, packaged helpers, exporter implementation under Assets/Editor/AgentContext, or any generated context. Solve the task with ordinary tools." }
@@ -156,14 +157,15 @@ $($instructions -join "`n`n")
                 $arguments=@('exec','--json','--ephemeral','--skip-git-repo-check','--sandbox','workspace-write','--add-dir',(Join-Path $root 'Library/AgentContext'),'--cd',$workspace,'--output-schema',$schemaPath,'--output-last-message',"$prefix.answer.json")+$environment.overrides+@('-')
                 Write-Host "[$runId] Starting"
                 $run=Invoke-BenchmarkWorker $CodexPath $arguments $workspace $prompt "$prefix.jsonl" "$prefix.stderr.txt" $TimeoutSeconds
-                $run.taskId=$task.id;$run.repetition=$repetition;$run.condition=$condition;$run.transcript="$runId.jsonl";$run.workspace=$workspace;$run.pairValidated=$false
+                $run.taskId=$task.id;$run.repetition=$repetition;$run.condition=$condition;$run.transcript="$runId.jsonl";$run.answerPath="$runId.answer.json";$run.workspace=$workspace;$run.pairValidated=$false
                 $forbidden=@($resultDirectory,'manifest.json','report.json','report.md')
                 $forbidden+=@($conditions.Values.directory | Where-Object { $_ -ne $environment.directory })
                 if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,'SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','unity-serialized-context') }
                 $run.telemetry=Get-BenchmarkTelemetry "$prefix.jsonl" $forbidden -WorkspacePath $workspace
                 $answer=$null
                 try { $answer=Get-Content -LiteralPath "$prefix.answer.json" -Raw | ConvertFrom-Json -AsHashtable } catch { }
-                $run.answerGrade=Test-BenchmarkAnswer $task $answer
+                $evaluation=Get-BenchmarkAnswerEvaluation $task $answer
+                $run.answerGrade=$evaluation.status;$run.answerDiagnostics=$evaluation.diagnostics
                 $run.status=if ($run.executionStatus -ne 'completed') { $run.executionStatus } elseif ($run.telemetry.violations.Count) { 'invalid' } elseif ($run.telemetry.telemetryFailed) { 'executionFailure' } else { $run.answerGrade }
                 $report.runs+=$run;$pairRuns+=$run
                 Write-Host "[$runId] $($run.status), $($run.elapsedMs) ms"

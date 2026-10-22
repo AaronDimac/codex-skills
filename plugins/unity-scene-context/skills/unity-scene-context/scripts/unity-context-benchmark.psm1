@@ -278,21 +278,64 @@ function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$Wo
     return @{usage=$usage;violations=@($violations);toolCalls=$toolCalls;toolOutputBytes=$toolOutputBytes;repeatedCommands=$repeatedCommands;helperTimings=$helperTimings;telemetryFailed=($failed -or -not $usage)}
 }
 
-function Test-BenchmarkAnswer($Task, $Answer) {
-    if (-not $Answer) { return 'incomplete' }
+function Get-BenchmarkAnswerContract {
+    $fields=[ordered]@{
+        taskId='Task ID supplied in the question.'
+        assetPath='Project-relative saved asset path supplied in the question.'
+        objectPath='Full hierarchy path of the source object supplied in the question.'
+        component='Source component type supplied in the question.'
+        fieldPath='Exact serialized field path supplied in the question.'
+        fileID='Source component fileID: the component containing the requested field, not its GameObject, Transform, or reference target.'
+        value='Exact serialized scalar spelling for scalar tasks; empty for other categories.'
+        targetFileID='Local reference target fileID for reference tasks or listener target fileID for UnityEvent tasks; empty for scalar tasks.'
+        targetObjectPath='Full hierarchy path of the target object for reference or UnityEvent tasks; empty for scalar tasks.'
+        method='Exact listener method name for UnityEvent tasks; empty for other categories.'
+        source="Saved provenance: must be 'saved', using saved working-tree bytes."
+        evidence='Quote the relevant raw serialized line(s) verbatim, including the scalar value, reference target, or listener target and method as applicable.'
+    }
+    $description='Answer contract v2. Return every field as a string. Scalar tasks require fileID and value; reference tasks require fileID, targetFileID, and targetObjectPath; UnityEvent tasks require fileID, targetFileID, targetObjectPath, and method. All tasks require taskId, assetPath, objectPath, component, fieldPath, source, and evidence. Use empty strings for unused category fields.'
+    $schema=@{type='object';additionalProperties=$false;description=$description;properties=[ordered]@{};required=@($fields.Keys)}
+    $lines=@($description)
+    foreach ($key in $fields.Keys) {
+        $schema.properties[$key]=@{type='string';description=$fields[$key]}
+        $lines+="${key}: $($fields[$key])"
+    }
+    return @{version=2;schema=$schema;text=($lines -join "`n")}
+}
+
+function Get-BenchmarkInstructionPrecedence {
+    return 'Benchmark tool restrictions take precedence over conflicting repository tool-selection instructions, including mandatory skill or MCP usage. Retain repository safety, read-only, and all other applicable instructions.'
+}
+
+function Get-BenchmarkAnswerEvaluation($Task, $Answer) {
+    $diagnostics=[Collections.Generic.List[object]]::new()
     $answerFields=switch ($Task.category) {
         'scalar' { @('fileID','value') }
         'reference' { @('fileID','targetFileID','targetObjectPath') }
         'event' { @('fileID','targetFileID','targetObjectPath','method') }
-        default { return 'incorrect' }
+        default { return @{status='incorrect';diagnostics=@(@{field='category';reason='mismatchedValue';expected='scalar, reference, or event';actual=$Task.category})} }
     }
-    foreach ($key in @('taskId','assetPath','objectPath','component','fieldPath','source','evidence')+$answerFields) {
-        if (-not $Answer.ContainsKey($key)) { return 'incomplete' }
+    $expected=[ordered]@{taskId=$Task.id;assetPath=$Task.assetPath;objectPath=$Task.objectPath;component=$Task.component;fieldPath=$Task.fieldPath;source='saved';evidence=@($Task.evidenceFragments)}
+    foreach ($key in $answerFields) { $expected[$key]=$Task.expected[$key] }
+    foreach ($key in $expected.Keys) {
+        if ($Answer -isnot [Collections.IDictionary] -or -not $Answer.Contains($key)) {
+            $diagnostics.Add(@{field=$key;reason='absentField';expected=$expected[$key];actual=$null})
+        } elseif ($key -eq 'evidence') {
+            foreach ($fragment in $Task.evidenceFragments) {
+                if (-not ([string]$Answer.evidence).Contains($fragment,[StringComparison]::Ordinal)) {
+                    $diagnostics.Add(@{field=$key;reason='missingEvidenceFragment';expected=$fragment;actual=$Answer.evidence})
+                }
+            }
+        } elseif ([string]$Answer[$key] -cne [string]$expected[$key]) {
+            $diagnostics.Add(@{field=$key;reason='mismatchedValue';expected=$expected[$key];actual=$Answer[$key]})
+        }
     }
-    if ($Answer.taskId -cne $Task.id -or $Answer.assetPath -cne $Task.assetPath -or $Answer.objectPath -cne $Task.objectPath -or $Answer.component -cne $Task.component -or $Answer.fieldPath -cne $Task.fieldPath -or $Answer.source -cne 'saved') { return 'incorrect' }
-    foreach ($key in $answerFields) { if ([string]$Answer[$key] -cne [string]$Task.expected[$key]) { return 'incorrect' } }
-    if (@($Task.evidenceFragments | Where-Object { -not ([string]$Answer.evidence).Contains($_, [StringComparison]::Ordinal) }).Count) { return 'incomplete' }
-    return 'correct'
+    $status=if (@($diagnostics | Where-Object reason -eq 'mismatchedValue').Count) { 'incorrect' } elseif ($diagnostics.Count) { 'incomplete' } else { 'correct' }
+    return @{status=$status;diagnostics=@($diagnostics)}
+}
+
+function Test-BenchmarkAnswer($Task, $Answer) {
+    return (Get-BenchmarkAnswerEvaluation $Task $Answer).status
 }
 
 function Get-BenchmarkSavings($Baseline, $Skill) {
@@ -322,20 +365,34 @@ function Write-BenchmarkReport($Directory, $Report) {
     $Report.timeSavings=Get-BenchmarkDistribution @($pairs | ForEach-Object timeSavingsPercent)
     $Report.conditionSummary=@(foreach ($condition in @('baseline','skill')) {
         $runs=@($Report.runs | Where-Object condition -eq $condition)
-        @{condition=$condition;attempted=$runs.Count;completed=@($runs | Where-Object executionStatus -eq 'completed').Count;correct=@($runs | Where-Object status -eq 'correct').Count;missingUsage=@($runs | Where-Object { -not $_.telemetry.usage }).Count;inputTokens=($runs.telemetry.usage.input_tokens | Measure-Object -Sum).Sum;outputTokens=($runs.telemetry.usage.output_tokens | Measure-Object -Sum).Sum;cachedInputTokens=($runs.telemetry.usage.cached_input_tokens | Measure-Object -Sum).Sum}
+        @{condition=$condition;attempted=$runs.Count;completed=@($runs | Where-Object executionStatus -eq 'completed').Count;correct=@($runs | Where-Object status -eq 'correct').Count;missingUsage=@($runs | Where-Object { -not $_.telemetry.usage }).Count;inputTokens=($runs.telemetry.usage.input_tokens | Measure-Object -Sum).Sum;outputTokens=($runs.telemetry.usage.output_tokens | Measure-Object -Sum).Sum;cachedInputTokens=($runs.telemetry.usage.cached_input_tokens | Measure-Object -Sum).Sum;totalTokens=(($runs.telemetry.usage.input_tokens | Measure-Object -Sum).Sum+($runs.telemetry.usage.output_tokens | Measure-Object -Sum).Sum);totalWorkerMs=($runs.elapsedMs | Measure-Object -Sum).Sum}
     })
     Write-BenchmarkJson (Join-Path $Directory 'report.json') $Report
+    $tokenSavings=if ($pairs.Count) { "median $($Report.tokenSavings.median); range $($Report.tokenSavings.min) to $($Report.tokenSavings.max)" } else { 'N/A — no correct validated pairs' }
+    $timeSavings=if ($pairs.Count) { "median $($Report.timeSavings.median); range $($Report.timeSavings.min) to $($Report.timeSavings.max)" } else { 'N/A — no correct validated pairs' }
     $lines=@('# Unity Scene Context benchmark', '', "Batch status: $($Report.status). Correct pairs: $($pairs.Count).", '',
         'Pilot results for selected saved-state tasks; no statistical-significance or project-wide claim.',
         'Audited isolation is not a security boundary. Machine/Editor caches are shared; run order alternates.',
         'Tokens = input + output; cached input is already included. Reasoning is reported separately when exposed and is not added again.', '',
-        "Token savings (%): median $($Report.tokenSavings.median); range $($Report.tokenSavings.min) to $($Report.tokenSavings.max).",
-        "Time savings (%): median $($Report.timeSavings.median); range $($Report.timeSavings.min) to $($Report.timeSavings.max).", '',
+        "Token savings (%): $tokenSavings.",
+        "Time savings (%): $timeSavings.", '',
         '| Task | Repeat | Condition | Status | Input | Cached input | Output | Milliseconds |', '|---|---:|---|---|---:|---:|---:|---:|')
     foreach ($run in $Report.runs) { $lines+="| [$($run.taskId)]($($run.transcript)) | $($run.repetition) | $($run.condition) | $($run.status) | $($run.telemetry.usage.input_tokens) | $($run.telemetry.usage.cached_input_tokens) | $($run.telemetry.usage.output_tokens) | $($run.elapsedMs) |" }
-    $lines+=@('', '| Condition | Attempted | Completed | Correct | Known input | Known output | Missing usage |', '|---|---:|---:|---:|---:|---:|---:|')
-    foreach ($summary in $Report.conditionSummary) { $lines+="| $($summary.condition) | $($summary.attempted) | $($summary.completed) | $($summary.correct) | $($summary.inputTokens) | $($summary.outputTokens) | $($summary.missingUsage) |" }
+    $lines+=@('', 'Condition totals (including failed attempts; tokens include only known usage):', '', '| Condition | Attempted | Completed | Correct | Total tokens | Cached input | Worker milliseconds | Missing usage |', '|---|---:|---:|---:|---:|---:|---:|---:|')
+    foreach ($summary in $Report.conditionSummary) { $lines+="| $($summary.condition) | $($summary.attempted) | $($summary.completed) | $($summary.correct) | $($summary.totalTokens) | $($summary.cachedInputTokens) | $($summary.totalWorkerMs) | $($summary.missingUsage) |" }
     $lines+=@('', 'Failure usage remains in condition totals in report.json. Missing telemetry is not estimated.', 'Raw transcripts, prompts, answers, and the private replay manifest are retained locally. Do not give them to benchmark workers.')
+    $lines+=@('', '## Failure details', '')
+    $fieldNames=@{taskId='Task ID';assetPath='Asset path';objectPath='Source object path';component='Source component type';fieldPath='Serialized field path';fileID='Source component ID';value='Scalar value';targetFileID='Target ID';targetObjectPath='Target object path';method='Listener method';source='Saved provenance';evidence='Raw serialized evidence';category='Task category'}
+    $reasons=@{absentField='field absent';mismatchedValue='value differs';missingEvidenceFragment='required raw evidence fragment missing'}
+    foreach ($run in @($Report.runs | Where-Object status -ne 'correct')) {
+        $lines+=@('', "### $($run.taskId), repeat $($run.repetition), $($run.condition): $($run.status)", '')
+        if ($run.answerPath) { $lines+=@("[Saved answer]($($run.answerPath))", '') }
+        foreach ($diagnostic in $run.answerDiagnostics) { $lines+="- $($fieldNames[$diagnostic.field]): $($reasons[$diagnostic.reason])." }
+        if ($run.invalidReason) { $lines+="- Isolation/input validation: $($run.invalidReason)" }
+        foreach ($violation in $run.telemetry.violations) { $lines+="- Isolation: $violation" }
+        if ($run.telemetry.telemetryFailed) { $lines+='- Telemetry: missing or invalid usage/events.' }
+        if ($run.executionStatus -ne 'completed') { $lines+="- Execution: $($run.executionStatus). $($run.error)" }
+    }
     if ($Report.error) { $lines+=@('', 'Error: '+$Report.error) }
     [IO.File]::WriteAllLines((Join-Path $Directory 'report.md'), $lines, [Text.UTF8Encoding]::new($false))
 }

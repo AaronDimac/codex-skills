@@ -46,19 +46,38 @@ The launcher records the current revision, dirty status, project hashes, payload
 
 ## Read the results
 
-Open `report.md` for run outcomes, known token totals including failures, and links to transcripts. `report.json` contains per-run telemetry and paired statistics. Cached input is a subset of input tokens, and exposed reasoning output is reported separately without adding it to output again. A missing usage record is reported as missing, never estimated as zero usage. Time covers worker launch through exit; preparation and grading overhead are outside paired worker time and retained in batch timing.
+Open `report.md` for run outcomes, field-level failure details, and links to saved answers and transcripts. Condition totals show known total tokens, cached input, and worker time including failed attempts. `report.json` contains per-run telemetry, answer diagnostics with expected/actual values, and paired statistics. Answer diagnostics remain separate from execution, telemetry, and isolation failures and cannot make an invalid run valid. Cached input is a subset of input tokens, and exposed reasoning output is reported separately without adding it to output again. A missing usage record is reported as missing, never estimated as zero usage. Time covers worker launch through exit; preparation and grading overhead are outside paired worker time and retained in batch timing.
 
 Savings use `100 × (baseline − skill) / baseline`. Negative savings are retained. Only pairs with two correct, valid answers and a completed final input/Editor check contribute to savings statistics; interrupted pairs remain excluded. Skill payload changes also invalidate a pair. Every attempted run remains in completion/correctness counts and known usage totals. Zero baselines have no percentage. Tool-call counts, tool-output byte counts, repeated identical commands, and helper timings where recognizable support investigation. Repeated commands are an observation, not a reliable retry count.
 
-Each answer must identify the component fileID, requested value or target, saved provenance, and literal source fragments. Incorrect, incomplete, timed-out, failed, and invalid runs remain visible. The oracle uses the existing serialized parser plus literal raw-record verification; it is not independent certification that every parser behavior is correct. V1 does not test the complete skill operation surface.
+Both conditions receive answer contract version 2, with identical field meanings in the prompt and JSON Schema. Every answer field is a string:
 
-The grader checks only answer fields applicable to the task category: scalar value, reference target, or event target and method, plus common identity/provenance/evidence fields. Unused fields may be omitted or populated without affecting correctness. Version 4.5.1 fixes earlier false failures caused by requiring unused fields to be empty.
+| Field | Meaning |
+| --- | --- |
+| `taskId` | Task ID supplied in the question |
+| `assetPath` | Project-relative saved asset path |
+| `objectPath` | Full hierarchy path of the source object |
+| `component` | Source component type |
+| `fieldPath` | Exact serialized field path |
+| `fileID` | **Source component containing the requested field**, not its GameObject, Transform, or reference target |
+| `value` | Exact serialized scalar spelling for scalar tasks |
+| `targetFileID` | Local reference target or UnityEvent listener target ID |
+| `targetObjectPath` | Full hierarchy path of the target object |
+| `method` | Exact UnityEvent listener method name |
+| `source` | `saved`, indicating saved working-tree bytes |
+| `evidence` | Verbatim raw serialized lines for the scalar value, reference target, or listener target and method |
+
+All tasks require the common task identity, source component ID, saved provenance, and evidence. Scalar tasks require `value`; reference tasks require `targetFileID` and `targetObjectPath`; UnityEvent tasks require those target fields and `method`. The output schema requires every key; prompts request empty strings for unused category fields. The grader continues to ignore unused fields, whether absent or populated, to preserve correctness requirements.
+
+The grader collects every applicable failure: `absentField`, `mismatchedValue`, or `missingEvidenceFragment`. Missing required keys or raw evidence are incomplete; wrong identities, provenance, or applicable values are incorrect. If both occur, incorrect takes precedence. Incorrect, incomplete, timed-out, failed, and invalid runs remain visible. With no correct validated pairs, Markdown savings show `N/A — no correct validated pairs`. The oracle uses the existing serialized parser plus literal raw-record verification; it is not independent certification that every parser behavior is correct. The benchmark does not test the complete skill operation surface.
+
+Plugin 4.5.2 records report format version 2, answer contract version 2, and the instruction precedence policy. Changed prompts and precedence constitute a revised benchmark protocol: disclose that difference when comparing future batches with older reports. Historical reports are preserved and are not regraded. Task selection, lookup helpers, skill instructions, and successful-pair savings calculations are unchanged.
 
 Exit codes are `0` for all scheduled runs correct and valid, `1` for an unsuccessful or interrupted batch, and `2` for preparation failure. Partial results are retained. Worker workspaces are retained in the temporary directory identified by `workerRoot` in the report; they can be removed manually after the batch. Credentials are not copied into reports. Transcripts and manifests contain local paths and project facts, so review them before sharing.
 
 ## Isolation and interpretation
 
-The launcher disables discovered unrelated skills, configured MCPs/plugins, apps, hooks, memory, browser tools, web search, and delegation for workers. It checks the resulting skill inventory before measurement. Both conditions receive the same relevant repository `AGENTS.md` contents; automatic global/project instruction loading is disabled to keep that input controlled. Conflicting mandatory skill/MCP instructions stop preparation. The skill condition explicitly invokes the packaged skill and includes instruction-reading overhead in usage.
+The launcher disables discovered unrelated skills, configured MCPs/plugins, apps, hooks, memory, browser tools, web search, and delegation for workers. It checks the resulting skill inventory before measurement. Both conditions receive the same relevant repository `AGENTS.md` contents; automatic global/project instruction loading is disabled to keep that input controlled. Benchmark tool restrictions take precedence over conflicting repository tool-selection instructions, including mandatory skill or MCP usage. Repository safety, read-only, and all other applicable instructions remain in force. This policy is recorded in `instructionPrecedencePolicy` and repeated after the repository instructions in both prompts; repository wording alone no longer rejects preparation. The skill condition explicitly invokes the packaged skill and includes instruction-reading overhead in usage.
 
 Workers have a writable scratch directory and bridge transport directory. Authored project inputs are outside their intended writable scope. The baseline is prohibited from reading skill/exporter code, generated context, manifests, and other workers' results. Both workers are prohibited from reading the answer key. Execution events and visible commands are audited for known violations; detected violations invalidate the run.
 
