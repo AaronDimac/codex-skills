@@ -279,5 +279,122 @@ MonoBehaviour:
   $linkedData=(& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $linkedProject -AssetPath Assets/Nested.prefab -UnityCliPath $cliPath)|ConvertFrom-Json
   Check ($linkedData.success -and $linkedData.totalChanges -eq 0) 'Linked worktree exact snapshots'
  }finally{git -C $root worktree remove --force $linked}
+ # Execute the published callback trace against distracting outgoing calls and shifted listeners.
+ $narrationCall=@'
+      - m_Target: {fileID: 303}
+        m_MethodName: Narrate
+        m_Mode: 1
+        m_CallState: 2
+'@
+ $relocateCall=@'
+      - m_Target: {fileID: __TARGET__}
+        m_MethodName: Relocate
+        m_Mode: 1
+        m_CallState: 2
+'@
+ $callbackAsset=@'
+--- !u!1 &101
+GameObject:
+  m_Name: Runtime fixture
+  m_Component:
+  - component: {fileID: 102}
+  - component: {fileID: 103}
+  - component: {fileID: 104}
+__ATTACHED_TARGET__
+--- !u!4 &102
+Transform:
+  m_GameObject: {fileID: 101}
+  m_Father: {fileID: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+--- !u!114 &103
+MonoBehaviour:
+  m_GameObject: {fileID: 101}
+  onTaskStarted:
+    m_PersistentCalls:
+      m_Calls:
+__CALLS__
+--- !u!114 &104
+MonoBehaviour:
+  m_GameObject: {fileID: 101}
+  onFinished:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 303}
+        m_MethodName: Emit
+        m_Mode: 1
+        m_CallState: 2
+__SEPARATE_OWNER__
+--- !u!114 &__TARGET__
+MonoBehaviour:
+  m_GameObject: {fileID: __OWNER__}
+  onArrived:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 303}
+        m_MethodName: Emit
+        m_Mode: 1
+        m_CallState: 2
+--- !u!1 &301
+GameObject:
+  m_Name: Distracting signal owner
+  m_Component:
+  - component: {fileID: 302}
+  - component: {fileID: 303}
+--- !u!4 &302
+Transform:
+  m_GameObject: {fileID: 301}
+  m_Father: {fileID: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+--- !u!114 &303
+MonoBehaviour:
+  m_GameObject: {fileID: 301}
+'@
+ $separateOwner=@'
+--- !u!1 &201
+GameObject:
+  m_Name: Separate arrival marker
+  m_Component:
+  - component: {fileID: 202}
+  - component: {fileID: 213}
+--- !u!4 &202
+Transform:
+  m_GameObject: {fileID: 201}
+  m_Father: {fileID: 0}
+  m_LocalPosition: {x: -3.500, y: -0, z: 0.06200}
+'@
+ $calls=$narrationCall+"`n"+$relocateCall
+ $left=$callbackAsset.Replace('__CALLS__',$calls).Replace('__TARGET__','113').Replace('__OWNER__','101').Replace('__ATTACHED_TARGET__','  - component: {fileID: 113}').Replace('__SEPARATE_OWNER__','')
+ $right=$callbackAsset.Replace('__CALLS__',$relocateCall+"`n"+$narrationCall).Replace('__TARGET__','213').Replace('__OWNER__','201').Replace('__ATTACHED_TARGET__','').Replace('__SEPARATE_OWNER__',$separateOwner)
+ WriteAsset 'Assets/CallbackLeft.unity' $left
+ WriteAsset 'Assets/CallbackRight.unity' $right
+ $example=[regex]::Match($guide,'(?s)<!-- callback-trace-example -->\s*```powershell\s*\r?\n(.*?)\r?\n```\s*<!-- /callback-trace-example -->')
+ Check $example.Success 'Callback trace example is executable from the canonical guide'
+ $traceCode=$example.Groups[1].Value.Replace('<skill>/scripts/invoke-unity-asset-context.ps1',(Join-Path $helpers 'invoke-unity-asset-context.ps1').Replace("'","''")).Replace('<project>',$root.Replace("'","''"))
+ Push-Location $root
+ try {
+  $trace=& ([scriptblock]::Create($traceCode))
+  Check ($trace.listener.sourceComponentID -ceq '103' -and $trace.listener.listenerPath -ceq 'onTaskStarted.m_PersistentCalls.m_Calls[1]') 'Requested incoming callback selected after narration, not adjacent Emit'
+  Check ($trace.listener.data.m_Target.fileID -ceq '113' -and $trace.listener.data.m_Mode.value -eq 1 -and $trace.listener.data.m_CallState.value -eq 2) 'Complete callback tuple retained'
+  Check ($trace.owner.object.fileID -ceq '101' -and $trace.placement.object.fileID -ceq '102' -and $trace.source.kind -ceq 'worktree') 'Callback follows returned target owner and Transform with provenance'
+  $otherTrace=& ([scriptblock]::Create($traceCode.Replace('Assets/CallbackLeft.unity','Assets/CallbackRight.unity')))
+  Check ($otherTrace.listener.listenerPath -ceq 'onTaskStarted.m_PersistentCalls.m_Calls[0]' -and $otherTrace.listener.data.m_Target.fileID -ceq '213' -and $otherTrace.owner.object.fileID -ceq '201') 'Second asset resolved independently after listener reorder and target change'
+  $coordinates=@{};foreach($property in $otherTrace.placement.properties){$coordinates[$property.property]=if($property.data.PSObject.Properties['spelling']){[string]$property.data.spelling}else{[string]$property.data.value}}
+  Check ($coordinates['m_LocalPosition.x'] -ceq '-3.500' -and $coordinates['m_LocalPosition.y'] -ceq '-0' -and $coordinates['m_LocalPosition.z'] -ceq '0.06200') ('Exact numeric spellings survive callback placement trace: '+($coordinates|ConvertTo-Json -Compress))
+  $absent=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/CallbackLeft.unity';QueryJson='{"identities":["201"]}'}
+  Check ($absent.coverage -ceq 'complete' -and $absent.selectedObjects -eq 0 -and $absent.groups.Count -eq 0) 'Separate destination absent from fully parsed left fixture'
+  foreach($case in @(
+   @{Name='duplicate methods';Asset=$left.Replace('m_MethodName: Narrate','m_MethodName: Relocate');Code=$traceCode;Error='found 2'},
+   @{Name='no method';Asset=$left.Replace('m_MethodName: Relocate','m_MethodName: Different');Code=$traceCode;Error='found 0'},
+   @{Name='method case';Asset=$left.Replace('m_MethodName: Relocate','m_MethodName: relocate');Code=$traceCode;Error='found 0'},
+   @{Name='partial output';Asset=$left;Code=$traceCode.Replace('-QueryJsonPath $queryPath','-MaxPropertiesPerGroup 1 -QueryJsonPath $queryPath');Error='complete successful inspection'},
+   @{Name='incomplete parse';Asset=$left;Code=$traceCode.Replace('-QueryJsonPath $queryPath','-MaxNodes 1 -QueryJsonPath $queryPath');Error='complete successful inspection'},
+   @{Name='missing coordinate';Asset=$left.Replace('x: 0, y: 0, z: 0','x: 0, y: 0');Code=$traceCode;Error='Unresolved or truncated'},
+   @{Name='unresolved target';Asset=$left.Replace('m_Target: {fileID: 113}','m_Target: {fileID: 999}');Code=$traceCode;Error='Target owner is unresolved'}
+  )) {
+   WriteAsset 'Assets/CallbackLeft.unity' $case.Asset
+   $rejected=$false;try{$null=& ([scriptblock]::Create($case.Code))}catch{$rejected=$_.Exception.Message -like ('*'+$case.Error+'*')}
+   Check $rejected ('Callback example refuses '+$case.Name)
+  }
+ }finally{Pop-Location}
  Write-Output "Serialized workflow assertions: $assertions; real CLI: $($diff.cliVersion); provider: $($diff.provider)"
 } finally {if(Test-Path -LiteralPath $root){$full=[IO.Path]::GetFullPath($root);$temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;if($full.StartsWith($temp,(Get-AgentPathComparison))){Remove-Item -LiteralPath $full -Force -Recurse}}}

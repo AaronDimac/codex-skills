@@ -42,6 +42,92 @@ Interpret the envelope before deciding the next step:
 
 Ordinary tools remain available for narrowly scoped raw-record inspection when a helper cannot answer the question. Keep source/revision provenance explicit; read only the needed record and nearby delimiter context when troubleshooting parsing.
 
+### Trace a saved callback
+
+First identify candidate **event source components** belonging to the requested object/task relationship. The callback target may be elsewhere: inspecting its own events finds outgoing calls, not incoming ones. Prefer focused helper discovery. If bounded discovery cannot locate the source, search only the selected asset/source for the exact serialized method and inspect its enclosing record, then verify the candidate through the helper. A nearby reference or callback is not evidence that it answers the question.
+
+This synthetic example assumes discovery has identified task components `103` and `104` in `Assets/CallbackLeft.unity`. Component `103` has a narration listener before the requested `Relocate` listener; `104` has an unrelated `Emit` listener. Substitute your discovered source IDs and requested method. Run in a scratch directory; the only file written is the query file. The helper path and project root must be absolute. Change `-Source` and supply `-Revision` consistently on every inspection when selecting staged or historical bytes.
+
+<!-- callback-trace-example -->
+```powershell
+$helper = '<skill>/scripts/invoke-unity-asset-context.ps1'
+$project = '<project>'
+$assetPath = 'Assets/CallbackLeft.unity'
+$sourceIDs = @('103', '104')
+$requestedMethod = 'Relocate'
+$queryPath = Join-Path (Get-Location).Path 'callback-query.json'
+$inspect = {
+    param($ids, $paths, $projections)
+    $query = @{identities = @($ids)}
+    if ($paths) { $query.fieldPaths = @($paths) }
+    if ($projections) { $query.projections = @($projections) }
+    $query | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $queryPath
+    $json = & $helper -UnityProjectRoot $project -AssetPath $assetPath -Source Worktree `
+        -QueryJsonPath $queryPath
+    $result = $json | ConvertFrom-Json
+    if (-not $result.success -or $result.coverage -cne 'complete') {
+        throw "Callback trace requires complete successful inspection; coverage=$($result.coverage); errors=$($result.errors -join '; '); omissions=$($result.omissions | ConvertTo-Json -Compress). Narrow the query."
+    }
+    # ConvertFrom-Json rounds numeric spellings; retain their JSON text locally.
+    $raw = [System.Text.Json.JsonDocument]::Parse([string]$json)
+    try {
+        for ($i = 0; $i -lt $result.groups.Count; $i++) {
+            for ($j = 0; $j -lt $result.groups[$i].properties.Count; $j++) {
+                $data = $result.groups[$i].properties[$j].data
+                $original = $raw.RootElement.GetProperty('groups')[$i].GetProperty('properties')[$j].GetProperty('data')
+                if ($data.state -ceq 'scalar' -and -not $data.PSObject.Properties['spelling'] -and
+                    $original.GetProperty('value').ValueKind -eq [System.Text.Json.JsonValueKind]::Number) {
+                    $data | Add-Member -NotePropertyName spelling -NotePropertyValue ($original.GetProperty('value').GetRawText())
+                }
+            }
+        }
+    } finally { $raw.Dispose() }
+    return $result
+}
+$events = & $inspect $sourceIDs @() @('events')
+$listeners = @(foreach ($group in $events.groups) {
+    foreach ($property in $group.properties) {
+        if ($property.data.state -ceq 'event' -and
+            $property.data.m_MethodName.value -ceq $requestedMethod) {
+            [pscustomobject]@{sourceComponentID = $group.object.fileID
+                listenerPath = $property.property; data = $property.data}
+        }
+    }
+})
+if ($listeners.Count -ne 1) {
+    throw "Expected one relevant $requestedMethod listener; found $($listeners.Count). Refine the relationship scope or report uncertainty."
+}
+$listener = $listeners[0]
+foreach ($field in @('m_MethodName', 'm_Mode', 'm_CallState')) {
+    $value = $listener.data.$field
+    if ($value.state -cne 'scalar' -or $value.truncated) { throw "Unresolved listener field: $field" }
+}
+$target = $listener.data.m_Target
+if ($target.resolution -cne 'local' -or -not $target.target.owner) {
+    throw 'Target owner is unresolved or external; do not infer its name or placement.'
+}
+$owner = & $inspect @($target.target.owner) @() @('references')
+$transforms = @($owner.groups.properties | Where-Object {
+    $_.property -cmatch '^m_Component\[\d+\]\.component$' -and
+    $_.data.resolution -ceq 'local' -and $_.data.target.classId -in @('4', '224')
+})
+if ($transforms.Count -ne 1) { throw 'Expected one owner Transform; report unresolved placement.' }
+$placement = & $inspect @($transforms[0].data.fileID) @('m_LocalPosition.x', 'm_LocalPosition.y', 'm_LocalPosition.z') @()
+$ownerName = & $inspect @($target.target.owner) @('m_Name') @()
+$name = @($ownerName.groups.properties)
+if ($name.Count -ne 1 -or $placement.groups.properties.Count -ne 3) { throw 'Missing owner name or coordinates.' }
+foreach ($property in @($name) + @($placement.groups.properties)) {
+    if ($property.data.state -cne 'scalar' -or $property.data.truncated) { throw 'Unresolved or truncated owner name/placement.' }
+}
+[pscustomobject]@{source = $events.source; listener = $listener
+    owner = $owner.groups; ownerName = $name; placement = $placement.groups}
+```
+<!-- /callback-trace-example -->
+
+Read the event field from the returned `listenerPath` before `.m_PersistentCalls.m_Calls[index]`; the index is evidence for that source only. Read target ID, method, mode and call state from the selected listener's `data`, retaining scalar `spelling` when present for exact representations. The owner reference query supplies the Transform identity without requesting array summaries that omit values; `ownerName` supplies `m_Name`, and placement supplies the three exact coordinate scalars. The example preserves numeric JSON text as local `spelling` metadata on scalar properties so PowerShell JSON conversion cannot discard trailing zeros; it does not change helper output. Follow returned identities, never copied line offsets or assumed listener indices. Repeat the trace independently for the other asset; source and target IDs may differ.
+
+The example refuses incomplete or partial output and non-unique matches. Also check requested values for `missing`, truncation, and unresolved references before answering; narrow or raise the documented limits when needed. A complete zero-match result only covers the selected candidate records, not every event in the asset. Establish complete relevant search coverage before claiming absence. For cross-asset object existence, inspect that identity in the other asset and corroborate its relationship: fileIDs are asset-local and equal names alone do not establish identity. If the relationship remains ambiguous, say so.
+
 ## Envelope and values
 
 Responses contain `serializedAnalysisVersion`, `provider`, `operation`, `projectPath`, and `assetPath` once. Source identities contain `kind`, requested `ref`, resolved `revision`, `blobSha`, `sha256`, and `exists`. Snapshots use exact bytes; external references retain GUID/fileID and never borrow historical names from current assets. Local references resolve only within the selected asset. Asset identity plus fileID/classId is the identity key; display names are non-unique.
