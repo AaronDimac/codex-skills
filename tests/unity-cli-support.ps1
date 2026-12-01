@@ -67,6 +67,16 @@ public class SceneCliFixture {
    Console.Write("{\"success\":true,\"data\":{\"instances\":[{\"project\":\""+project+"\",\"pid\":"+pid+",\"port\":1234,\"role\":\""+role+"\",\"state\":\""+state+"\"}]}}");return 0;
   }
   if(args[0]=="command"){
+   if(mode.StartsWith("grouped")){
+    if(Array.IndexOf(args,"--detail")>=0){
+     string readOnly=mode=="groupedUnsafe"?"false":"true";
+     Console.Write("{\"commands\":[{\"command\":\"console status\",\"name\":\"status\",\"readOnly\":true},{\"command\":\"console clear\",\"name\":\"clear\",\"readOnly\":false},{\"command\":\"console get\",\"name\":\"get\",\"readOnly\":"+readOnly+",\"parameters\":[{\"name\":\"tail\"},{\"name\":\"level\"}]}]}");return 0;
+    }
+    int group=Array.IndexOf(args,"console");
+    if(group<0 || group+1==args.Length || (args[group+1]!="status" && args[group+1]!="get"))return 2;
+    if(args[group+1]=="get" && mode=="groupedInvalid"){Console.Write("{\"success\":false,\"entries\":[]}");return 0;}
+    Console.Write("{\"entries\":[],\"counts\":{\"error\":0,\"warn\":0,\"log\":1},\"groundTruth\":null,\"dropped\":false,\"reset\":false}");return 0;
+   }
    if(Array.IndexOf(args,"--detail")>=0){
     if(mode=="tags"){Console.Write("{\"success\":true,\"data\":{\"tags\":[]}}");return 0;}
     Console.Write("{\"success\":true,\"data\":{\"commands\":[{\"name\":\"console_status\"},{\"name\":\"console\",\"parameters\":[{\"name\":\"tail\"},{\"name\":\"level\"}]}]}}");return 0;}
@@ -81,8 +91,8 @@ public class SceneCliFixture {
 '@
  $exe=Join-Path $fixture 'unity.exe';New-FixtureExecutable -Source $source -OutputPath $exe
  $env:SCENE_CLI_ROOT=$fixture;$env:SCENE_CLI_LOG=Join-Path $fixture 'calls.log';$env:SCENE_CLI_MODE=''
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
- foreach($version in @('1.0.0-beta.14','1.0.0','1.1.0','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Newer release eligible'}
+ foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13','1.1.0')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
+ foreach($version in @('1.0.0-beta.14','1.0.0','1.0.1','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Intervening and future releases remain eligible'}
  foreach($version in @('garbage','v1.0.0','01.0.0','1.0.0-beta.01','1.0.0-beta.8','1.0.0-beta.10')){Check ((Get-SceneCliVersionClass $version) -eq 'unsupported') 'Invalid or untested older release rejected'}
  Check ((Compare-SceneCliVersion '1.0.0-beta.12' '1.0.0-beta.9') -gt 0) 'Numeric prerelease ordering'
  $env:SCENE_CLI_VERSION='2.0.0';$cli=New-SceneCliState $fixture $exe
@@ -98,11 +108,21 @@ public class SceneCliFixture {
  $d=Invoke-SceneCliDiagnostics $fixture $exe -WaitUntilReady -TimeoutSeconds 5 -ExpectedEditorProcessId 123
  Check ($d.ready -and $d.editor.pid -eq 123 -and $d.console.console_status) 'Scoped readiness wait and read-only console counts'
  $log=Get-Content -Raw $env:SCENE_CLI_LOG
- Check ($log -match '--until-ready' -and $log -match '--port 1234' -and $log -match '--skill unity-scene-context') 'Wait scoping and invocation labels'
+ Check ($log -match '--until-ready' -and $log -match '--port 1234' -and $log -notmatch '--caller|--skill') 'Wait scoping and console commands use flags available in both CLI versions'
  Check ($log -notmatch 'command console ') 'Recovery never reads console entries'
  $env:SCENE_CLI_MODE=''
  $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
  Check ($d.console.console) 'Explicit bounded console errors'
+ $env:SCENE_CLI_VERSION='1.1.0';$env:SCENE_CLI_MODE='grouped';Clear-Content $env:SCENE_CLI_LOG
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
+ $log=Get-Content -Raw $env:SCENE_CLI_LOG
+ Check ($d.operationStates.console_status -eq 'validated' -and $d.operationStates.console -eq 'validated' -and $log -match 'console get -- --tail 20 --level error' -and $log -notmatch 'console clear') 'Grouped console commands preserve bounded results and the exact allowlist'
+ $env:SCENE_CLI_MODE='groupedUnsafe'
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
+ Check ($d.operationStates.console_status -eq 'validated' -and -not $d.console.console) 'A grouped read must be advertised as read-only'
+ $env:SCENE_CLI_MODE='groupedInvalid'
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
+ Check ($d.ready -and $d.operationStates.console -eq 'incompatible' -and -not $d.console.console) 'A malformed grouped read fails without disturbing readiness'
  $env:SCENE_CLI_MODE='bigConsole'
  $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
  Check ($d.truncated -and -not $d.console -and [Text.Encoding]::UTF8.GetByteCount(($d|ConvertTo-Json -Depth 20 -Compress)) -le 16384) 'Diagnostic payload explicitly clipped to 16 KiB'

@@ -76,9 +76,9 @@ function Compare-SceneCliVersion {
 function Get-SceneCliVersionClass {
     param([string]$Version,$Contract=(Get-SceneCliContract))
     if(-not $Version){return 'unavailable'}
-    try { [void](Compare-SceneCliVersion $Version $Contract.requiredVersion) } catch {return 'unsupported'}
+    try { $comparison=Compare-SceneCliVersion $Version ($Contract.probeAfterVersion ?? $Contract.requiredVersion) } catch {return 'unsupported'}
     if($Version -in @($Contract.testedVersions)){return 'tested'}
-    if((Compare-SceneCliVersion $Version $Contract.requiredVersion) -gt 0){return 'newerUntested'}
+    if($comparison -gt 0){return 'newerUntested'}
     return 'unsupported'
 }
 function New-SceneCliState {
@@ -95,7 +95,7 @@ function New-SceneCliState {
         if($run.ExitCode -ne 0){throw 'CLI version check failed'}
         $r.Version=$run.Text.Trim();$r.Classification=Get-SceneCliVersionClass $r.Version
         if($r.Classification -in @('tested','newerUntested')){$r.Path=$path}else{$r.Warnings+='Unsupported CLI version; using offline analysis.'}
-        if($r.Classification -eq 'newerUntested'){$r.Warnings+='Newer untested CLI: only declared operations are probed; responses are validated individually.'}
+        if($r.Classification -eq 'newerUntested'){$r.Warnings+='Untested CLI: only declared operations are probed and responses are validated individually.'}
     }catch{$r.Warnings+=$_.Exception.Message};return $r
 }
 function Test-SceneCliOperation {
@@ -271,24 +271,41 @@ function Invoke-SceneCliDiagnostics {
         $r.ready=-not $statusFailed -and $editor.state -eq 'ready'
         if($matching -and $editor.state -eq 'ready'){$r.ready=$true}
         if($r.ready -and (Test-SceneCliOperation $cli 'editorCommands' $Root (Budget))){
-            $base=@('command','--project-path',$Root,'--caller','plugin','--skill','unity-scene-context','--format','json','--non-interactive')
+            $base=@('command','--project-path',$Root,'--format','json','--non-interactive')
             $activeOperation='editorCommands'
-            $catalog=Read-SceneCliEnvelope (Invoke-SceneCliProcess $cli.Path ($base+@('--detail','full','--query','console','--limit','20')) $Root (Budget)) $cli 'editorCommands'
+            $run=Invoke-SceneCliProcess $cli.Path ($base+@('--detail','full','--query','console','--limit','20')) $Root (Budget)
+            $listing=$run.Text | ConvertFrom-Json
+            # CLI 1.1's grouped commands return JSON directly rather than an envelope.
+            $grouped=$run.ExitCode -eq 0 -and $null -eq $listing.PSObject.Properties['success'] -and -not $listing.errors -and $listing.commands -is [array]
+            $catalog=if($grouped){$listing}else{Read-SceneCliEnvelope $run $cli 'editorCommands'}
             $commands=if($catalog.commands -is [array]){$catalog.commands}elseif($catalog -is [array]){$catalog}else{throw 'Incompatible Editor command catalog'}
             $cli.OperationStates['editorCommands']='validated'
+            $contract=Get-SceneCliContract
             foreach($name in @('console_status','console')){
                 if($name -eq 'console' -and -not $ReadConsoleErrors){continue}
-                if($name -notin @((Get-SceneCliContract).editorCommandAllowlist)){continue}
-                $entry=@($commands | Where-Object {$_.name -ceq $name})
-                if($entry.Count -ne 1){continue}
+                if($name -notin @($contract.editorCommandAllowlist)){continue}
+                if($grouped){
+                    $command=$contract.groupedEditorCommands.$name
+                    $entry=@($commands | Where-Object {$_.command -ceq $command})
+                    if($entry.Count -ne 1 -or $entry[0].readOnly -isnot [bool] -or -not $entry[0].readOnly){continue}
+                }else{
+                    $entry=@($commands | Where-Object {$_.name -ceq $name})
+                    if($entry.Count -ne 1){continue}
+                }
                 if($name -eq 'console'){
                     $names=@($entry[0].parameters | ForEach-Object {$_.name})
                     if('tail' -notin $names -or 'level' -notin $names){continue}
                 }
                 $activeOperation=$name;$cli.OperationStates[$name]='available'
-                $call=@('command',$name)+$base[1..($base.Length-1)]+@('--timeout',[string][Math]::Max(1,[Math]::Floor((Budget)/1000)))
+                $timeout=@('--timeout',[string][Math]::Max(1,[Math]::Floor((Budget)/1000)))
+                $call=if($grouped){$base+$timeout+$command.Split(' ')}else{@('command',$name)+$base[1..($base.Length-1)]+$timeout}
                 if($name -eq 'console'){$call+=@('--','--tail','20','--level','error')}
-                $data=Read-SceneCliEnvelope (Invoke-SceneCliProcess $cli.Path $call $Root (Budget)) $cli $name
+                $run=Invoke-SceneCliProcess $cli.Path $call $Root (Budget)
+                if($grouped){
+                    if($run.ExitCode -ne 0){$cli.OperationStates[$name]='failed';throw 'CLI console operation failed'}
+                    $data=$run.Text | ConvertFrom-Json
+                    if($null -ne $data.PSObject.Properties['success'] -or $data.errors){throw 'Incompatible grouped console response'}
+                }else{$data=Read-SceneCliEnvelope $run $cli $name}
                 $result=if($null -ne $data.PSObject.Properties['result']){$data.result}else{$data}
                 if($result.entries -isnot [array] -or $result.dropped -isnot [bool] -or $result.reset -isnot [bool]){throw 'Incompatible console collection/coverage'}
                 foreach($field in @('error','warn','log')){if($result.counts.$field -isnot [int] -and $result.counts.$field -isnot [long]){throw 'Incompatible buffer counts'};if($result.counts.$field -lt 0){throw 'Negative console count'}}

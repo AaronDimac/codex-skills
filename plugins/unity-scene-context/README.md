@@ -134,7 +134,7 @@ See the canonical [provider destination table](../../docs/installation.md#provid
 
 The Windows wizard enables both dependencies in Recommended Setup and exposes opt-outs in Advanced Setup; see the [installer guide](../../tools/installer/README.md). Terminal installations keep explicit opt-ins. On Windows, the combined installer can install the recommended user-global Unity CLI by adding `-InstallUnityCli`. On macOS/Linux, install the CLI separately and use PATH or `-UnityCliPath`; automatic installation/replacement switches fail before writes or downloads, including under `-WhatIf`. A compatible or probe-eligible CLI is retained unless `-ReplaceUnityCli` is also supplied; replacement requires both switches. `-UnityCliPath` selects an existing executable.
 
-At version 4.3.0, CLI contract 3 tests beta.9, beta.11, beta.12, and beta.13, and targets beta.13 for installation. Newer releases are probed per supported operation; unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use exact snapshots and disposable Git objects without changing refs, permanent objects, the index, or authored files. The Editor schema remains 3.0, and 4.3.0 adds portable helpers and filesystem handling: rerun `<installed-skill>/scripts/install-project.ps1 -UnityProjectRoot <project-root>` to update the exporter. Differing customized managed files remain protected; use `-Force` only when you intend to replace them. See [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
+Version 4.4.1 targets stable Unity CLI `1.1.0` and retains the tested beta releases. Untested releases newer than beta.13 are probed per supported operation. Unavailable or invalid responses fall back to offline exact identities where supported. CLI comparisons use a disposable Git repository containing the selected snapshot bytes. For version policy and recovery, see [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
 
 For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to the combined setup command or run the canonical project installer:
 
@@ -144,9 +144,9 @@ For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to t
   -InstallUnityPipeline
 ```
 
-An existing Pipeline dependency, including Git/local dependencies, is retained unless `-ReplaceUnityPipeline` is supplied. Add `-UnityPipelineVersion '0.8.0-exp.1'` to request an exact version; omit it to resolve latest when installing. `-Force` does not authorize CLI or package replacement.
+An existing Pipeline dependency, including Git/local dependencies, is retained unless `-ReplaceUnityPipeline` is supplied. Add `-UnityPipelineVersion '1.0.1'` to request that exact version, or omit it to resolve latest. `-Force` applies to managed skill and exporter files.
 
-Pipeline installation changes `Packages/manifest.json` and may trigger lockfile updates, package downloads, compilation, and domain reloads. These changes remain visible to Git. Optional Pipeline failures warn while core exporter installation succeeds; installation does not imply package activation. `-WhatIf` performs no package changes or network requests. Focus an already-open Editor to refresh packages. See the [optional package installation contract](skills/unity-scene-context/references/cli-compatibility.md#explicit-optional-package-installation).
+Pipeline installation changes `Packages/manifest.json` and may trigger lockfile updates, package downloads, compilation, and domain reloads. Unity CLI can also install or update its `unity-pipeline` skill in agent clients. The installer uses `--no-skill` when the CLI exposes it, including in 1.1.0. Optional Pipeline failures warn while core setup continues. Focus an already-open Editor to refresh packages. See the [optional package installation contract](skills/unity-scene-context/references/cli-compatibility.md#explicit-optional-package-installation).
 
 ## Verify and use
 

@@ -1,6 +1,12 @@
 #requires -Version 7.6
 #requires -PSEdition Core
-<## Installs the Unity Scene Context 3 exporter and records managed files. #>
+
+<#
+.SYNOPSIS
+Installs the Unity Scene Context 3 exporter and records managed files.
+.PARAMETER InstallUnityPipeline
+Installs the optional Unity Pipeline package. The installer suppresses Unity CLI's companion-skill updates when --no-skill is available. Other CLI versions may install or update the unity-pipeline skill in agent clients.
+#>
 [CmdletBinding(SupportsShouldProcess=$true)]
 param(
     [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
@@ -51,7 +57,7 @@ if ($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')
     }
     New-Item -ItemType Directory -Path $context -Force | Out-Null
     $managed = @($files | ForEach-Object { [ordered]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash} })
-    $metadata = [ordered]@{schemaVersion='3.0';installerVersion='4.4.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$ownedEntries;legacyRuntimePath=(Join-Path $project 'AgentContext')}
+    $metadata = [ordered]@{schemaVersion='3.0';installerVersion='4.4.1';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$ownedEntries;legacyRuntimePath=(Join-Path $project 'AgentContext')}
     if ($previous.pipeline) { $metadata.pipeline = $previous.pipeline }
     Write-ProjectMetadata $metadata
     if ($excludePath) {
@@ -68,7 +74,7 @@ $pipelineArguments = @{ Project=$project; InstallUnityPipeline=$InstallUnityPipe
 $pipeline = Invoke-ScenePipelineInstall @pipelineArguments
 if (-not $WhatIfPreference -and (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
     $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json -AsHashtable
-    $metadata.installerVersion = '4.4.0'
+    $metadata.installerVersion = '4.4.1'
     if ($InstallUnityPipeline -or -not $metadata.pipeline) { $metadata.pipeline = $pipeline }
     Write-ProjectMetadata $metadata
 }

@@ -8,7 +8,7 @@ Import-Module (Join-Path $scripts 'unity-setup.psm1') -Force -DisableNameCheckin
 Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -Force
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('wizard-setup-'+[guid]::NewGuid().ToString('N'))
 $saved=@{}
-foreach($key in @('AGENT_SKILLS_INSTALLER_DATA_ROOT','LOCALAPPDATA','PATH','WIZARD_VERSION','WIZARD_CALLS','WIZARD_MODE','WIZARD_VENDOR_FIXTURE')){$saved[$key]=[Environment]::GetEnvironmentVariable($key)}
+foreach($key in @('AGENT_SKILLS_INSTALLER_DATA_ROOT','LOCALAPPDATA','PATH','WIZARD_VERSION','WIZARD_CALLS','WIZARD_MODE','WIZARD_VENDOR_FIXTURE','UNITY_CLI_CHANNEL','UNITY_CLI_SKIP_SETUP')){$saved[$key]=[Environment]::GetEnvironmentVariable($key)}
 $assertions=0
 function Check($Value,[string]$Message){$script:assertions++;if(-not $Value){throw $Message}}
 function New-Project([string]$Path,[string]$Version='6000.0.67f1',[string]$Dependency) {
@@ -61,7 +61,7 @@ try {
     $env:AGENT_SKILLS_INSTALLER_DATA_ROOT=Join-Path $fixture 'data'
     $env:LOCALAPPDATA=Join-Path $fixture 'local'
     $env:WIZARD_CALLS=Join-Path $fixture 'calls.txt'
-    $env:WIZARD_VERSION='1.0.0-beta.13'
+    $env:WIZARD_VERSION='1.1.0'
     $cliFolder=Join-Path $env:LOCALAPPDATA 'Unity/bin';New-Item -ItemType Directory -Path $cliFolder -Force | Out-Null
     $cli=Join-Path $cliFolder 'unity.exe'
     $source=@'
@@ -76,11 +76,12 @@ class FakeCli {
   if(Array.IndexOf(args,"--help")>=0){
    if(Environment.GetEnvironmentVariable("WIZARD_MODE")=="badHelp"){Console.Write("incomplete help");return 0;}
    string command= args[0]=="vcs" ? "vcs diff" : args[0]=="pipeline" ? "pipeline install" : args[0];
-   Console.Write("Usage: unity "+command+" [options]\n--from --to --format --non-interactive --project-path --force --package-version\n");return 0;
+   Console.Write("Usage: unity "+command+" [options]\n--from --to --format --non-interactive --project-path --force --version\n  --no-skill\n");return 0;
   }
   if(args[0]=="pipeline"){
    string project=args[Array.IndexOf(args,"--project-path")+1];
-   string version=args[Array.IndexOf(args,"--package-version")+1];
+   if(Array.IndexOf(args,"--no-skill")<0)return 8;
+   string version=args[Array.IndexOf(args,"--version")+1];
    string path=Path.Combine(project,"Packages","manifest.json");
    var manifest=JsonNode.Parse(File.ReadAllText(path));manifest["dependencies"]["com.unity.pipeline"]=version;File.WriteAllText(path,manifest.ToJsonString());
    Console.Write("{\"success\":true,\"errors\":[]}");return 0;
@@ -95,7 +96,7 @@ class FakeCli {
     $env:WIZARD_VERSION='2.0.0';Check ((Get-SceneSetupCli -UnityCliPath $cli).action -eq 'keep') 'Retain newer CLI under existing runtime policy.'
     $env:WIZARD_VERSION='invalid';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'incompatible') 'Malformed versions are incompatible, not missing.'
     $env:WIZARD_MODE='fail';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'undetectable') 'Failed probes must not be missing.'
-    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.0.0-beta.13'
+    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.1.0'
     Check ((Get-SceneSetupCli -UnityCliPath "$fixture/not-an-executable").state -eq 'undetectable') 'Invalid explicit executable is not missing.'
     $pathBefore=$env:PATH;$localBefore=$env:LOCALAPPDATA
     try {
@@ -105,7 +106,7 @@ class FakeCli {
         Copy-Item -LiteralPath $cli -Destination "$cliFolder/../duplicate/unity.exe"
         Check ((Get-SceneSetupCli).state -eq 'undetectable') 'Multiple executables require selection, not installation.'
     } finally { $env:PATH=$pathBefore;$env:LOCALAPPDATA=$localBefore }
-    $target='0.8.0-exp.1'
+    $target='1.0.1'
     foreach($case in @(@('','missing','install'),@('0.7.0','outdated','update'),@($target,'current','keep'),@('9.0.0','newer','keep'),@('file:../custom','custom','keep'))) {
         New-Project $repo -Dependency $case[0]
         $state=Get-SceneSetupPipeline $repo
@@ -165,11 +166,18 @@ class FakeCli {
 
     # Simulate vendor output without downloading or changing any real installation.
     $env:WIZARD_VENDOR_FIXTURE=Join-Path $fixture 'vendor.ps1'
-    'param([string]$Target,[string]$Channel); if($Target -ne "1.0.0-beta.13" -or $Channel -ne "beta"){exit 8}; Write-Output "vendor progress"; exit 0' | Set-Content $env:WIZARD_VENDOR_FIXTURE
+    $env:UNITY_CLI_CHANNEL='beta'
+    $env:UNITY_CLI_SKIP_SETUP='0'
+    @'
+param([string]$Target, [ValidateSet('', 'alpha', 'beta')][string]$Channel = $env:UNITY_CLI_CHANNEL)
+if ($Target -cne '1.1.0' -or $Channel -cne '' -or $env:UNITY_CLI_SKIP_SETUP -cne '1') { exit 8 }
+Write-Output 'vendor progress'
+'@ | Set-Content $env:WIZARD_VENDOR_FIXTURE
     $module=Get-Module unity-setup
     & $module { function script:Invoke-WebRequest { param($Uri,$OutFile) Copy-Item -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Destination $OutFile } }
     $installed=@(Install-SceneSetupCli)
     Check ($installed.Count -eq 1 -and $installed[0] -eq $cli) 'Vendor stdout must not contaminate the returned executable path.'
+    Check ($env:UNITY_CLI_CHANNEL -ceq 'beta' -and $env:UNITY_CLI_SKIP_SETUP -ceq '0') 'Stable selection and skipped skill setup apply only to the vendor child.'
     Write-Host "Wizard setup tests passed ($assertions assertions)."
 } finally {
     foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key])}

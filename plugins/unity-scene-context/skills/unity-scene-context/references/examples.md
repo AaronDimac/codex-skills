@@ -156,7 +156,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-un
     -UnityProjectRoot $unityProjectRoot -AssetPath 'Assets/Game/Scenes/Main.unity' -Source Index -IncludeImpactSummary
 ```
 
-Index mode reads exact staged blobs. CLI comparisons use temporary snapshot commits and remove their object database afterward. No refs, repository index, authored files, or permanent objects change. The serialized reader supplements truncated CLI values and returns exact authored prefab overrides.
+Index mode reads exact staged blobs. CLI comparisons use temporary snapshot commits in a standalone disposable Git repository. The serialized reader supplies truncated CLI values and returns exact authored prefab overrides.
 
 Related query session (one status barrier, no manual token copying):
 

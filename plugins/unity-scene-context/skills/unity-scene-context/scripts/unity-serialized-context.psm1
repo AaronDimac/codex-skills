@@ -247,18 +247,21 @@ function Get-SerializedCli {param($Context,[string]$UnityCliPath)
 function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
     $r=[pscustomobject]@{Used=$false;Matches=@{};Labels=@{};Warnings=@();Truncations=0}
     if(-not $Cli.Path -or -not $Cli.Operations['diff'] -or -not $Before.Document.Complete -or -not $After.Document.Complete){return $r}
-    $temp=Join-Path ([IO.Path]::GetTempPath()) ('unity-scene-context-git-objects-'+[Guid]::NewGuid().ToString('N'))
+    $temp=Join-Path ([IO.Path]::GetTempPath()) ('unity-scene-context-git-'+[Guid]::NewGuid().ToString('N'))
     try{
         [void](New-Item -ItemType Directory -Path $temp)
-        $common=(Invoke-ContextGit $Context @('rev-parse','--path-format=absolute','--git-common-dir')).Text.Trim()
-        $envs=@{GIT_OBJECT_DIRECTORY=$temp;GIT_ALTERNATE_OBJECT_DIRECTORIES=(Join-Path $common 'objects');GIT_INDEX_FILE=(Join-Path $temp 'index');GIT_AUTHOR_NAME='Unity Context';GIT_AUTHOR_EMAIL='context@invalid';GIT_COMMITTER_NAME='Unity Context';GIT_COMMITTER_EMAIL='context@invalid'}
+        # CLI 1.1 ignores Git's alternate object location when resolving revisions.
+        $gitDir=Join-Path $temp '.git'
+        $snapshotContext=@{Git=$Context.Git;Project=$temp}
+        $envs=@{GIT_DIR=$gitDir;GIT_COMMON_DIR=$gitDir;GIT_WORK_TREE=$temp;GIT_OBJECT_DIRECTORY=(Join-Path $gitDir 'objects');GIT_ALTERNATE_OBJECT_DIRECTORIES='';GIT_INDEX_FILE=(Join-Path $gitDir 'index');GIT_AUTHOR_NAME='Unity Context';GIT_AUTHOR_EMAIL='context@invalid';GIT_COMMITTER_NAME='Unity Context';GIT_COMMITTER_EMAIL='context@invalid'}
+        [void](Invoke-ContextGit $snapshotContext @('init','--quiet','--template=','--object-format=sha1') $envs)
         $commits=@()
         foreach($snapshot in @($Before,$After)){
-            [void](Invoke-ContextGit $Context @('read-tree','--empty') $envs)
-            if($null -ne $snapshot.Bytes){$blob=(Invoke-ContextGit $Context @('hash-object','-w','--stdin') $envs $snapshot.Bytes).Text.Trim();[void](Invoke-ContextGit $Context @('update-index','--add','--cacheinfo','100644',$blob,$Context.RepoPath) $envs)}
-            $tree=(Invoke-ContextGit $Context @('write-tree') $envs).Text.Trim();$commits+=,(Invoke-ContextGit $Context @('commit-tree',$tree) $envs ([Text.Encoding]::UTF8.GetBytes("context snapshot`n"))).Text.Trim()
+            [void](Invoke-ContextGit $snapshotContext @('read-tree','--empty') $envs)
+            if($null -ne $snapshot.Bytes){$blob=(Invoke-ContextGit $snapshotContext @('hash-object','-w','--stdin') $envs $snapshot.Bytes).Text.Trim();[void](Invoke-ContextGit $snapshotContext @('update-index','--add','--cacheinfo','100644',$blob,$Context.Asset) $envs)}
+            $tree=(Invoke-ContextGit $snapshotContext @('write-tree') $envs).Text.Trim();$commits+=,(Invoke-ContextGit $snapshotContext @('commit-tree',$tree) $envs ([Text.Encoding]::UTF8.GetBytes("context snapshot`n"))).Text.Trim()
         }
-        $run=Invoke-SceneCliProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $Context.Project -Environment $envs -TimeoutMilliseconds 30000 -MaxBytes 67108864
+        $run=Invoke-SceneCliProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $temp -Environment $envs -TimeoutMilliseconds 30000 -MaxBytes 67108864
         $data=Read-SceneCliEnvelope $run $Cli 'diff';Assert-SceneCliVcsData $data 'diff';$Cli.OperationStates['diff']='validated'
         foreach($change in @($data.changes)){
             if(-not $change.object){continue};$key=[string]$change.object.classId+':'+[string]$change.object.anchor

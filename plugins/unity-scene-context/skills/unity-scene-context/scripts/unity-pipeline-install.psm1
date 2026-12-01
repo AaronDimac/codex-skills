@@ -71,7 +71,7 @@ function Assert-ScenePipelineArguments {
         $semver = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
         $match = [regex]::Match($UnityPipelineVersion, $semver)
         if (-not $match.Success -or @($match.Groups[4].Value.Split('.') | Where-Object { $_ -match '^0[0-9]+$' }).Count) {
-            throw '-UnityPipelineVersion must be an exact SemVer package version (for example 0.8.0-exp.1); omit it for latest.'
+            throw '-UnityPipelineVersion must be an exact SemVer package version such as 1.0.1. Omit it to resolve the latest version.'
         }
     }
 }
@@ -112,7 +112,8 @@ function Invoke-ScenePipelineInstall {
         $versionText = Get-Content -Raw -LiteralPath (Join-Path $Project 'ProjectSettings/ProjectVersion.txt')
         $editorVersion = [regex]::Match($versionText, '(?m)^m_EditorVersion: ([0-9]+)\.')
         if (-not $editorVersion.Success -or [long]$editorVersion.Groups[1].Value -lt 6000) { throw 'Pipeline requires a Unity 6.0 or newer project.' }
-        if (-not $PSCmdlet.ShouldProcess($Project, "Install com.unity.pipeline ($($result.requestedTarget)); update package manifest and allow Unity package resolution")) {
+        $skillEffect = 'Unity CLI may install or update the unity-pipeline skill in agent clients if it lacks the --no-skill option.'
+        if (-not $PSCmdlet.ShouldProcess($Project, "Install com.unity.pipeline ($($result.requestedTarget)) and update the package manifest. $skillEffect")) {
             $result.state = 'preview'
             return [pscustomobject]$result
         }
@@ -125,12 +126,19 @@ function Invoke-ScenePipelineInstall {
         foreach ($flag in @($spec.flags)) {
             if ($help.Text -notmatch ([regex]::Escape($flag) + '(?:[ ,=<\r\n]|$)')) { throw "Pipeline install does not support required flag $flag." }
         }
+        $versionFlag = $spec.versionFlags | Where-Object { $help.Text -match ([regex]::Escape($_) + '(?:[ ,=<\r\n]|$)') } | Select-Object -First 1
+        if (-not $versionFlag) { throw 'Pipeline install does not expose an exact-version flag.' }
         $arguments = @($spec.command) + @('--project-path', $Project, '--format', 'json', '--non-interactive')
-        if ($UnityPipelineVersion) { $arguments += @('--package-version', $UnityPipelineVersion) }
+        if ($UnityPipelineVersion) { $arguments += @($versionFlag, $UnityPipelineVersion) }
         elseif ($ReplaceUnityPipeline) { $arguments += '--force' }
+        if ($help.Text -match '(?m)^\s*--no-skill(?:[\s,]|$)') { $arguments += '--no-skill' }
+        else { Write-Host $skillEffect }
         $run = Invoke-ScenePipelineProcess $cli.Path $arguments $Project -TimeoutMilliseconds $spec.timeoutMilliseconds -MaxBytes $spec.maxOutputBytes
         $envelope = $run.Text | ConvertFrom-Json
         if ($run.ExitCode -ne 0 -or $envelope.success -isnot [bool] -or -not $envelope.success -or @($envelope.errors | Where-Object { $null -ne $_ }).Count) {
+            if ($run.ExitCode -eq 6 -and 'PIPELINE_EDITOR_UNSUPPORTED' -in @($envelope.errors.code)) {
+                throw 'Unity Pipeline cannot start on Unity 6000.5.0 through 6000.5.2. Update the Editor to 6000.5.3f1 or later and retry.'
+            }
             throw "Pipeline install failed or returned an incompatible response (exit $($run.ExitCode)); inspect Unity CLI diagnostics before retrying."
         }
         $after = Get-ScenePipelineDependency $Project

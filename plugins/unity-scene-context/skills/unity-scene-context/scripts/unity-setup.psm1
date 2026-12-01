@@ -28,7 +28,7 @@ function Get-SceneSetupCli {
             return [pscustomobject]$state
         }
         $comparison = Compare-SceneCliVersion $state.version $contract.requiredVersion
-        # An older tested release may lack flags supplied by the planned update.
+        # An older release may lack flags supplied by the planned update.
         if ($CheckCommands -and $comparison -ge 0) {
             $cli = [pscustomobject]@{Path=$state.path;Version=$state.version;Operations=@{};OperationStates=@{};Warnings=@();ManifestPaths=$null}
             foreach ($operation in @('diff','status','commands')) {
@@ -51,10 +51,10 @@ function Install-SceneSetupCli {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('unity-cli-installer-' + [guid]::NewGuid().ToString('N') + '.ps1')
     try {
         Invoke-WebRequest -Uri $contract.officialInstallerUrl -OutFile $temporary
-        $output = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $temporary -Target $contract.requiredVersion -Channel $contract.requiredChannel 2>&1
-        $exitCode = $LASTEXITCODE
-        foreach ($line in $output) { Write-Host $line }
-        if ($exitCode) { throw "Unity CLI installer exited with code $exitCode. Check network and access permissions; elevation is not assumed." }
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $temporary, '-Target', $contract.requiredVersion, '-Channel', $contract.requiredChannel)
+        $run = Invoke-SceneCliProcess (Get-AgentPowerShellPath) $arguments (Get-Location).Path -TimeoutMilliseconds 600000 -Environment @{ UNITY_CLI_SKIP_SETUP = '1' }
+        foreach ($output in @($run.Text, $run.Error)) { if ($output) { Write-Host $output.TrimEnd() } }
+        if ($run.ExitCode) { throw "Unity CLI installer exited with code $($run.ExitCode). Check network and access permissions. Elevation is not assumed." }
         $path = Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'
         $state = Get-SceneSetupCli -UnityCliPath $path -CheckCommands
         if ($state.state -ne 'current') { throw "Unity CLI installation could not be verified: $($state.message)" }

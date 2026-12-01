@@ -192,7 +192,7 @@ public partial class MainWindow : Window
         var effects = new List<string>();
         if (operations.Any(op => op!["kind"]?.ToString() == "unityCli" && op["action"]?.ToString() != "keep")) effects.Add("CLI changes affect this user across projects and may change PATH.");
         if (operations.Any(op => op!["kind"]?.ToString() == "project" && op["action"]?.ToString() != "keep")) effects.Add("Project changes may trigger imports and compilation. Finish other operations on this project first.");
-        if (operations.Any(op => op!["installPipeline"]?.GetValue<bool>() == true)) effects.Add("Pipeline changes the package manifest; Unity may update its lockfile and download packages.");
+        if (operations.Any(op => op!["installPipeline"]?.GetValue<bool>() == true)) effects.Add("Pipeline changes the package manifest and may update its lockfile. Unity CLI may update the unity-pipeline skill in agent clients if it lacks the option to skip that step.");
         if (effects.Count > 0) effects.Add("External dependency changes are not automatically undone.");
         ReviewWarning.Text = (applyBlocked ? "Go Back to correct the dependency or use Advanced Setup.\n" : "") +
             string.Join("\n", effects);
