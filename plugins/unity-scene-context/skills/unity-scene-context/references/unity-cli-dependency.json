@@ -1,5 +1,5 @@
 {
-  "contractVersion": "4",
+  "contractVersion": "5",
   "requiredVersion": "1.1.0",
   "probeAfterVersion": "1.0.0-beta.13",
   "versionPolicy": "tested-or-newer-with-operation-validation",
@@ -18,7 +18,10 @@
   "optionalCommands": [
     "commands",
     "vcs conflicts",
-    "vcs explain"
+    "vcs explain",
+    "vcs guid",
+    "vcs summarize",
+    "vcs affected"
   ],
   "blockedOperations": [],
   "pipelineInstallation": {
@@ -40,6 +43,9 @@
     "diff": { "command": ["vcs", "diff"], "flags": ["--from", "--to", "--format", "--non-interactive"], "response": "explicit-changes-and-object-identities" },
     "conflicts": { "command": ["vcs", "conflicts"], "flags": ["--format", "--non-interactive"], "response": "explicit-conflict-inventory" },
     "explain": { "command": ["vcs", "explain"], "flags": ["--format", "--non-interactive"], "response": "path-outcome-findings-and-optional-boolean-eligibility" },
+    "guid": { "command": ["vcs", "guid"], "flags": ["--at", "--format", "--non-interactive"], "response": "guid-items-with-source-scoped-paths" },
+    "summarize": { "command": ["vcs", "summarize"], "flags": ["--since", "--to", "--objects", "--format", "--non-interactive"], "response": "merge-base-with-file-and-object-changes" },
+    "affected": { "command": ["vcs", "affected"], "flags": ["--project-path", "--since", "--format", "--non-interactive"], "response": "project-scoped-lower-bound-and-scan-gaps" },
     "commands": { "command": ["commands"], "flags": ["--format", "--non-interactive"] },
     "search": { "command": ["commands"], "flags": ["--grep", "--format", "--non-interactive"] },
     "status": { "command": ["status"], "flags": ["--project-path", "--format", "--non-interactive"] },

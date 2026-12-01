@@ -33,18 +33,21 @@
       "retrieved": "2026-11-30"
     }
   ],
-  "integrationDisposition": "Unity Scene Context 4.4.1, dependency contract 4, Editor schema 3.0. Stable CLI 1.1.0 and Pipeline 1.0.1 are the reviewed installer targets. The CLI probe floor remains beta.13.",
+  "integrationDisposition": "Unity Scene Context 4.5.0, dependency contract 5, Editor schema 3.0. Stable CLI 1.1.0 and Pipeline 1.0.1 remain the reviewed installer targets. The CLI probe floor remains beta.13.",
   "reviewedFeatures": [
     "Observed breaking changes: CLI 1.1.0 does not resolve snapshot commits through the old alternate object location. Diff now runs in a standalone disposable Git repository. Grouped Editor commands omit legacy invocation labels and return direct JSON. The adapter normalizes only the two explicitly allowed console reads.",
     "Observed installer changes: exact Pipeline pins use --version in 1.1.0 and --package-version in older versions. Setup uses --no-skill when advertised. The vendor's separate all-client skill setup is suppressed for CLI installation. The package install refusal for Unity 6000.5.0 through 6000.5.2 has an actionable Editor upgrade message.",
-    "Already supported: per-operation probes, bounded exact-data fallback and truncation handling, read-only diagnostics, exact project and PID readiness, and optional package setup. New VCS reference metadata and progress-window readiness changes require no additional integration.",
-    "Outside scope: new VCS commands, editor mutation and dialog answers, setup integrations, build and cloud commands, and persistent transport."
+    "Existing per-operation probes, exact-data fallback, output bounds, read-only diagnostics, exact project and PID readiness, and optional package setup carry forward.",
+    "Optional saved review integrates vcs guid, vcs summarize --objects, and vcs affected. Project-scoped metadata verifies GUID paths. Merge-base and source checks govern branch and impact evidence.",
+    "Other VCS commands, editor mutation and dialog answers, setup integrations, build and cloud commands, and persistent transport remain outside the integration."
   ],
   "verifiedOperations": [
     "Hash-verified Windows x64 CLI 1.1.0 passed all eight help and flag probes, real command discovery and search, and real plugin-backed diff, conflicts and explain in disposable Git fixtures. The serialized workflow suite passed 124 assertions each with CLI 1.1.0 and the hash-verified beta.13.",
     "Verified Pipeline 1.0.1 exact installation, unchanged manifest on repetition, and resolved lockfile in a disposable Unity 6000.0.67f1 project copy. CLI 1.1.0 honored the project-scoped install with --no-skill.",
     "Observed start and ready states, exact-project and PID readiness wait, completed compilation, fresh exporter status, grouped console status and bounded console error reads. Oversized console output was explicitly truncated.",
-    "Observed CLI 1.1.0 refuse Pipeline on a scratch Unity 6000.5.2f1 project. Installer fixtures cover the resulting error, legacy and stable package flags, stable channel overriding inherited beta, child-scoped setup suppression, and grouped console validation."
+    "Observed CLI 1.1.0 refuse Pipeline on a scratch Unity 6000.5.2f1 project. Installer fixtures cover the resulting error, legacy and stable package flags, stable channel overriding inherited beta, child-scoped setup suppression, and grouped console validation.",
+    "Windows CLI 1.1.0 verified batched GUID lookups, merge-base object summaries, and lower-bound affected paths in a disposable nested project. CLI 1.1.0 returned the first duplicate GUID in a probe. Snapshot metadata verification rejects ambiguous resolutions.",
+    "The opt-in review fixture passed 28 real-CLI assertions and 19 offline assertions, including wrong-source paths, malformed CLI data, output limits, and Git state preservation. The three benchmark questions passed fixture truth checks. Evidence and question sizes, including source labels, measured with o200k_base were 22,981 raw YAML tokens, 5,272 current helper tokens, and 2,836 enriched tokens. No model accuracy trial was run."
   ],
   "unverifiedLiveScenarios": [
     "Blocked-dialog responses and recovery across an actual dialog resolution with CLI 1.1.0",

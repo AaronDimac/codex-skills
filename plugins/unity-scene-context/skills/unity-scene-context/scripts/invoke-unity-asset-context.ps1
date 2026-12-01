@@ -5,7 +5,7 @@ param(
  [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
  [Parameter(Mandatory=$true)][string]$AssetPath,
  [ValidateSet('Worktree','Index','Revision')][string]$Source='Worktree',
- [string]$Revision,[string]$QueryJson,[string]$QueryJsonPath,
+ [string]$Revision,[string]$QueryJson,[string]$QueryJsonPath,[switch]$ResolveReferences,[string]$UnityCliPath,
  [ValidateRange(1,500)][int]$MaxGroups=50,
  [ValidateRange(1,500)][int]$MaxPropertiesPerGroup=20,
  [ValidateRange(1,10000)][int]$MaxValueCharacters=1000,
@@ -27,6 +27,12 @@ try {
  $snapshot=Read-AssetSnapshot (Get-AssetSnapshot $ctx $Source $Revision $MaxInputBytes) $MaxInputBytes $MaxDepth $MaxNodes
  $result=Get-AssetInspection $ctx $snapshot $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters
  if(-not $snapshot.Identity.exists){$result.success=$false;$result.coverage='incomplete';$result.errors=@('Asset absent from selected source')}
+ if ($ResolveReferences) {
+     $cli = if ($ctx.Repo -and $Source -ne 'Index') { New-ReviewCli $ctx $UnityCliPath }
+     $targets = Get-ReviewReferenceTargets $ctx $cli @($result.groups.properties.data) $snapshot.Identity 'source'
+     $result.referenceTargets = $targets.items
+     $result.omissions.referenceTargets = $targets.omitted
+ }
  Write-SerializedResult $result $MaxOutputBytes
 }catch{
  $result=[ordered]@{serializedAnalysisVersion='1.0';success=$false;provider='offline-exact';coverage='incomplete';warnings=@();errors=@('Asset context failed: '+$_.Exception.Message);omissions=[ordered]@{groups=0;properties=0;files=0};groups=@()}
