@@ -7,7 +7,7 @@ Use this guide for any skill packaged in this repository, including skills you a
 | Route | Use it when | What it installs |
 | --- | --- | --- |
 | [Windows desktop wizard](../tools/installer/README.md#download-and-use) | You want to review clients, destinations, updates, and optional project setup together | Selected skills or Codex plugins from a bundled release or trusted checkout |
-| [Portable terminal installer](#install-a-portable-skill) | You want a scriptable user or workspace installation | One complete skill directory per selected destination |
+| [Portable terminal installer](#install-a-portable-skill) | You want a terminal menu or a scriptable user or workspace installation | Complete skill directories in the selected client destinations |
 | [Codex marketplace](#install-through-the-codex-marketplace) | You use Codex and want plugin packaging | The selected plugin, which can contain several skills |
 
 Install and sign in to the client application separately. Terminal installers require PowerShell **7.6+ Core** on Windows x64, Linux x64, or macOS ARM64; install PowerShell separately on macOS/Linux. Windows PowerShell 5.1 is unsupported. Unity Scene Context supports saved workflows on these platforms; macOS/Linux project setup and live queries are experimental. Automatic Unity CLI installation remains Windows-only; elsewhere supply an existing CLI through PATH or `-UnityCliPath`. The desktop wizard targets Windows 11 x64 and can offer a PowerShell installation. Terminal installation from source also needs Git to clone the repository. Individual skills may need other tools; installing instructions alone does not install those dependencies.
@@ -22,7 +22,7 @@ Install and sign in to the client application separately. Terminal installers re
 | Unity Scene Context | Workspace |
 | Windows Wizard UX | Workspace |
 
-Each portable installer invocation installs one skill. The wizard applies one scope to all selected skills, so install separately to follow mixed recommendations. Codex marketplace plugin installs are user-scoped; use the portable skill route for a workspace install.
+The terminal menu lets you choose scope separately for each skill. Each flag-based invocation installs one skill. The wizard applies one scope to all selected skills, so install separately to follow mixed recommendations. Codex marketplace plugin installs are user-scoped. Use the portable skill route for a workspace install.
 
 ## Prepare a source checkout
 
@@ -34,6 +34,21 @@ cd codex-skills
 ```
 
 ## Install a portable skill
+
+1. From the source checkout, run the installer without flags in an interactive terminal.
+
+   ```powershell
+   pwsh -NoProfile -File ./scripts/install-agent-skill.ps1
+   ```
+
+2. Enter one skill number or a comma-separated list. For each skill, select clients the same way, choose **User** or **Workspace**, and enter the target folder for a workspace install. You can use a different folder for each skill. Press Enter to accept a displayed default or type `q` to cancel.
+3. If you selected Unity Scene Context, review the Unity CLI and project setup choices. You can install the skill by itself or include the live Editor exporter and eligible dependencies. See the [Unity setup guide](../plugins/unity-scene-context/README.md#terminal-menu) for the paths and dependency options.
+4. Review the resolved destinations and any managed files the installer requests permission to replace or remove. Choose **Install** to apply the batch, **Edit selections** to start the selection again, or **Cancel** to exit. A blocked or declined change prevents the batch from starting. If an operation fails after the batch starts, the installer reports what completed and what is pending.
+5. Start a new client session, then [verify the installation](#verify-installation-and-first-use).
+
+### Install with command-line flags
+
+Use `-Name` and `-Provider` for scripts, CI, and terminals with redirected input. Add `-WhatIf` to preview the selected installation.
 
 Choose a skill directory name from `plugins/<plugin>/skills/<name>/`, and a provider from the [destination table](#provider-destinations). Unity Scene Context is recommended for one workspace. Preview and then install it for Codex with the target repository path:
 
@@ -61,7 +76,7 @@ pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 `
 
 Review the destination and rerun without `-WhatIf` to install. `RepoRoot` is the client's target workspace, not this skills checkout. Workspace installs add a local Git exclusion when a Git worktree is detected; they do not edit the target's shared `.gitignore`. Without Git, installation proceeds with a warning and no exclusion.
 
-Project setup is a separate step. For Unity Scene Context, choose [saved inspection or live Editor setup](../plugins/unity-scene-context/README.md#installation); live setup needs the actual Unity project root, which may be nested inside the workspace. Omit Unity switches for other skills unless their documentation explicitly supports them.
+For Unity Scene Context, the flag-based installer can [combine portable installation and live Editor setup](../plugins/unity-scene-context/README.md#combined-portable-skill-and-project-installation). Live setup needs the actual Unity project root, which may be nested inside the workspace.
 
 ## Install through the Codex marketplace
 
@@ -90,16 +105,16 @@ These are the paths implemented by the repository installer. `~` means the curre
 | [OpenCode](https://opencode.ai/) (`OpenCode`) | `~/.config/opencode/skills/` | `.opencode/skills/` |
 | `Agents` | `~/.agents/skills/` | `.agents/skills/` |
 
-`-Provider All` installs two copies: the shared `Agents` location and the Claude location. It does not populate every branded directory. Use an individual provider when you need its specific location. The wizard lets you select multiple clients and deduplicates shared destinations.
+In the terminal menu, select the clients you want. Codex and Agents share a destination, so selecting both installs one copy there. The desktop wizard also deduplicates shared destinations. In the flag-based installer, `-Provider All` installs two copies in the shared `Agents` and Claude locations. Use an individual provider when you need its specific location.
 
 For an unlisted Agent Skills-compatible client, check that client's documented skill directory and runtime support. You can copy the complete skill directory there manually, preserving its relative paths. This is a best-effort route: repository update metadata, uninstall, and client discovery verification do not cover a manual copy.
 
 ## Verify installation and first use
 
-Start a new client session after installation or an update, opening the intended workspace for workspace installs. For the Codex user installation above, check the files and recorded version:
+Start a new client session after installation or an update, opening the intended workspace for workspace installs. For a Codex User installation of Documentation, check the files and recorded version:
 
 ```powershell
-$installedSkill = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.agents/skills/unity-scene-context'
+$installedSkill = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.agents/skills/documentation'
 Test-Path (Join-Path $installedSkill 'SKILL.md')
 Get-Content -LiteralPath (Join-Path $installedSkill '.agent-skill-installation.json')
 ```
@@ -108,9 +123,9 @@ Expect `True` and installation metadata containing the plugin version and manage
 
 ## Update and preserve customizations
 
-Update your checkout to the source revision you intend to use, then preview and rerun the original installation command. Portable installs are copies; editing the checkout does not update them automatically. Compare any conflicting destination files with the new source before proceeding.
+Update your checkout to the source revision you intend to use, then reopen the menu or preview and rerun the original flag-based command. Portable installs are copies, so editing the checkout does not update them automatically. Compare any conflicting destination files with the new source and back up changes you want to keep.
 
-The terminal installer refuses differing destination files, including ordinary version updates, unless you explicitly pass `-Force`. Back up changes you want to keep before using that switch. Unknown local additions are preserved, while obsolete recorded files can be removed. The wizard has a separate [reviewed update and backup workflow](../tools/installer/README.md#updates-customization-and-recovery).
+The menu asks you to approve differing destination files, including ordinary version updates, separately for each affected destination. With flags, use `-Force` for an intentional replacement. Unknown local additions are preserved, while obsolete recorded files can be removed. The wizard has a separate [reviewed update and backup workflow](../tools/installer/README.md#updates-customization-and-recovery).
 
 For marketplace installation, use the wizard's review flow or your installed Codex CLI's plugin commands. Keep the registered source checkout available, and start a new thread after updating. Avoid installing the same skill both as a portable copy and as a marketplace plugin; that can expose duplicates.
 
@@ -138,9 +153,10 @@ The portable uninstaller does not remove marketplace registrations. Unity export
 | Symptom | Check and next action |
 | --- | --- |
 | `pwsh` is missing or the version is rejected | Install PowerShell Core 7.6+; open a new terminal and run `pwsh -NoProfile -Command '$PSVersionTable.PSVersion'`. Maintainer regressions require the exact pinned version. |
+| The menu needs an interactive terminal | Run the command in an open terminal or use [command-line flags](#install-with-command-line-flags) for redirected input and automation. |
 | Unknown or ambiguous skill name | Use the skill directory name, not a display name. Ensure only one plugin contains it. |
-| Workspace path is rejected | Supply an existing folder with `-Scope Workspace -RepoRoot '<absolute-path>'`. |
-| Files have local changes | Compare and back them up; use the wizard's reviewed replacement or the terminal's explicit `-Force` only for intended replacements. |
+| Workspace path is rejected | Enter an existing folder in the menu, or pass it with `-Scope Workspace -RepoRoot '<absolute-path>'`. |
+| Files have local changes | Compare and back them up before approving replacement in the menu or passing `-Force`. For the desktop wizard, use its reviewed update and backup workflow. |
 | Client cannot find the skill | Check the provider destination, open the correct workspace, start a new session, and check for duplicate marketplace/manual/portable copies. |
 | Skill loads but a helper fails | Check the plugin's runtime prerequisites. File installation alone does not verify a running Editor, optional package, or external executable. |
 | Unity activation is pending | Open and focus the intended Editor, then follow the [Unity troubleshooting guide](../plugins/unity-scene-context/skills/unity-scene-context/references/troubleshooting.md). |

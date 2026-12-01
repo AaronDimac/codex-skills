@@ -23,6 +23,30 @@ function Get-AgentSkillsRoot {
     [IO.Path]::GetFullPath((Join-Path $base $relative))
 }
 
+function Get-AgentSkillSource {
+    param([string]$RepositoryRoot, [string]$SkillName)
+    $matches = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'plugins') -Directory | ForEach-Object {
+        $candidate = Join-Path $_.FullName "skills/$SkillName"
+        if (Test-Path -LiteralPath (Join-Path $candidate 'SKILL.md') -PathType Leaf) { $candidate }
+    })
+    if ($matches.Count -eq 0) { throw "No published skill named '$SkillName' was found under plugins/*/skills/." }
+    if ($matches.Count -gt 1) { throw "More than one published skill is named '$SkillName'; installation is ambiguous." }
+    $source = ConvertTo-AgentFullPath $matches[0]
+    $pluginRoot = Split-Path (Split-Path $source -Parent) -Parent
+    $manifestPath = Join-Path $pluginRoot '.codex-plugin/plugin.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "The skill's source plugin has no manifest: $pluginRoot" }
+    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+    [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
+}
+
+function Get-AgentSkillDestination {
+    param([string]$Name, [string]$Provider, [string]$Scope, [string]$Workspace)
+    $skillsRoot = Get-AgentSkillsRoot -Provider $Provider -Scope $Scope -Workspace $Workspace
+    $installRoot = if ($Scope -eq 'Workspace') { ConvertTo-AgentFullPath $Workspace }
+        else { ConvertTo-AgentFullPath ([Environment]::GetFolderPath('UserProfile')) }
+    Assert-AgentPathWithinRoot -Root $installRoot -Path (Join-Path $skillsRoot $Name)
+}
+
 function Assert-AgentPlainPath {
     param([string]$Path)
     $cursor = [IO.Path]::GetFullPath($Path)
@@ -74,7 +98,7 @@ function Get-AgentGitExclude {
 
 function Get-AgentFilePlan {
     param([string]$Source, [string]$Destination, [string]$MetadataPath,
-        [switch]$TopLevelCSharp, [switch]$AllowManagedUpdates)
+        [switch]$TopLevelCSharp, [switch]$AllowManagedUpdates, [switch]$VisibleSourceOnly)
     Assert-AgentPlainPath $Source
     Assert-AgentPlainPath $Destination
     Assert-AgentPlainPath $MetadataPath
@@ -90,7 +114,7 @@ function Get-AgentFilePlan {
         }
     }
     $files = if ($TopLevelCSharp) { @(Get-ChildItem -LiteralPath $Source -Filter '*.cs' -File | Sort-Object Name) }
-        else { @(Get-ChildItem -LiteralPath $Source -File -Recurse -Force | Sort-Object FullName) }
+        else { @(Get-ChildItem -LiteralPath $Source -File -Recurse -Force:(-not $VisibleSourceOnly) | Sort-Object FullName) }
     $seen = [Collections.Hashtable]::new((Get-AgentPathComparer))
     foreach ($file in $files) {
         Assert-AgentPlainPath $file.FullName
@@ -115,4 +139,4 @@ function Get-AgentFilePlan {
     }
 }
 
-Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Assert-AgentPlainPath, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude
+Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Get-AgentSkillSource, Get-AgentSkillDestination, Assert-AgentPlainPath, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude
