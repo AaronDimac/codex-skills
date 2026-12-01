@@ -373,8 +373,8 @@ Transform:
  Push-Location $root
  try {
   $trace=& ([scriptblock]::Create($traceCode))
-  Check ($trace.listener.sourceComponentID -ceq '103' -and $trace.listener.listenerPath -ceq 'onTaskStarted.m_PersistentCalls.m_Calls[1]') 'Requested incoming callback selected after narration, not adjacent Emit'
-  Check ($trace.listener.data.m_Target.fileID -ceq '113' -and $trace.listener.data.m_Mode.value -eq 1 -and $trace.listener.data.m_CallState.value -eq 2) 'Complete callback tuple retained'
+  Check ($trace.listener.sourceComponentID -ceq '103' -and $trace.listener.listenerPath -ceq 'onTaskStarted.m_PersistentCalls.m_Calls[1]') 'Requested incoming callback selected after narration, with exact source'
+  Check ($trace.listener.data.m_Target.fileID -ceq '113' -and $trace.listener.data.m_MethodName.value -ceq 'Relocate' -and $trace.listener.data.m_Mode.value -eq 1 -and $trace.listener.data.m_CallState.value -eq 2) 'Complete callback tuple retained'
   Check ($trace.owner.object.fileID -ceq '101' -and $trace.placement.object.fileID -ceq '102' -and $trace.source.kind -ceq 'worktree') 'Callback follows returned target owner and Transform with provenance'
   $otherTrace=& ([scriptblock]::Create($traceCode.Replace('Assets/CallbackLeft.unity','Assets/CallbackRight.unity')))
   Check ($otherTrace.listener.listenerPath -ceq 'onTaskStarted.m_PersistentCalls.m_Calls[0]' -and $otherTrace.listener.data.m_Target.fileID -ceq '213' -and $otherTrace.owner.object.fileID -ceq '201') 'Second asset resolved independently after listener reorder and target change'
@@ -382,7 +382,12 @@ Transform:
   Check ($coordinates['m_LocalPosition.x'] -ceq '-3.500' -and $coordinates['m_LocalPosition.y'] -ceq '-0' -and $coordinates['m_LocalPosition.z'] -ceq '0.06200') ('Exact numeric spellings survive callback placement trace: '+($coordinates|ConvertTo-Json -Compress))
   $absent=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/CallbackLeft.unity';QueryJson='{"identities":["201"]}'}
   Check ($absent.coverage -ceq 'complete' -and $absent.selectedObjects -eq 0 -and $absent.groups.Count -eq 0) 'Separate destination absent from fully parsed left fixture'
+  $sameMethod=$left.Replace('m_MethodName: Emit','m_MethodName: Relocate')
+  WriteAsset 'Assets/CallbackLeft.unity' $sameMethod
+  $narrowTrace=& ([scriptblock]::Create($traceCode.Replace("@('103', '104')","@('103')")))
+  Check ($narrowTrace.listener.sourceComponentID -ceq '103' -and $narrowTrace.listener.data.m_Target.fileID -ceq '113') 'Component fileID scopes the same method away from unrelated listeners'
   foreach($case in @(
+   @{Name='same method on another component';Asset=$sameMethod;Code=$traceCode;Error='found 2'},
    @{Name='duplicate methods';Asset=$left.Replace('m_MethodName: Narrate','m_MethodName: Relocate');Code=$traceCode;Error='found 2'},
    @{Name='no method';Asset=$left.Replace('m_MethodName: Relocate','m_MethodName: Different');Code=$traceCode;Error='found 0'},
    @{Name='method case';Asset=$left.Replace('m_MethodName: Relocate','m_MethodName: relocate');Code=$traceCode;Error='found 0'},

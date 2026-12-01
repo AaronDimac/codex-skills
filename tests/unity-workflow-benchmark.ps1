@@ -132,6 +132,27 @@ try {
     }
     $fresh=Get-WorkflowBenchmarkTelemetry $log @() $fixture $null
     Check ($fresh.usage.input_tokens -eq 490) 'Fresh session has no preceding conversation deduction'
+    $negativeGlob='rg -n --glob "!Assets/Editor/AgentContext/**" needle Assets'
+    Check ((Get-BenchmarkAuditCommand $negativeGlob) -notmatch 'AgentContext') 'Audit recognizes a literal rg exclusion'
+    Check ((Get-BenchmarkAuditCommand "$negativeGlob; Get-Content Assets/Editor/AgentContext/Sample.cs") -match 'Get-Content Assets/Editor/AgentContext') 'An exclusion does not mask a separate positive read'
+    Check ((Get-BenchmarkAuditCommand 'rg --glob "Assets/Editor/AgentContext/**" needle Assets') -match 'AgentContext') 'Positive rg globs remain visible to the audit'
+    Check ((Get-BenchmarkAuditCommand 'rg -- --glob "!Assets/Editor/AgentContext/**"') -match 'AgentContext') 'Arguments past the option terminator are not treated as exclusion flags'
+    @(@{type='thread.started';thread_id=$session},
+      @{type='item.completed';item=@{type='command_execution';command='rg over-limit';aggregated_output=('é' * 32768)}},
+      @{type='item.completed';item=@{type='command_execution';command='rg within-limit';aggregated_output=('x' * 65535)}},
+      @{type='turn.completed';usage=@{input_tokens=100;output_tokens=20;cached_input_tokens=80}}) |
+        ForEach-Object { $_ | ConvertTo-Json -Depth 8 -Compress } | Set-Content -LiteralPath $log
+    $largeOutput=Get-WorkflowBenchmarkTelemetry $log @() $fixture $null
+    Check ($largeOutput.largeToolOutputs.Count -eq 1 -and $largeOutput.largeToolOutputs[0].outputBytes -eq 65536 -and -not $largeOutput.wholeAssetReads.Count) 'Large-output diagnostics count UTF-8 bytes and include broad searches'
+    $sampleSkill=Join-Path $fixture 'payload-check'
+    [void][IO.Directory]::CreateDirectory($sampleSkill)
+    $missingSkill=$false
+    try { Get-WorkflowBenchmarkPayload $sampleSkill } catch { $missingSkill=$true }
+    Check $missingSkill 'A worker payload with no readable entry point fails verification'
+    [IO.File]::WriteAllText((Join-Path $sampleSkill 'SKILL.md'),'original')
+    $originalPayload=Get-WorkflowBenchmarkPayload $sampleSkill
+    [IO.File]::WriteAllText((Join-Path $sampleSkill 'SKILL.md'),'changed')
+    Check (-not (Test-WorkflowBenchmarkEqual (Get-WorkflowBenchmarkPayload $sampleSkill) $originalPayload)) 'Payload verification detects copied skill drift'
     foreach ($usage in @(@{input_tokens=400;cached_input_tokens=380;output_tokens=100},@{input_tokens=500;output_tokens=100},@{input_tokens=500;cached_input_tokens=450;output_tokens=100},@{input_tokens='bad';cached_input_tokens=0;output_tokens=100},@{input_tokens=500.5;cached_input_tokens=380;output_tokens=100})) {
         @(@{type='thread.started';thread_id=$session},@{type='turn.completed';usage=$usage}) | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content -LiteralPath $log
         $bad=Get-WorkflowBenchmarkTelemetry $log @() $fixture $previous
@@ -148,8 +169,12 @@ try {
     foreach ($name in @('Assets','Packages','ProjectSettings')) { [void][IO.Directory]::CreateDirectory((Join-Path $nestedProject $name)) }
     Check ((Get-WorkflowBenchmarkRepository $nestedProject) -ceq $pack.repositoryRoot) 'Nested project trusts the repository root'
     $prompt=New-WorkflowBenchmarkPrompt $root $pack.scenarios[0] $pack.scenarios[0].turns[0] 'Always use MCP.' 'baseline' 'excluded' 1
-    $skillPrompt=New-WorkflowBenchmarkPrompt $root $pack.scenarios[0] $pack.scenarios[0].turns[0] 'Always use MCP.' 'skill' 'included' 1
+    $skillPrompt=New-WorkflowBenchmarkPrompt $root $pack.scenarios[0] $pack.scenarios[0].turns[0] 'Always use MCP.' 'skill' 'included' 1 @{path='C:/pinned/unity.exe'}
     Check (($prompt.Split('Public answer contract')[1]) -ceq ($skillPrompt.Split('Public answer contract')[1])) 'Both conditions receive identical public contracts and questions'
+    Check ($skillPrompt.Contains('C:/pinned/unity.exe') -and -not $prompt.Contains('C:/pinned/unity.exe')) 'Only treatment receives the selected dependency path'
+    $blockedInventory=$false
+    try { Assert-WorkflowBenchmarkToolInventory @{config=@{mcp_servers=@{extra=@{}}};skills=@()} baseline } catch { $blockedInventory=$true }
+    Check $blockedInventory 'An MCP with implicit enablement fails the control inventory check'
     $secretTurn=$pack.scenarios[0].turns[0] | ConvertTo-Json -Depth 90 | ConvertFrom-Json -AsHashtable
     $secretTurn.checks[0].expected='PRIVATE_EXPECTATION_SENTINEL'
     $secretTurn.checks[0].evidence[0].quote='PRIVATE_EVIDENCE_SENTINEL'
@@ -176,14 +201,24 @@ try {
     Check ($indexBefore.project -ceq $indexAfter.project -and $indexBefore.index -cne $indexAfter.index) 'Index blob changes are detected even when HEAD, status and worktree bytes are identical'
     & git -C $root reset -q HEAD -- Assets/Main.unity
     if ($IsWindows) {
+        Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -DisableNameChecking
+        $codexHome=Join-Path $fixture 'codex-home'
+        [void][IO.Directory]::CreateDirectory($codexHome)
+        [IO.File]::WriteAllLines((Join-Path $codexHome 'config.toml'),@('[windows]','sandbox = "elevated"'))
+        $fakeUnity=Join-Path $fixture 'unity.exe'
+        New-FixtureExecutable -Source 'System.Console.WriteLine("1.1.0");' -OutputPath $fakeUnity
+        Write-BenchmarkJson (Join-Path $root 'Packages/manifest.json') @{dependencies=@{'com.unity.pipeline'='1.0.1'}}
+        Write-BenchmarkJson (Join-Path $root 'Packages/packages-lock.json') @{dependencies=@{'com.unity.pipeline'=@{version='1.0.1';depth=0;source='registry'}}}
+        $harnessArgs=@('-BenchmarkCodexHome',$codexHome,'-UnityCliPath',$fakeUnity)
         $fake=Join-Path $fixture 'fake-codex.ps1'
         [IO.File]::WriteAllText($fake,@'
 $ErrorActionPreference='Stop'
 if ($args[0] -eq '--version') { 'codex-cli workflow-fixture';exit 0 }
+if ($env:CODEX_WINDOWS_REGISTERED_CORE -or $env:CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY -or $env:CODEX_APP_TOOLS_PIPE_PATH -or $env:CODEX_APP_RUNTIME_CLI_PATH) { throw 'Worker inherited Desktop routes' }
 if ($args[0] -eq 'sandbox') {
     if ($env:USC_WORKFLOW_TEST_MODE -eq 'probe-failure') { [Console]::Error.WriteLine('fatal: dubious ownership of repository');exit 3 }
     $trustIndex=[int]$env:GIT_CONFIG_COUNT-1
-    if ($args -notcontains 'sandbox_mode="workspace-write"' -or [Environment]::GetEnvironmentVariable("GIT_CONFIG_KEY_$trustIndex") -ne 'safe.directory') { throw 'Probe missing worker restrictions or trust' }
+    if ($args -notcontains 'sandbox_mode="workspace-write"' -or $args -notcontains 'windows.sandbox="elevated"' -or [Environment]::GetEnvironmentVariable("GIT_CONFIG_KEY_$trustIndex") -ne 'safe.directory') { throw 'Probe missing worker restrictions or trust' }
     $start=[array]::IndexOf($args,'--')+1
     & $args[$start] @($args[($start+1)..($args.Count-1)])
     exit $LASTEXITCODE
@@ -192,6 +227,7 @@ if ($args[0] -eq 'app-server') {
     while ($line=[Console]::ReadLine()) {
         $request=$line|ConvertFrom-Json -AsHashtable
         if (-not $request.ContainsKey('id')) {continue}
+        if ($env:USC_WORKFLOW_TEST_MODE -eq 'preflight' -and $request.method -in @('model/list','account/read')) { throw 'Preflight attempted account or model discovery' }
         $result=switch ($request.method) {
             'initialize' { @{} }
             'config/read' { @{config=@{model='gpt-6-luna';model_reasoning_effort='high';mcp_servers=@{};plugins=@{}}} }
@@ -207,13 +243,23 @@ if ($args[0] -eq 'app-server') {
     }
     exit 0
 }
-foreach ($setting in @('features.memories=false','features.multi_agent=false','project_doc_max_bytes=0','approval_policy="never"','model="gpt-6-luna"','model_reasoning_effort="high"')) {
+if ($env:USC_WORKFLOW_TEST_MODE -eq 'preflight') { throw 'Preflight attempted to start a conversation' }
+foreach ($setting in @('--ignore-user-config','--ignore-rules','features.memories=false','features.multi_agent=false','features.plugins=false','project_doc_max_bytes=0','approval_policy="never"','model="gpt-6-luna"','model_reasoning_effort="high"')) {
     if ($args -notcontains $setting) { throw "Missing persisted isolation setting: $setting" }
 }
-if ($args -contains '--ephemeral' -or $args -contains '--last') { throw 'Unsafe resume selection' }
 $trustIndex=[int]$env:GIT_CONFIG_COUNT-1
 if ($args -notcontains ("shell_environment_policy.set.GIT_CONFIG_VALUE_$trustIndex="+([Environment]::GetEnvironmentVariable("GIT_CONFIG_VALUE_$trustIndex") | ConvertTo-Json -Compress))) { throw 'Missing explicit tool environment trust on start/resume' }
 $prompt=[Console]::In.ReadToEnd()
+if ($args -contains '--ephemeral') {
+    @{type='thread.started';thread_id=[guid]::NewGuid().ToString()} | ConvertTo-Json -Compress
+    if ($env:USC_WORKFLOW_TEST_MODE -ne 'smoke-failure') {
+        $result=& './worker-smoke.ps1'
+        @{type='item.completed';item=@{type='command_execution';command="& './worker-smoke.ps1'";exit_code=0;aggregated_output=$result}} | ConvertTo-Json -Depth 8 -Compress
+    }
+    @{type='turn.completed';usage=@{input_tokens=50;cached_input_tokens=0;output_tokens=10}} | ConvertTo-Json -Compress
+    exit 0
+}
+if ($args -contains '--last') { throw 'Unsafe resume selection' }
 $memory=Join-Path (Get-Location).Path 'memory.json'
 $resume=[array]::IndexOf($args,'resume')
 if ($resume -ge 0) {
@@ -241,9 +287,9 @@ $answerIndex=[array]::IndexOf($args,'--output-last-message')+1
 $answer|ConvertTo-Json -Depth 10|Set-Content -LiteralPath $args[$answerIndex]
 if ($env:USC_WORKFLOW_TEST_MODE -eq 'malformed') { '{broken' | Set-Content -LiteralPath $args[$answerIndex] }
 @{type='thread.started';thread_id=$state.id}|ConvertTo-Json -Compress
-foreach ($response in @('{"serializedAnalysisVersion":"1.0","success":true,"coverage":"complete"}', '{"serializedAnalysisVersion":"1.0","success":true,"coverage":"partial"}', '{"serializedAnalysisVersion":"1.0","success":false,"coverage":"incomplete"}', '{"serializedAnalysisVersion":"1.0","success":true,"coverage":"incomplete"}', '{}', '{} {}')) {
+if ($prompt.Contains('Use the unity-scene-context skill at')) { foreach ($response in @('{"serializedAnalysisVersion":"1.0","success":true,"coverage":"complete","cliVersion":"1.1.0"}', '{"serializedAnalysisVersion":"1.0","success":true,"coverage":"partial"}', '{"serializedAnalysisVersion":"1.0","success":false,"coverage":"incomplete"}', '{"serializedAnalysisVersion":"1.0","success":true,"coverage":"incomplete"}', '{}', '{} {}')) {
     @{type='item.completed';item=@{type='command_execution';command='synthetic observation';aggregated_output=$response}} | ConvertTo-Json -Compress
-}
+} }
 $usage=@{input_tokens=@(100,260,490)[$state.turn-1];cached_input_tokens=@(80,200,380)[$state.turn-1];output_tokens=@(20,55,90)[$state.turn-1]}
 if ($env:USC_WORKFLOW_TEST_MODE -eq 'missing-counter' -and $state.turn -eq 2) { $usage.Remove('output_tokens') }
 if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $usage.input_tokens=90 }
@@ -251,22 +297,34 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
 '@)
         $shell=(Get-Process -Id $PID).Path
         $launcher=Join-Path $helpers 'invoke-unity-workflow-benchmark.ps1'
-        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 ('0'*64) -CodexPath $fake -OutputDirectory (Join-Path $fixture 'unreviewed') -Repeats 1
+        $env:USC_WORKFLOW_TEST_MODE='preflight'
+        $preflightOut=Join-Path $fixture 'preflight-only'
+        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 $packHash -CodexPath $fake -OutputDirectory $preflightOut -Repeats 1 -PreflightOnly @harnessArgs
+        $preflightExit=$LASTEXITCODE
+        $preflight=Get-Content -LiteralPath (Join-Path $preflightOut 'report.json') -Raw | ConvertFrom-Json -AsHashtable
+        Check ($preflightExit -eq 0 -and $preflight.status -eq 'preflightPassed' -and $preflight.conversations.Count -eq 0 -and $preflight.gitProbes.Count -eq 4) 'Preflight passes all scheduled workers without starting any conversations'
+        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 ('0'*64) -CodexPath $fake -OutputDirectory (Join-Path $fixture 'unreviewed') -Repeats 1 @harnessArgs
         Check ($LASTEXITCODE -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $fixture 'unreviewed'))) 'Review hash mismatch stops before model discovery or output creation'
         $reviewPack=Get-Content -LiteralPath $packPath -Raw | ConvertFrom-Json -AsHashtable
         foreach ($scenario in $reviewPack.scenarios) { foreach ($t in $scenario.turns) { $t.checks[0].reviewReason='Expected identity needs manual review' } }
         $reviewPath=Join-Path $prepared 'needs-review.json';Write-BenchmarkJson $reviewPath $reviewPack
         $env:USC_WORKFLOW_TEST_MODE='probe-failure'
-        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 $packHash -CodexPath $fake -OutputDirectory (Join-Path $fixture 'probe-failure') -Repeats 1
+        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 $packHash -CodexPath $fake -OutputDirectory (Join-Path $fixture 'probe-failure') -Repeats 1 @harnessArgs
         $blocked=Get-Content -LiteralPath (Join-Path $fixture 'probe-failure/report.json') -Raw | ConvertFrom-Json -AsHashtable
         Check ($LASTEXITCODE -eq 2 -and $blocked.conversations.Count -eq 0 -and $blocked.error.Contains('dubious ownership')) 'Failed non-model sandbox probe stops before all workers with actionable evidence'
+        $env:USC_WORKFLOW_TEST_MODE='smoke-failure'
+        $smokeOut=Join-Path $fixture 'smoke-failure'
+        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 $packHash -CodexPath $fake -OutputDirectory $smokeOut -Repeats 1 @harnessArgs
+        $smokeExit=$LASTEXITCODE
+        $blocked=Get-Content -LiteralPath (Join-Path $smokeOut 'report.json') -Raw | ConvertFrom-Json -AsHashtable
+        Check ($smokeExit -eq 2 -and $blocked.gitProbes.Count -eq 4 -and $blocked.conversations.Count -eq 0 -and $blocked.smokes.Count -eq 1 -and -not $blocked.smokes[0].passed) 'A failed model smoke stops every measured conversation even when direct probes pass'
         foreach ($mode in @('correct','incorrect','incomplete','invalid','needsReview','wrong-session','execution','schema','malformed','multiple','missing-counter','reset-counter','timeout','deadline','mutation')) {
             $env:USC_WORKFLOW_TEST_MODE=$mode
             $out=Join-Path $fixture "report-$mode"
             $timeout=if ($mode -eq 'timeout') { 1 } else { 10 }
             $conversationTimeout=if ($mode -eq 'deadline') { 2 } else { 20 }
             $activePack=if ($mode -eq 'needsReview') { $reviewPath } else { $packPath }
-            & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $activePack -ReviewedScenarioSha256 (Get-BenchmarkHash $activePack) -CodexPath $fake -OutputDirectory $out -Repeats 1 -TimeoutSeconds $timeout -ConversationTimeoutSeconds $conversationTimeout
+            & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $activePack -ReviewedScenarioSha256 (Get-BenchmarkHash $activePack) -CodexPath $fake -OutputDirectory $out -Repeats 1 -TimeoutSeconds $timeout -ConversationTimeoutSeconds $conversationTimeout @harnessArgs
             $batch=Get-Content -LiteralPath (Join-Path $out 'report.json') -Raw | ConvertFrom-Json -AsHashtable
             $expectedConversations=if ($mode -eq 'mutation') { 1 } else { 4 }
             Check ($batch.conversations.Count -eq $expectedConversations) "$mode completes exactly the intended conversation schedule"
@@ -274,11 +332,15 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
                 Check ((Get-Content -LiteralPath (Join-Path $out 'report.md') -Raw).Contains('n=2')) 'Savings show contributing pair sample size'
                 Check ($LASTEXITCODE -eq 0 -and $batch.pairs.Count -eq 2) 'Correct conversations produce two validated pairs'
                 Check ($batch.pairs[0].tokenSavingsPercent -eq 0) 'Equal cumulative totals preserve successful-pair savings'
-                Check ($batch.benchmarkReportVersion -eq 5 -and $batch.workflowProtocolVersion -eq 3 -and $batch.workflowAnswerContractVersion -eq 2) 'Workflow protocol is distinct from original benchmark'
+                Check ($batch.benchmarkReportVersion -eq 7 -and $batch.workflowProtocolVersion -eq 3 -and $batch.workflowAnswerContractVersion -eq 2) 'Workflow reports distinguish the isolated dependency experiment'
+                Check ($batch.smokes.Count -eq 2 -and @($batch.smokes | Where-Object passed).Count -eq 2) 'Both model smoke checks pass and are recorded separately'
+                Check ($batch.pairedInputTokens.baseline -eq 980 -and $batch.pairedInputTokens.skill -eq 980 -and $batch.pairedInputTokens.savingsPercent -eq 0) 'Paired aggregate excludes smoke usage'
+                Check ($batch.pairs[0].baseline.uncachedInputTokens -eq 110 -and $batch.pairs[0].skill.uncachedInputTokens -eq 110 -and $batch.pairs[0].skill.toolOutputBytes -gt 0) 'Paired diagnostics distinguish uncached input and tool output size'
                 Check (@($batch.conversations.sessionId | Sort-Object -Unique).Count -eq 4) 'Fresh conversations are isolated'
                 Check ($batch.conversations[0].condition -eq 'baseline' -and $batch.conversations[2].condition -eq 'skill') 'Condition order alternates'
                 Check ($batch.conditionSummary[0].inputTokens -eq 980 -and $batch.conditionSummary[0].cachedInputTokens -eq 760 -and $batch.conditionSummary[0].firstTurn.inputTokens -eq 200 -and $batch.conditionSummary[0].followUps.inputTokens -eq 780) 'Cumulative usage is differenced once; startup and follow-ups separated'
-                Check ($batch.conditionSummary[0].helperResponses.complete -eq 6 -and $batch.conditionSummary[0].helperResponses.partial -eq 6 -and $batch.conditionSummary[0].helperResponses.failedIncomplete -eq 12 -and $batch.conditionSummary[0].helperResponses.unknown -eq 12) 'Helper observations classify complete, partial, failed/incomplete and combined/unknown without changing scores'
+                Check ($batch.conditionSummary[0].helperResponses.complete -eq 0 -and $batch.conditionSummary[1].helperResponses.complete -eq 6 -and $batch.conditionSummary[1].helperResponses.partial -eq 6 -and $batch.conditionSummary[1].helperResponses.failedIncomplete -eq 12 -and $batch.conditionSummary[1].helperResponses.unknown -eq 12) 'Helper diagnostics appear on treatment only'
+                Check ($batch.conditionSummary[1].observedUnityCliVersions -contains '1.1.0' -and $batch.unityDependencies.pipelineVersion -eq '1.0.1') 'Reports distinguish pinned dependencies from observed helper CLI versions'
                 Check ($batch.conditionSummary[0].workerMs -eq ($batch.conversations | Where-Object condition -eq baseline | ForEach-Object { $_.turns.elapsedMs } | Measure-Object -Sum).Sum) 'Worker timing includes each process exactly once, independent of token deltas'
                 foreach ($c in $batch.conversations) {
                     Check ($c.turns.Count -eq 3 -and $c.pairValidated) 'All three turns remain in one validated conversation'
@@ -287,6 +349,11 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
                     $second=Get-Content -LiteralPath (Join-Path $c.workspace 'invocation-2.json') -Raw | ConvertFrom-Json
                     Check ($first -notcontains 'resume' -and $second -contains $c.sessionId) 'Follow-up resumes the exact captured ID'
                 }
+                $sourceDigest=Get-BenchmarkHash (Join-Path $out 'report.json')
+                $replayDir=Join-Path $fixture 'replayed-correct'
+                & (Join-Path $helpers 'replay-unity-workflow-benchmark.ps1') -RunDirectory $out -OutputDirectory $replayDir
+                $replay=Get-Content -LiteralPath (Join-Path $replayDir 'report.json') -Raw | ConvertFrom-Json -AsHashtable
+                Check ($replay.pairs.Count -eq 2 -and $replay.pairedInputTokens.baseline -eq 980 -and (Get-BenchmarkHash (Join-Path $out 'report.json')) -ceq $sourceDigest) 'Offline replay reproduces the scores and preserves the original'
             } else {
                 Check ($LASTEXITCODE -eq 1 -and $batch.pairs.Count -eq 0) "$mode cannot contribute savings"
                 $status=switch($mode){incorrect{'incorrect'}multiple{'incorrect'}incomplete{'incomplete'}invalid{'invalid'}needsReview{'needsReview'}wrong-session{'executionFailure'}execution{'executionFailure'}missing-counter{'executionFailure'}reset-counter{'executionFailure'}schema{'incomplete'}malformed{'incomplete'}timeout{'timeout'}deadline{'timeout'}mutation{'invalid'}}
@@ -311,7 +378,7 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
         $installed=Join-Path $fixture 'installed'
         [void][IO.Directory]::CreateDirectory($installed)
         & (Join-Path $PSScriptRoot '../scripts/install-agent-skill.ps1') -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $installed
-        foreach ($name in @('prepare-unity-workflow-benchmark.ps1','invoke-unity-workflow-benchmark.ps1','unity-workflow-benchmark.psm1')) {
+        foreach ($name in @('prepare-unity-workflow-benchmark.ps1','invoke-unity-workflow-benchmark.ps1','unity-workflow-benchmark.psm1','replay-unity-workflow-benchmark.ps1')) {
             Check (Test-Path -LiteralPath (Join-Path $installed ".agents/skills/unity-scene-context/scripts/$name")) "Installation includes $name"
         }
     }

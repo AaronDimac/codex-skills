@@ -30,6 +30,7 @@ $pack.preparedAtUtc=[DateTime]::UtcNow.ToString('o')
 Assert-WorkflowBenchmarkPack $pack $root
 $prefix=(& git -C $root rev-parse --show-prefix).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve project path in Git.' }
+$git=(Get-Command git -CommandType Application | Select-Object -First 1).Source
 $texts=@{}
 foreach ($scenario in $pack.scenarios) {
     foreach ($turn in $scenario.turns) {
@@ -41,7 +42,7 @@ foreach ($scenario in $pack.scenarios) {
                     else {
                         $process=$null
                         try {
-                            $process=New-BenchmarkProcess (Get-Command git -CommandType Application).Source @('-C',$root,'show',"$($evidence.revision):$prefix$($evidence.path)") $root
+                            $process=New-BenchmarkProcess $git @('-C',$root,'show',"$($evidence.revision):$prefix$($evidence.path)") $root
                             $errorText=$process.StandardError.ReadToEndAsync()
                             $process.StandardInput.Close()
                             $texts[$key]=$process.StandardOutput.ReadToEnd()
@@ -65,7 +66,7 @@ $hash=Get-BenchmarkHash $packPath
 $lines=@('# Workflow pilot review','',"Pack SHA256: $hash",'',
     'Review the questions, complete expected collections, required checks, accepted alternatives, and evidence before launching a paid batch.',
     'Only structured facts are scored. Prose is retained but ungraded. A needsReview check cannot produce a successful conversation.',
-    'Protocol 3 / workflow answer contract 2 / report format 5: exact-output compliance is scored; prose usefulness is unscored. Required unresolved expectations block readiness.',
+    'Protocol 3 / workflow answer contract 2: exact-output compliance is scored. Required unresolved expectations block readiness.',
     'Inputs must remain unchanged. The launcher requires this reviewed pack hash; editing the pack requires a new review.','')
 $evidenceIndex=@{};$evidenceEntries=@()
 foreach ($scenario in $pack.scenarios) {
@@ -96,7 +97,7 @@ for ($i=0;$i -lt $evidenceEntries.Count;$i++) {
 $unresolved=@($pack.scenarios | ForEach-Object { $_.turns } | ForEach-Object { $_.checks } | Where-Object { $_.required -and $_.reviewReason })
 $lines+=@('## Readiness','',$(if ($unresolved.Count) { 'BLOCKED: unresolved required expectations. Resolve them and regenerate before review for a run.' } else { 'Evidence prepared; no unresolved required expectations. Offline parsing and sandbox Git checks must pass before marking a pilot ready for human review. Not a runtime certification.' }),"Repository root: $($pack.repositoryRoot)",'')
 $lines+=@('## Inputs','', '```json',($pack.inputs | ConvertTo-Json -Depth 10),'```','',
-    'After reviewing, run the workflow launcher with -ScenarioPath pointing to scenarios.json and -ReviewedScenarioSha256 set to the hash above. Defaults: gpt-6-luna/high, 2 repetitions, 300 seconds per turn, 600 seconds per conversation. No model was called during preparation.')
+    'After reviewing, supply scenarios.json and its reviewed hash, the dedicated authenticated Codex home, and the pinned Unity CLI path to the workflow launcher. Defaults are gpt-6-luna/high, 2 repetitions, 300 seconds per turn, and 600 seconds per conversation. No model was called during preparation.')
 [IO.File]::WriteAllLines((Join-Path $output 'review.md'),$lines,[Text.UTF8Encoding]::new($false))
 $overview=@('# Workflow pilot overview','',"Pack SHA256: $hash",'',
     $(if ($unresolved.Count) { 'BLOCKED: unresolved required expectations; resolve and regenerate before approving a run.' } else { 'Evidence prepared; see review.md and the pilot readiness checks before approving a run.' }), '',

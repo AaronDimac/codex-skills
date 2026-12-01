@@ -25,7 +25,10 @@ function New-BenchmarkProcess($Executable, [string[]]$Arguments, $Directory, [ha
     $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    foreach ($key in $Environment.Keys) { $start.Environment[$key]=[string]$Environment[$key] }
+    foreach ($key in $Environment.Keys) {
+        if ($null -eq $Environment[$key]) { [void]$start.Environment.Remove($key) }
+        else { $start.Environment[$key]=[string]$Environment[$key] }
+    }
     return [Diagnostics.Process]::Start($start)
 }
 
@@ -56,22 +59,23 @@ function Invoke-BenchmarkRpc($Process, $Method, $Params, [int]$Id) {
     throw "Codex $Method timed out"
 }
 
-function Get-BenchmarkCodexState($Executable, [string]$Directory, [string[]]$Overrides = @(), [switch]$Models, [string]$DiagnosticPath) {
+function Get-BenchmarkCodexState($Executable, [string]$Directory, [string[]]$Overrides = @(), [switch]$Models, [string]$DiagnosticPath, [hashtable]$Environment = @{}) {
     $process = $null
     try {
-        $process = New-BenchmarkProcess $Executable (@('app-server','--disable','apps','--disable','hooks') + $Overrides) $Directory
+        $process = New-BenchmarkProcess $Executable (@('app-server','--disable','apps','--disable','hooks') + $Overrides) $Directory $Environment
         $stderr = $process.StandardError.ReadToEndAsync()
         $null = Invoke-BenchmarkRpc $process 'initialize' @{clientInfo=@{name='usc_benchmark';version='1.0.0'}} 1
         $process.StandardInput.WriteLine('{"method":"initialized"}')
         $config = Invoke-BenchmarkRpc $process 'config/read' @{cwd=$Directory;includeLayers=$false} 2
         $skills = Invoke-BenchmarkRpc $process 'skills/list' @{cwds=@($Directory);forceReload=$true} 3
         $modelsResult = $null
-        $account=$null
+        $authenticated=$false
         if ($Models) {
-            $modelsResult = Invoke-BenchmarkRpc $process 'model/list' @{limit=100} 4
-            $account=Invoke-BenchmarkRpc $process 'account/read' @{refreshToken=$false} 5
+            $account=Invoke-BenchmarkRpc $process 'account/read' @{refreshToken=$false} 4
+            $authenticated=($null -ne $account.account -or $account.requiresOpenaiAuth -eq $false)
+            if ($authenticated) { $modelsResult=Invoke-BenchmarkRpc $process 'model/list' @{limit=100} 5 }
         }
-        return @{config=$config.config;skills=@($skills.data | ForEach-Object { $_.skills });models=$modelsResult.data;authenticated=($null -ne $account.account -or $account.requiresOpenaiAuth -eq $false)}
+        return @{config=$config.config;skills=@($skills.data | ForEach-Object { $_.skills });models=$modelsResult.data;authenticated=$authenticated}
     } finally {
         Stop-BenchmarkProcess $process
         if ($DiagnosticPath -and $stderr) { [IO.File]::WriteAllText($DiagnosticPath,$stderr.GetAwaiter().GetResult()) }
@@ -236,7 +240,32 @@ function Invoke-BenchmarkWorker($Executable, [string[]]$Arguments, $Directory, $
     }
 }
 
-function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$WorkspacePath) {
+function Get-BenchmarkAuditCommand([string]$Command) {
+    if ($Command -match '(?is)\A"[^"]*[/\\]pwsh\.exe"\s+-Command\s+''(?<script>[^'']*)''\s*\z') { $Command=$Matches.script }
+    $errorsFound=$null
+    $ast=[Management.Automation.Language.Parser]::ParseInput($Command,[ref]$null,[ref]$errorsFound)
+    if ($errorsFound) { return $Command }
+    $excluded=@(foreach ($statement in $ast.EndBlock.Statements) {
+        if ($statement -isnot [Management.Automation.Language.PipelineAst] -or $statement.PipelineElements.Count -ne 1) { continue }
+        $commandAst=$statement.PipelineElements[0]
+        if ($commandAst -isnot [Management.Automation.Language.CommandAst] -or $commandAst.GetCommandName() -cne 'rg') { continue }
+        $elements=$commandAst.CommandElements
+        for ($i=1; $i -lt $elements.Count; $i++) {
+            $flag=$elements[$i].Extent.Text
+            if ($flag -cin @('-n','--line-number','--hidden','--files','-l','-i','-F','--no-heading','--no-ignore','-S')) { continue }
+            if ($flag -cnotin @('--glob','-g') -or $i+1 -ge $elements.Count) { break }
+            $argument=$elements[++$i]
+            if ($argument -isnot [Management.Automation.Language.StringConstantExpressionAst]) { break }
+            if ($argument.Value.Replace('\','/') -ceq '!Assets/Editor/AgentContext/**') { $argument.Extent }
+        }
+    })
+    foreach ($span in ($excluded | Sort-Object StartOffset -Descending)) {
+        $Command=$Command.Remove($span.StartOffset,$span.EndOffset-$span.StartOffset)
+    }
+    return $Command
+}
+
+function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$WorkspacePath, [switch]$RecognizeRgExclusions) {
     $usage=$null; $violations=[Collections.Generic.List[string]]::new();$toolCalls=0;$helperTimings=@();$failed=$false;$toolOutputBytes=0;$commands=@{};$repeatedCommands=0
     foreach ($line in [IO.File]::ReadAllLines($LogPath)) {
         try { $event=$line | ConvertFrom-Json -AsHashtable } catch { $failed=$true;continue }
@@ -267,6 +296,9 @@ function Get-BenchmarkTelemetry($LogPath, [string[]]$ForbiddenPaths, [string]$Wo
                 $toolOutputBytes += [Text.Encoding]::UTF8.GetByteCount([string]$item.aggregated_output)
                 $command=([string]$item.command).Replace('\','/').ToLowerInvariant()
                 if ($commands.ContainsKey($command)) { $repeatedCommands++ };$commands[$command]=$true
+                if ($RecognizeRgExclusions -and $command.Contains('agentcontext')) {
+                    $command=(Get-BenchmarkAuditCommand $item.command).Replace('\','/').ToLowerInvariant()
+                }
                 foreach ($path in $ForbiddenPaths) {
                     if ($path -and $command.Contains($path.Replace('\','/').ToLowerInvariant())) { $violations.Add('Command mentions excluded path: '+$path) }
                 }

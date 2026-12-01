@@ -95,6 +95,7 @@ function Write-SerializedResult {param($Result,[int]$MaxOutputBytes=16384)
         if($Result.referenceTargets.Count){$Result.referenceTargets=@($Result.referenceTargets|Select-Object -SkipLast 1);$Result.omissions.referenceTargets++}
         elseif($Result.branchReview.items.Count){$Result.branchReview.items=@($Result.branchReview.items|Select-Object -SkipLast 1);$Result.branchReview.omittedItems++}
         elseif($Result.affected.paths.Count){$Result.affected.paths=@($Result.affected.paths|Select-Object -SkipLast 1);$Result.affected.omittedPaths++}
+        elseif($Result.matches.Count){$Result.matches=@($Result.matches|Select-Object -SkipLast 1);$Result.omissions.matches++}
         elseif($Result.Contains('groups') -and @($Result.groups).Count -gt 0){$groups=@($Result.groups);$last=$groups[-1];if($last.properties -and @($last.properties).Count -gt 1){$last.properties=@($last.properties|Select-Object -SkipLast 1);$Result.omissions.properties++;if($last.Contains('omittedProperties')){$last.omittedProperties++}}else{$Result.omissions.groups++;if($last.properties){$Result.omissions.properties+=@($last.properties).Count};$Result.groups=@($groups|Select-Object -SkipLast 1)}}
         elseif($Result.Contains('files') -and @($Result.files).Count -gt 0){$Result.files=@($Result.files|Select-Object -SkipLast 1);$Result.omissions.files++}
         elseif(@($Result.warnings).Count -gt 0){$Result.warnings=@($Result.warnings|Select-Object -SkipLast 1);$Result['omittedWarnings']=1+[int]$Result.omittedWarnings}
@@ -227,11 +228,26 @@ function Get-ChangedAssetPaths {param($Context,[string]$Source,[string]$FromRef=
     if($Source -eq 'Worktree'){$untracked=(Invoke-ContextGit $Context @('ls-files','--full-name','--others','--exclude-standard','-z','--',$scope)).Text.Split([char]0);foreach($path in $untracked){if($path){$files+=,[ordered]@{path=$path.Substring($Context.Prefix.Length);status='?';previousPath=$null}}}}
     return @($files|Sort-Object {$_.path} -Unique -CaseSensitive)
 }
-function Get-ContextQuery {param([string]$QueryJson,[string]$QueryJsonPath)
+function Get-ContextQuery {param([string]$QueryJson,[string]$QueryJsonPath,[switch]$AllowFocused)
     if($QueryJson -and $QueryJsonPath){throw 'Use QueryJson or QueryJsonPath, not both'}
     if($QueryJsonPath){if((Get-Item -LiteralPath $QueryJsonPath).Length -gt 65536){throw 'Query exceeds 64 KiB'};$QueryJson=[IO.File]::ReadAllText($QueryJsonPath)}
     if($QueryJson){if([Text.Encoding]::UTF8.GetByteCount($QueryJson) -gt 65536){throw 'Query exceeds 64 KiB'};if(-not $QueryJson.TrimStart().StartsWith('{')){throw 'Query must be a JSON object'};$query=$QueryJson|ConvertFrom-Json
-        foreach($name in $query.PSObject.Properties.Name){if($name -notin @('identities','componentClasses','fieldPaths','projections','limits')){throw 'Unsupported query field'}}
+        $allowed=@('identities','componentClasses','fieldPaths','projections','limits')
+        if($AllowFocused){$allowed+=@('callback','prefabSources')}
+        foreach($name in $query.PSObject.Properties.Name){if($name -notin $allowed -or ($name -in @('callback','prefabSources') -and $name -cnotin $allowed)){throw 'Unsupported query field'}}
+        $focused=@($query.PSObject.Properties.Name | Where-Object {$_ -cin @('callback','prefabSources')})
+        if($focused.Count){
+            if($focused.Count -ne 1 -or @($query.PSObject.Properties.Name | Where-Object {$_ -cnotin @($focused[0],'limits')}).Count){throw 'A focused query accepts only one mode and optional limits'}
+            $selector=$query.($focused[0])
+            if($selector -isnot [pscustomobject]){throw 'Focused query selector must be an object'}
+            $fields=if($focused[0] -ceq 'callback'){@('ownerName','sourceFileID','method')}else{@('instanceFileID','guid')}
+            foreach($property in $selector.PSObject.Properties){
+                if($property.Name -cnotin $fields -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)){throw 'Invalid focused query selector'}
+                if($property.Name -in @('sourceFileID','instanceFileID') -and $property.Value -cnotmatch '^-?[0-9]+$'){throw 'A fileID selector must be a signed decimal string'}
+                if($property.Name -ceq 'guid' -and $property.Value -cnotmatch '^[0-9a-fA-F]{32}$'){throw 'A GUID selector must contain 32 hexadecimal digits'}
+            }
+            if($focused[0] -ceq 'callback' -and -not ($selector.ownerName -or $selector.sourceFileID)){throw 'Callback selection requires ownerName or sourceFileID'}
+        }
         foreach($projection in $query.projections){if($projection -notin @('properties','references','events','overrides')){throw 'Unsupported projection'}}
         return $query
     };return [pscustomobject]@{}
@@ -320,4 +336,5 @@ function Add-CliConflictContext {param($Context,$Cli,$Result)
     $Result.warnings+=@($Cli.Warnings | Select-Object -Skip $warningCount);$Result.cliNotifications=$Cli.Notifications
 }
 . (Join-Path $PSScriptRoot 'unity-review-context.ps1')
+. (Join-Path $PSScriptRoot 'unity-focused-inspection.ps1')
 Export-ModuleMember -Function *

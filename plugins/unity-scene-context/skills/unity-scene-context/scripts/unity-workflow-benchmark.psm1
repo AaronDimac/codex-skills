@@ -3,6 +3,51 @@
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-context-benchmark.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -DisableNameChecking
+
+function New-WorkflowBenchmarkCodexEnvironment($HomePath) {
+    # A standalone CLI has no Desktop package identity or access to its tool transport.
+    return @{
+        CODEX_HOME=$HomePath
+        CODEX_WINDOWS_REGISTERED_CORE=$null
+        CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY=$null
+        CODEX_APP_RUNTIME_CLI_PATH=$null
+        CODEX_APP_TOOLS_PIPE_PATH=$null
+    }
+}
+
+function Get-WorkflowBenchmarkDependencies($Root, $UnityCliPath) {
+    $cliPath=(Resolve-Path -LiteralPath $UnityCliPath).Path
+    if ([IO.Path]::GetFileName($cliPath) -ne 'unity.exe') { throw 'Select the Unity CLI executable named unity.exe.' }
+    $contract=Get-SceneCliContract
+    $cli=New-SceneCliState -Root $Root -UnityCliPath $cliPath
+    if (-not $cli.Path -or $cli.Version -cne $contract.requiredVersion) { throw "Workflow benchmark requires Unity CLI $($contract.requiredVersion). Detected: $($cli.Version)." }
+    $pipeline=$contract.pipelineInstallation
+    $manifest=Get-Content -LiteralPath (Join-Path $Root 'Packages/manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+    $lock=Get-Content -LiteralPath (Join-Path $Root 'Packages/packages-lock.json') -Raw | ConvertFrom-Json -AsHashtable
+    $locked=$lock.dependencies[$pipeline.packageId]
+    if ($manifest.dependencies[$pipeline.packageId] -cne $pipeline.recommendedVersion -or $locked.version -cne $pipeline.recommendedVersion -or $locked.source -cne 'registry' -or $locked.depth -ne 0) {
+        throw "Install and resolve registry package $($pipeline.packageId) $($pipeline.recommendedVersion) on the benchmark checkout before running."
+    }
+    return @{path=$cliPath;version=$cli.Version;sha256=(Get-BenchmarkHash $cliPath);pipelineVersion=$locked.version;contractVersion=$contract.contractVersion}
+}
+
+function Assert-WorkflowBenchmarkToolInventory($State, $Condition, [string[]]$AllowedSkillPaths) {
+    foreach ($table in @('mcp_servers','plugins')) {
+        foreach ($entry in $State.config[$table].Values) {
+            if ($entry.enabled -isnot [bool] -or $entry.enabled) { throw "Enabled or unverified ${table} entry in $condition worker." }
+        }
+    }
+    $enabled=@($State.skills | Where-Object enabled)
+    if ($Condition -eq 'baseline') {
+        if ($enabled.Count) { throw 'Skill isolation failed for baseline.' }
+        return
+    }
+    $allowed=@($AllowedSkillPaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    if ($enabled.Count -ne 1 -or -not $enabled[0].path -or ([IO.Path]::GetFullPath($enabled[0].path) -notin $allowed)) {
+        throw 'Skill isolation failed for skill worker.'
+    }
+}
 
 function Get-WorkflowBenchmarkRepository($Root) {
     return (New-SerializedContext $Root -RequireGit).Repo
@@ -33,18 +78,31 @@ function New-WorkflowBenchmarkGitEnvironment($RepositoryRoot, $Config) {
     return $environment
 }
 
-function Get-WorkflowBenchmarkGitOverrides($Environment) {
-    return ,(@('-c','sandbox_mode="workspace-write"')+@(foreach ($key in $Environment.Keys | Sort-Object) {
+function Get-WorkflowBenchmarkShellOverrides($Environment) {
+    return ,(@('-c','sandbox_mode="workspace-write"','-c','sandbox_workspace_write.network_access=false','-c','windows.sandbox="elevated"')+@(foreach ($key in $Environment.Keys | Sort-Object) {
         '-c';'shell_environment_policy.set.'+$key+'='+([string]$Environment[$key] | ConvertTo-Json -Compress)
     }))
 }
 
-function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $RepositoryRoot, $Revisions, $Overrides, $Environment, $LogPath) {
+function Get-WorkflowBenchmarkToolPath($UnityDependency) {
+    $paths=@($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator) | Where-Object {
+        $_ -and -not (Test-Path -LiteralPath (Join-Path $_.Trim('"') 'unity.exe') -PathType Leaf)
+    })
+    if ($UnityDependency) { $paths=@((Split-Path $UnityDependency.path))+$paths }
+    return $paths -join [IO.Path]::PathSeparator
+}
+
+function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $RepositoryRoot, $Revisions, $Overrides, $Environment, $LogPath, $UnityDependency, $SkillPath, $SkillHash) {
     $probe=Join-Path $Workspace 'git-access-probe.ps1'
-    Write-BenchmarkJson (Join-Path $Workspace 'git-access-input.json') @{project=$Root;repository=$RepositoryRoot;revisions=@($Revisions)}
+    $inputData=@{project=$Root;repository=$RepositoryRoot;revisions=@($Revisions)}
+    if ($UnityDependency) { $inputData.unityCli=$UnityDependency }
+    if ($SkillHash) { $inputData.skillPath=Join-Path $SkillPath 'SKILL.md' }
+    $inputPath=Join-Path $Workspace 'git-access-input.json'
+    Write-BenchmarkJson $inputPath $inputData
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-workflow-git-access.ps1') -Destination $probe
     $arguments=@('sandbox')+$Overrides+@('--',(Get-Process -Id $PID).Path,'-NoProfile','-File',$probe)
-    $run=Invoke-BenchmarkWorker $Executable $arguments $Workspace '' $LogPath ($LogPath+'.stderr.txt') 30 $Environment
+    try { $run=Invoke-BenchmarkWorker $Executable $arguments $Workspace '' $LogPath ($LogPath+'.stderr.txt') 30 $Environment }
+    finally { Remove-Item -LiteralPath $probe,$inputPath -ErrorAction SilentlyContinue }
     if ($run.executionStatus -ne 'completed') {
         $reason=[IO.File]::ReadAllText($LogPath+'.stderr.txt')
         if ($reason.Length -gt 1000) { $reason=$reason.Substring(0,1000) }
@@ -52,7 +110,56 @@ function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $Reposi
     }
     try { $result=Get-Content -LiteralPath $LogPath -Raw | ConvertFrom-Json -AsHashtable } catch { throw 'Sandbox Git probe returned unrecognized output.' }
     if (-not $result.success -or $result.repository -cne $RepositoryRoot -or (ConvertTo-Json -InputObject @($result.revisions) -Compress) -cne (ConvertTo-Json -InputObject @($Revisions) -Compress)) { throw 'Sandbox Git probe did not verify the selected repository and revisions.' }
+    if ($UnityDependency -and ($result.unityCli.version -cne $UnityDependency.version -or $result.unityCli.sha256 -cne $UnityDependency.sha256)) { throw 'Sandbox probe did not verify the selected Unity CLI.' }
+    if ($SkillHash -and $result.skillSha256 -cne $SkillHash) { throw 'Sandbox probe did not verify the copied skill.' }
     return $result
+}
+
+function Get-WorkflowBenchmarkExecArguments($Worker) {
+    return ,(@('exec','--cd',$Worker.workspace,'--sandbox','workspace-write','--ignore-user-config','--ignore-rules')+$Worker.overrides)
+}
+
+function Invoke-WorkflowBenchmarkSmoke($Executable, $Worker, $Root, $Asset, $Directory, $Condition, $Expected) {
+    $scriptPath=Join-Path $Worker.workspace 'worker-smoke.ps1'
+    $inputPath=Join-Path $Worker.workspace 'worker-smoke.json'
+    $inputData=@{project=$Root;asset=$Asset}
+    if ($Condition -eq 'skill') { $inputData.skill=$Worker.skillPath }
+    Write-BenchmarkJson $inputPath $inputData
+    [IO.File]::WriteAllText($scriptPath,@'
+$ErrorActionPreference='Stop'
+$data=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-smoke.json') -Raw | ConvertFrom-Json -AsHashtable
+$result=@{projectSha256=(Get-FileHash -LiteralPath (Join-Path $data.project $data.asset)).Hash}
+if ($data.skill) {
+    $result.skillSha256=(Get-FileHash -LiteralPath (Join-Path $data.skill 'SKILL.md')).Hash
+    $asset=& (Join-Path $data.skill 'scripts/invoke-unity-asset-context.ps1') -UnityProjectRoot $data.project -AssetPath $data.asset -MaxGroups 1 | ConvertFrom-Json -AsHashtable
+    $result.helperSha256=([string]$asset.source.sha256).ToUpperInvariant()
+    $result.helperOperation=$asset.operation
+    if (-not $asset.success -or $asset.coverage -eq 'incomplete') { throw 'Saved-state helper failed.' }
+}
+$result | ConvertTo-Json -Compress
+'@)
+    $name="smoke-$Condition"
+    $log=Join-Path $Directory "$name.jsonl"
+    $arguments=(Get-WorkflowBenchmarkExecArguments $Worker)+@('--ephemeral','--json','--skip-git-repo-check','-')
+    try {
+        $prompt="Run & './worker-smoke.ps1' once via the PowerShell shell tool in the current workspace. This is a sandbox readiness check. Run no other commands. Report success or the tool error."
+        $run=Invoke-BenchmarkWorker $Executable $arguments $Worker.workspace $prompt $log (Join-Path $Directory "$name.stderr.txt") 90 $Worker.processEnvironment
+    } finally { Remove-Item -LiteralPath $scriptPath,$inputPath -ErrorAction SilentlyContinue }
+    $run.condition=$Condition
+    $run.transcript="$name.jsonl"
+    $run.telemetry=Get-WorkflowBenchmarkTelemetry $log @($Directory) $Worker.workspace $null -ForbidUnityCli:($Condition -eq 'baseline')
+    $run.passed=$false
+    if ($run.executionStatus -eq 'completed' -and -not $run.telemetry.telemetryFailed -and -not $run.telemetry.violations.Count) {
+        try {
+            $events=@(Get-Content -LiteralPath $log | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+            $commands=@($events | Where-Object { $_.type -eq 'item.completed' -and $_.item.type -eq 'command_execution' })
+            if ($commands.Count -eq 1 -and $commands[0].item.exit_code -eq 0 -and $commands[0].item.command -match '\bworker-smoke\.ps1\b') {
+                $result=$commands[0].item.aggregated_output | ConvertFrom-Json -AsHashtable
+                $run.passed=Test-WorkflowBenchmarkEqual $result $Expected
+            }
+        } catch { $run.error=$_.Exception.Message }
+    }
+    return $run
 }
 
 function Get-WorkflowBenchmarkPath($Root, [string]$RelativePath) {
@@ -252,18 +359,29 @@ function Get-WorkflowBenchmarkInstructions($Root, $Pack) {
     return @{hashes=$hashes;text=($texts -join "`n`n")}
 }
 
-function Get-WorkflowBenchmarkSnapshot($Root, $Pack, $PackPath, $SkillRoot) {
+function Get-WorkflowBenchmarkPayload($SkillRoot) {
+    $rootItem=Get-Item -LiteralPath $SkillRoot -Force
+    if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Skill payload root must be a regular directory.' }
     $payload=[ordered]@{}
-    foreach ($file in Get-ChildItem -LiteralPath $SkillRoot -Recurse -File | Sort-Object FullName) { $payload[[IO.Path]::GetRelativePath($SkillRoot,$file.FullName)]=Get-BenchmarkHash $file.FullName }
+    foreach ($item in Get-ChildItem -LiteralPath $SkillRoot -Recurse -Force | Sort-Object FullName) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked skill payload entry: $($item.FullName)" }
+        if (-not $item.PSIsContainer) { $payload[[IO.Path]::GetRelativePath($SkillRoot,$item.FullName)]=Get-BenchmarkHash $item.FullName }
+    }
+    if (-not $payload.Contains('SKILL.md')) { throw 'Skill payload is missing SKILL.md.' }
+    return $payload
+}
+
+function Get-WorkflowBenchmarkSnapshot($Root, $Pack, $PackPath, $SkillRoot) {
+    $payload=Get-WorkflowBenchmarkPayload $SkillRoot
     $project=Get-BenchmarkProjectState $Root
     $index=@(& git -C $Root ls-files --stage)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot fingerprint the Git index.' }
     return @{project=(Get-BenchmarkStateFingerprint $project);head=$project.head;dirty=$project.dirty;index=(Get-BenchmarkStateFingerprint $index);instructions=(Get-WorkflowBenchmarkInstructions $Root $Pack).hashes;payload=$payload;pack=(Get-BenchmarkHash $PackPath)}
 }
 
-function New-WorkflowBenchmarkPrompt($Root, $Scenario, $Turn, $Instructions, $Condition, $SkillPath, [int]$TurnNumber) {
-    $conditionText=if ($Condition -eq 'skill') { "Use the unity-scene-context skill at '$SkillPath/SKILL.md'. Follow its saved-state workflows. No Editor or bridge queries are needed." }
-        else { 'Unity Scene Context is unavailable. Do not read its SKILL.md, packaged helpers, exporter code under Assets/Editor/AgentContext, or generated context. Use ordinary tools.' }
+function New-WorkflowBenchmarkPrompt($Root, $Scenario, $Turn, $Instructions, $Condition, $SkillPath, [int]$TurnNumber, $UnityDependency) {
+    $conditionText=if ($Condition -eq 'skill') { "Use the unity-scene-context skill at '$SkillPath/SKILL.md'. Follow its saved-state workflows. Pass '$($UnityDependency.path)' as -UnityCliPath when the helper supports it. No Editor or bridge queries are needed." }
+        else { 'Use ordinary shell, Git, and file tools. Unity Scene Context and Unity CLI are excluded. Do not use skill files, Unity-specific analysis helpers, exporter code under Assets/Editor/AgentContext, or generated context.' }
     return @"
 Read-only saved-state Unity workflow. Project: $Root
 Scenario: $($Scenario.id). Turn: $TurnNumber of 3.
@@ -294,21 +412,36 @@ function Get-WorkflowBenchmarkSession($LogPath, $ExpectedSession) {
     return $started[0].thread_id
 }
 
-function Get-WorkflowBenchmarkTelemetry($LogPath, $ForbiddenPaths, $WorkspacePath, $PreviousTelemetry) {
-    try { $telemetry=Get-BenchmarkTelemetry $LogPath $ForbiddenPaths -WorkspacePath $WorkspacePath }
+function Get-WorkflowBenchmarkTelemetry($LogPath, $ForbiddenPaths, $WorkspacePath, $PreviousTelemetry, [switch]$ForbidUnityCli) {
+    try { $telemetry=Get-BenchmarkTelemetry $LogPath $ForbiddenPaths -WorkspacePath $WorkspacePath -RecognizeRgExclusions }
     catch { $telemetry=@{telemetryFailed=$true;violations=@();telemetryError=$_.Exception.Message} }
     $telemetry.cumulativeUsage=$null;$telemetry.usage=$null;$telemetry.sessionId=$null
     $telemetry.helperResponses=@{complete=0;partial=0;failedIncomplete=0;unknown=0}
+    $telemetry.unityCliVersions=@()
+    $telemetry.wholeAssetReads=@()
+    $telemetry.largeToolOutputs=@()
     try {
         $events=@([IO.File]::ReadLines($LogPath) | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
         $completed=@($events | Where-Object type -eq 'turn.completed')
         # Keep the unmodified CLI counters even when validation rejects them.
         $telemetry.cumulativeUsage=if ($completed.Count -eq 1) { $completed[0].usage } else { @($completed | ForEach-Object usage) }
         foreach ($event in $events | Where-Object { $_.type -eq 'item.completed' -and $_.item.type -eq 'command_execution' }) {
+            $command=$event.item.command
+            $outputBytes=[Text.Encoding]::UTF8.GetByteCount([string]$event.item.aggregated_output)
+            if ($outputBytes -ge 64KB) { $telemetry.largeToolOutputs+=@{command=$command;outputBytes=$outputBytes} }
+            if ($command -match '(?i)\bGet-Content\b[^;|\r\n]*\.(?:prefab|unity|asset)\b' -and
+                $command -notmatch '(?i)[|;]|-(?:Head|Tail|TotalCount)\b' -and $outputBytes -ge 64KB) {
+                $telemetry.wholeAssetReads+=@{command=$command;outputBytes=$outputBytes}
+            }
+            if ($ForbidUnityCli -and $event.item.command -match '\bunity(?:\.exe)?["'']?\s+(?:vcs|commands|pipeline|editor|skill|--version)\b') {
+                $telemetry.violations+= 'Control command attempted to use Unity CLI'
+            }
             $classification='unknown'
             try {
                 $result=$event.item.aggregated_output | ConvertFrom-Json -AsHashtable
                 if ($result -is [Collections.IDictionary] -and $result.serializedAnalysisVersion -ceq '1.0' -and $result.success -is [bool]) {
+                    if ($result.cliVersion) { $telemetry.unityCliVersions+= [string]$result.cliVersion }
+                    if ($ForbidUnityCli) { $telemetry.violations+= 'Control returned Unity Scene Context helper output' }
                     if (-not $result.success -or $result.coverage -ceq 'incomplete') { $classification='failedIncomplete' }
                     elseif ($result.coverage -ceq 'complete') { $classification='complete' }
                     elseif ($result.coverage -ceq 'partial') { $classification='partial' }
@@ -338,7 +471,36 @@ function Get-WorkflowBenchmarkTelemetry($LogPath, $ForbiddenPaths, $WorkspacePat
 }
 
 function Get-WorkflowBenchmarkTotals($Turns) {
-    return @{inputTokens=($Turns.telemetry.usage.input_tokens | Measure-Object -Sum).Sum;cachedInputTokens=($Turns.telemetry.usage.cached_input_tokens | Measure-Object -Sum).Sum;outputTokens=($Turns.telemetry.usage.output_tokens | Measure-Object -Sum).Sum;workerMs=($Turns.elapsedMs | Measure-Object -Sum).Sum;missingUsage=@($Turns | Where-Object { -not $_.telemetry.usage }).Count}
+    $inputTokens=($Turns.telemetry.usage.input_tokens | Measure-Object -Sum).Sum
+    $cachedInputTokens=($Turns.telemetry.usage.cached_input_tokens | Measure-Object -Sum).Sum
+    return @{inputTokens=$inputTokens;cachedInputTokens=$cachedInputTokens;uncachedInputTokens=$inputTokens-$cachedInputTokens;outputTokens=($Turns.telemetry.usage.output_tokens | Measure-Object -Sum).Sum;workerMs=($Turns.elapsedMs | Measure-Object -Sum).Sum;missingUsage=@($Turns | Where-Object { -not $_.telemetry.usage }).Count
+        commandCalls=($Turns.telemetry.toolCalls | Measure-Object -Sum).Sum;toolOutputBytes=($Turns.telemetry.toolOutputBytes | Measure-Object -Sum).Sum
+        largeToolOutputs=@($Turns | ForEach-Object { $_.telemetry.largeToolOutputs }).Count
+        wholeAssetReads=@($Turns | ForEach-Object { $_.telemetry.wholeAssetReads }).Count}
+}
+
+function Set-WorkflowBenchmarkTurnGrade($Run, $Turn, $AnswerPath) {
+    $answer=$null
+    try { $answer=Get-Content -LiteralPath $AnswerPath -Raw | ConvertFrom-Json -AsHashtable } catch { }
+    $evaluation=Get-WorkflowBenchmarkEvaluation $Turn $answer
+    $Run.answerGrade=$evaluation.status
+    $Run.answerDiagnostics=$evaluation.diagnostics
+    $Run.checks=$evaluation.checks
+    if ($Run.status -ne 'completed') { return }
+    $Run.status=$evaluation.status
+    if ($null -eq $answer -or -not (Test-Json -Json (ConvertTo-Json -InputObject $answer -Depth 90) -Schema (ConvertTo-Json -InputObject $Turn.responseSchema -Depth 90) -ErrorAction SilentlyContinue)) {
+        $Run.status=if ($evaluation.status -eq 'incorrect') { 'incorrect' } else { 'incomplete' }
+        $Run.error='Answer does not match the public response schema.'
+        $Run.answerDiagnostics+=@{checkId='responseSchema';pointer='/';reason='invalidAnswerShape';required=$true;expected=$Turn.responseSchema;actual=$answer}
+    }
+}
+
+function Get-WorkflowBenchmarkConversationStatus($Turns) {
+    foreach ($status in @('timeout','executionFailure','invalid','incorrect','incomplete','needsReview')) {
+        if ($Turns.status -contains $status) { return $status }
+    }
+    if ($Turns.Count -ne 3 -or @($Turns | Where-Object status -ne 'correct').Count) { return 'incomplete' }
+    return 'correct'
 }
 
 function Write-WorkflowBenchmarkReport($Directory, $Report) {
@@ -346,10 +508,13 @@ function Write-WorkflowBenchmarkReport($Directory, $Report) {
         $a=@($group.Group | Where-Object condition -eq 'baseline');$b=@($group.Group | Where-Object condition -eq 'skill')
         if ($a.Count -eq 1 -and $b.Count -eq 1 -and $a[0].status -eq 'correct' -and $b[0].status -eq 'correct' -and $a[0].pairValidated -and $b[0].pairValidated) {
             $x=Get-WorkflowBenchmarkTotals $a[0].turns;$y=Get-WorkflowBenchmarkTotals $b[0].turns
-            @{scenarioId=$a[0].scenarioId;repetition=$a[0].repetition;tokenSavingsPercent=(Get-BenchmarkSavings ($x.inputTokens+$x.outputTokens) ($y.inputTokens+$y.outputTokens));timeSavingsPercent=(Get-BenchmarkSavings $x.workerMs $y.workerMs)}
+            @{scenarioId=$a[0].scenarioId;repetition=$a[0].repetition;baseline=$x;skill=$y;baselineInputTokens=$x.inputTokens;skillInputTokens=$y.inputTokens;inputTokenSavingsPercent=(Get-BenchmarkSavings $x.inputTokens $y.inputTokens);tokenSavingsPercent=(Get-BenchmarkSavings ($x.inputTokens+$x.outputTokens) ($y.inputTokens+$y.outputTokens));timeSavingsPercent=(Get-BenchmarkSavings $x.workerMs $y.workerMs)}
         }
     })
     $Report.tokenSavings=Get-BenchmarkDistribution @($Report.pairs | ForEach-Object tokenSavingsPercent)
+    $Report.inputTokenSavings=Get-BenchmarkDistribution @($Report.pairs | ForEach-Object inputTokenSavingsPercent)
+    $Report.pairedInputTokens=@{baseline=($Report.pairs.baselineInputTokens | Measure-Object -Sum).Sum;skill=($Report.pairs.skillInputTokens | Measure-Object -Sum).Sum}
+    $Report.pairedInputTokens.savingsPercent=Get-BenchmarkSavings $Report.pairedInputTokens.baseline $Report.pairedInputTokens.skill
     $Report.timeSavings=Get-BenchmarkDistribution @($Report.pairs | ForEach-Object timeSavingsPercent)
     $Report.conditionSummary=@(foreach ($condition in @('baseline','skill')) {
         $conversations=@($Report.conversations | Where-Object condition -eq $condition)
@@ -363,6 +528,7 @@ function Write-WorkflowBenchmarkReport($Directory, $Report) {
         $totals.passedRequiredChecks=@($turns.checks | Where-Object { $_.required -and $_.passed }).Count
         $totals.helperResponses=@{}
         foreach ($kind in @('complete','partial','failedIncomplete','unknown')) { $totals.helperResponses[$kind]=($turns | ForEach-Object { if ($_.telemetry.helperResponses) { $_.telemetry.helperResponses[$kind] } } | Measure-Object -Sum).Sum }
+        $totals.observedUnityCliVersions=@($turns | ForEach-Object { $_.telemetry.unityCliVersions } | Sort-Object -Unique)
         $totals
     })
     $Report.workflowSummary=@(foreach ($group in @($Report.conversations | Group-Object scenarioId,condition)) {
@@ -374,33 +540,48 @@ function Write-WorkflowBenchmarkReport($Directory, $Report) {
     })
     Write-BenchmarkJson (Join-Path $Directory 'report.json') $Report
     $token=if ($Report.pairs.Count) { "$($Report.tokenSavings.median)%" } else { 'N/A — no correct validated pairs' }
+    $inputToken=if ($null -ne $Report.inputTokenSavings.median) { "$($Report.inputTokenSavings.median)%" } else { 'N/A' }
+    $pairedInput=if ($null -ne $Report.pairedInputTokens.savingsPercent) { "$([Math]::Round($Report.pairedInputTokens.savingsPercent,2))%" } else { 'N/A' }
     $time=if ($Report.pairs.Count) { "$($Report.timeSavings.median)%" } else { 'N/A — no correct validated pairs' }
     $lines=@('# Unity workflow benchmark','',"Status: $($Report.status). Correct validated pairs: $($Report.pairs.Count).",'',
         'Verified factual/checklist accuracy, including exact-output compliance. Prose usefulness and unsupported narrative claims are unscored.',
         'Strict conversation success requires all required checks and schema compliance on all three turns, valid execution/isolation, and final pair validation. One failed turn prevents conversation success.',
         "Workflow protocol: $($Report.workflowProtocolVersion). Workflow answer contract: $($Report.workflowAnswerContractVersion). Report format: $($Report.benchmarkReportVersion). Disclose these revisions when comparing older batches.",
+        "Treatment preflight: Unity CLI $($Report.unityDependencies.version), Pipeline $($Report.unityDependencies.pipelineVersion). Observed CLI versions in saved helper responses: $($Report.conditionSummary[1].observedUnityCliVersions -join ', ').",
         'Pilot of selected workflows; shared machine/prompt caches. Audited isolation is not an OS read boundary.',
         'Tokens = input + output; cached input is already included. Usage is the verified per-turn delta of cumulative session counters. All totals include known unsuccessful-attempt usage; missing or invalid usage is not estimated.',
-        "Median successful-pair token savings (n=$($Report.pairs.Count)): $token. Median successful-pair worker-time savings (n=$($Report.pairs.Count)): $time.",'',
+        "Median successful-pair input token savings (n=$($Report.inputTokenSavings.count)): $inputToken. Median successful-pair total token savings (n=$($Report.pairs.Count)): $token. Median successful-pair worker-time savings (n=$($Report.pairs.Count)): $time.",'',
+        "Aggregate input token savings across successful pairs: $pairedInput (control $($Report.pairedInputTokens.baseline), treatment $($Report.pairedInputTokens.skill)).",'',
         "Preparation: $($Report.preparationMs) ms. Grading: $($Report.gradingMs) ms. Input checks and orchestration are outside worker timing.",'',
         '## All-attempt usage and accuracy', '',
         '| Condition | Conversations | Correct | Correct turns | Required checks passed | All-attempt tokens | Cached input | All-attempt worker ms | Missing usage |',
         '|---|---:|---:|---:|---:|---:|---:|---:|---:|')
     foreach ($s in $Report.conditionSummary) { $lines+="| $($s.condition) | $($s.attempted) | $($s.correct) | $($s.correctTurns) | $($s.passedRequiredChecks)/$($s.requiredChecks) | $($s.inputTokens+$s.outputTokens) | $($s.cachedInputTokens) | $($s.workerMs) | $($s.missingUsage) |" }
+    $lines+=@('', '| Condition | Input tokens | Uncached input | Output tokens | Commands | Tool output bytes | Outputs ≥64 KiB | Observed whole-asset reads |', '|---|---:|---:|---:|---:|---:|---:|---:|')
+    foreach ($s in $Report.conditionSummary) { $lines+="| $($s.condition) | $($s.inputTokens) | $($s.uncachedInputTokens) | $($s.outputTokens) | $($s.commandCalls) | $($s.toolOutputBytes) | $($s.largeToolOutputs) | $($s.wholeAssetReads) |" }
+    if ($Report.smokes.Count) {
+        $lines+=@('', '## Unscored model smoke checks', '', '| Condition | Passed | Input tokens | Cached input | Output tokens |', '|---|---|---:|---:|---:|')
+        foreach ($s in $Report.smokes) { $lines+="| $($s.condition) | $($s.passed) | $($s.telemetry.usage.input_tokens) | $($s.telemetry.usage.cached_input_tokens) | $($s.telemetry.usage.output_tokens) |" }
+    }
+    $artifactPrefix=''
+    if ($Report.replaySource) {
+        $artifactPrefix=[IO.Path]::GetRelativePath($Directory,$Report.replaySource).Replace('\','/')+'/'
+        $lines+=@('', "Offline replay of report format $($Report.sourceReportVersion). Original logs and report were preserved.")
+    }
     $lines+=@('', '| Condition | First-turn tokens | Follow-up tokens | First-turn ms | Follow-up ms |', '|---|---:|---:|---:|---:|')
     foreach ($s in $Report.conditionSummary) { $lines+="| $($s.condition) | $($s.firstTurn.inputTokens+$s.firstTurn.outputTokens) | $($s.followUps.inputTokens+$s.followUps.outputTokens) | $($s.firstTurn.workerMs) | $($s.followUps.workerMs) |" }
     $lines+=@('', '## Helper response observations', '', 'Recognized serialized-analysis envelopes only. Combined or unrecognized command output is unknown. These counts do not affect grading and are not retry or fallback counts.', '', '| Condition | Complete | Partial | Failed/incomplete | Unknown |', '|---|---:|---:|---:|---:|')
     foreach ($s in $Report.conditionSummary) { $lines+="| $($s.condition) | $($s.helperResponses.complete) | $($s.helperResponses.partial) | $($s.helperResponses.failedIncomplete) | $($s.helperResponses.unknown) |" }
     $lines+=@('', '## Accuracy by workflow', '', '| Workflow | Condition | Correct conversations | Turn 1 correct | Turn 2 correct | Turn 3 correct |', '|---|---|---:|---:|---:|---:|')
     foreach ($s in $Report.workflowSummary) { $lines+="| $($s.scenarioId) | $($s.condition) | $($s.correct)/$($s.attempted) | $($s.turns[0].correct)/$($s.turns[0].attempted) | $($s.turns[1].correct)/$($s.turns[1].attempted) | $($s.turns[2].correct)/$($s.turns[2].attempted) |" }
-    $lines+=@('', '## Successful pairs contributing savings', '', '| Workflow | Repeat | Token savings % | Worker-time savings % |', '|---|---:|---:|---:|')
-    foreach ($pair in $Report.pairs) { $lines+="| $($pair.scenarioId) | $($pair.repetition) | $($pair.tokenSavingsPercent) | $($pair.timeSavingsPercent) |" }
+    $lines+=@('', '## Successful pairs contributing savings', '', 'Counts show control / treatment.', '', '| Workflow | Repeat | Input | Uncached input | Output | Tool output bytes | Input savings % | Total token savings % | Worker-time savings % |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+    foreach ($pair in $Report.pairs) { $lines+="| $($pair.scenarioId) | $($pair.repetition) | $($pair.baseline.inputTokens) / $($pair.skill.inputTokens) | $($pair.baseline.uncachedInputTokens) / $($pair.skill.uncachedInputTokens) | $($pair.baseline.outputTokens) / $($pair.skill.outputTokens) | $($pair.baseline.toolOutputBytes) / $($pair.skill.toolOutputBytes) | $($pair.inputTokenSavingsPercent) | $($pair.tokenSavingsPercent) | $($pair.timeSavingsPercent) |" }
     if (-not $Report.pairs.Count) { $lines+='No workflow contributed a successful validated pair.' }
-    $lines+=@('', '## Conversations and turns', '', '| Workflow | Repeat | Condition | Conversation | Turn | Status | Tokens | Cached input | Worker ms | Answer | Prompt | Transcript |', '|---|---:|---|---|---:|---|---:|---:|---:|---|---|---|')
+    $lines+=@('', '## Conversations and turns', '', '| Workflow | Repeat | Condition | Conversation | Turn | Status | Tokens | Cached input | Worker ms | Outputs ≥64 KiB | Whole-asset reads | Answer | Prompt | Transcript |', '|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|---|---|---|')
     foreach ($c in $Report.conversations) {
         foreach ($t in $c.turns) {
             $tokens=if ($t.telemetry.usage) { $t.telemetry.usage.input_tokens+$t.telemetry.usage.output_tokens } else { 'missing' }
-            $lines+="| $($c.scenarioId) | $($c.repetition) | $($c.condition) | $($c.status) | $($t.number) | $($t.status) | $tokens | $($t.telemetry.usage.cached_input_tokens) | $($t.elapsedMs) | [answer]($($t.answerPath)) | [prompt]($($t.promptPath)) | [transcript]($($t.transcript)) |"
+            $lines+="| $($c.scenarioId) | $($c.repetition) | $($c.condition) | $($c.status) | $($t.number) | $($t.status) | $tokens | $($t.telemetry.usage.cached_input_tokens) | $($t.elapsedMs) | $($t.telemetry.largeToolOutputs.Count) | $($t.telemetry.wholeAssetReads.Count) | [answer]($artifactPrefix$($t.answerPath)) | [prompt]($artifactPrefix$($t.promptPath)) | [transcript]($artifactPrefix$($t.transcript)) |"
         }
     }
     $lines+=@('', '## Failure details', '')
@@ -410,7 +591,7 @@ function Write-WorkflowBenchmarkReport($Directory, $Report) {
         foreach ($t in $c.turns) {
             foreach ($d in $t.answerDiagnostics) {
                 $label=switch ($d.reason) { 'mismatchedValue' { 'Value mismatch against the declared representation; this alone does not establish a factual misunderstanding' } 'invalidAnswerShape' { 'Schema failure: answer does not match the public response schema' } default { $d.reason } }
-                $lines+="- Turn $($t.number), $($d.checkId) ($($d.pointer)): $label. [Answer]($($t.answerPath))."
+                $lines+="- Turn $($t.number), $($d.checkId) ($($d.pointer)): $label. [Answer]($artifactPrefix$($t.answerPath))."
                 foreach ($detail in $d.details) {
                     $expected=ConvertTo-Json -InputObject $detail.expected -Depth 90 -Compress
                     $actual=ConvertTo-Json -InputObject $detail.actual -Depth 90 -Compress

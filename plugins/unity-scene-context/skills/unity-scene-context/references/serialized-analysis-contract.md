@@ -10,6 +10,21 @@ Working-tree asset inspection requires neither Git nor an open Editor, exporter,
 
 Inspection and diff/conflict details accept `-QueryJson` or `-QueryJsonPath`, up to 64 KiB. Fields are case sensitive. `identities` selects fileID strings or objects with `fileID`; `componentClasses` selects authored class names or class IDs; `fieldPaths` selects dotted fields and their children, including serialized indexed listener/override paths returned by inspection. `projections` selects `properties`, `references`, `events`, or `overrides`. Inspection without projections/paths returns discovery only. Query `limits` can narrow MaxGroups, MaxPropertiesPerGroup, MaxValueCharacters, and MaxOutputBytes within command limits.
 
+### Focused asset inspection
+
+For `invoke-unity-asset-context.ps1`, use one focused mode per query. Combine it only with optional `limits`. The source switches and provenance envelope are the same as general inspection.
+
+| Query | Result |
+| --- | --- |
+| `{"callback":{"ownerName":"Start Button"}}` | Authored listeners on components owned by GameObjects with that exact name. Supply `sourceFileID` to select a component and `method` to filter listeners. An owner name or component fileID is required. Supplied selectors intersect. |
+| `{"prefabSources":{}}` | Direct authored `m_SourcePrefab` fields on non-stripped PrefabInstances. Supply `instanceFileID` or `guid` to narrow the edges. Supplied selectors intersect. |
+
+FileID and name comparisons are exact and GUID comparisons are case-insensitive. The callback result lists the source owner, component fileID, event field, zero-based listener index, method, exact serialized mode and call-state strings, and raw target reference. A locally resolved receiver also provides its GameObject owner and script reference when authored. Distinct matching listeners remain separate. Prefab results separate the instance fileID from the raw source prefab fileID and GUID. Repeat the query on the resolved prefab at the same source to verify the next hop. Stripped object references and overrides do not establish a direct source edge.
+
+Focused results have `operation`, `matches`, `totalMatches`, `omissions.matches` and `coverage`. Limits apply after selection and default to 20 matches (`-MaxGroups`) and 4 KiB (`-MaxOutputBytes`). Rows are omitted whole to preserve exact field values. Use those two limits to narrow focused queries. A complete zero-match result covers the selector and snapshot only.
+
+Add `-ResolveReferences` if an answer needs asset paths. It resolves only GUIDs in selected evidence. The same-source metadata checks and offline fallback apply. If the lookup is ambiguous or unavailable, keep the raw ID and GUID and report the gap. An authored edge is not evidence of effective prefab inheritance.
+
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
 pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD

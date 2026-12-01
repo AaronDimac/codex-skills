@@ -21,15 +21,25 @@ try {
  $ctx=New-SerializedContext $UnityProjectRoot $AssetPath
  if([IO.Path]::GetExtension($ctx.Asset) -notin @('.unity','.prefab','.asset')){throw 'Select a .unity, .prefab, or text-serialized .asset'}
  if($Source -eq 'Revision' -and -not $Revision){throw 'Revision is required for Revision source'}
- $query=Get-ContextQuery $QueryJson $QueryJsonPath
+ $query=Get-ContextQuery $QueryJson $QueryJsonPath -AllowFocused
+ $focused=$query.callback -or $query.prefabSources
+ if ($focused) {
+     if (-not $PSBoundParameters.ContainsKey('MaxGroups')) { $MaxGroups=20 }
+     if (-not $PSBoundParameters.ContainsKey('MaxOutputBytes')) { $MaxOutputBytes=4096 }
+ }
  $limits=Get-QueryLimits $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters $MaxOutputBytes
  $MaxGroups=$limits.MaxGroups;$MaxPropertiesPerGroup=$limits.MaxPropertiesPerGroup;$MaxValueCharacters=$limits.MaxValueCharacters;$MaxOutputBytes=$limits.MaxOutputBytes
  $snapshot=Read-AssetSnapshot (Get-AssetSnapshot $ctx $Source $Revision $MaxInputBytes) $MaxInputBytes $MaxDepth $MaxNodes
- $result=Get-AssetInspection $ctx $snapshot $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters
+ $result=if ($focused) { Get-FocusedAssetInspection $ctx $snapshot $query $MaxGroups }
+     else { Get-AssetInspection $ctx $snapshot $query $MaxGroups $MaxPropertiesPerGroup $MaxValueCharacters }
  if(-not $snapshot.Identity.exists){$result.success=$false;$result.coverage='incomplete';$result.errors=@('Asset absent from selected source')}
  if ($ResolveReferences) {
-     $cli = if ($ctx.Repo -and $Source -ne 'Index') { New-ReviewCli $ctx $UnityCliPath }
-     $targets = Get-ReviewReferenceTargets $ctx $cli @($result.groups.properties.data) $snapshot.Identity 'source'
+     $values=if ($focused) {
+         $null=Write-SerializedResult $result $MaxOutputBytes
+         $result.matches
+     } else { $result.groups.properties.data }
+     $cli = if ($ctx.Repo -and $Source -ne 'Index' -and (-not $focused -or @(Find-SelectedReferenceGuids @($values)).Count)) { New-ReviewCli $ctx $UnityCliPath }
+     $targets = Get-ReviewReferenceTargets $ctx $cli @($values) $snapshot.Identity 'source'
      $result.referenceTargets = $targets.items
      $result.omissions.referenceTargets = $targets.omitted
  }

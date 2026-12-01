@@ -75,6 +75,63 @@ PrefabInstance:
     Write-ProjectFile 'Assets/OldReceiver.asset.meta' "fileFormatVersion: 2`nguid: $guid`n"
     Write-ProjectFile 'Assets/Shared.prefab' $asset
     Write-ProjectFile 'Assets/Shared.prefab.meta' "fileFormatVersion: 2`nguid: $prefabGuid`n"
+    $focusedPath='Assets/Focused.prefab'
+    $nestedGuid='ffffffffffffffffffffffffffffffff'
+    $focusedPrefab=@"
+--- !u!1 &11
+GameObject:
+  m_Name: Start Button
+--- !u!1 &12
+GameObject:
+  m_Name: Start Button
+--- !u!1 &13
+GameObject:
+  m_Name: Receiver owner
+--- !u!114 &21
+MonoBehaviour:
+  m_GameObject: {fileID: 11}
+  onClick:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 23}
+        m_MethodName: Select
+        m_Mode: 01
+        m_CallState: 2
+      - m_Target: {fileID: 999}
+        m_MethodName: Select
+        m_Mode: 1
+        m_CallState: 2
+--- !u!114 &22
+MonoBehaviour:
+  m_GameObject: {fileID: 12}
+  onClick:
+    m_PersistentCalls:
+      m_Calls:
+      - m_Target: {fileID: 9007199254740993, guid: $guid}
+        m_MethodName: Select
+        m_Mode: 1
+        m_CallState: 2
+--- !u!114 &23
+MonoBehaviour:
+  m_GameObject: {fileID: 13}
+  m_Script: {fileID: 11500000, guid: $guid}
+--- !u!1001 &31
+PrefabInstance:
+  m_SourcePrefab: {fileID: 100100000, guid: $nestedGuid}
+  m_Modification:
+    m_Modifications:
+    - target: {fileID: 23, guid: $guid}
+      propertyPath: m_Name
+--- !u!4 &32 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 41, guid: $prefabGuid}
+--- !u!1001 &33 stripped
+PrefabInstance:
+  m_SourcePrefab: {fileID: 100100000, guid: $prefabGuid}
+"@
+    Write-ProjectFile $focusedPath $focusedPrefab
+    Write-ProjectFile 'Assets/Nested.prefab' "--- !u!1001 &41`nPrefabInstance:`n  m_SourcePrefab: {fileID: 100100000, guid: $prefabGuid}`n"
+    Write-ProjectFile 'Assets/Nested.prefab.meta' "guid: $nestedGuid`n"
     [IO.File]::WriteAllText("$root/Sibling/Assets/Unrelated.asset", $asset)
     Git @('add','.')
     Git @('commit','-qm','base')
@@ -109,6 +166,39 @@ PrefabInstance:
     $plainText = $lastResult
     Check ('referenceTargets' -notin $plainIndex.PSObject.Properties.Name) 'Existing output remains unchanged without opt-in'
 
+    $callbackQuery='{"callback":{"ownerName":"Start Button","method":"Select"}}'
+    $callbackArgs=@{AssetPath=$focusedPath;QueryJson=$callbackQuery;ResolveReferences=$true}
+    $callbacks=Invoke-ReviewHelper 'asset-context' $callbackArgs
+    Check ($callbacks.success -and $callbacks.coverage -ceq 'complete' -and $callbacks.totalMatches -eq 3 -and $callbacks.matches.sourceOwner.fileID -contains '12') 'Duplicate GameObject names and methods remain distinct'
+    $listener=$callbacks.matches[0]
+    Check ($listener.sourceOwner.fileID -ceq '11' -and $listener.sourceComponentFileID -ceq '21' -and $listener.target.fileID -ceq '23' -and $listener.targetOwner.fileID -ceq '13' -and $listener.targetOwner.name -ceq 'Receiver owner' -and $listener.eventField -ceq 'onClick' -and $listener.listenerIndex -eq 0 -and $listener.method -ceq 'Select' -and $listener.mode -ceq '01' -and $listener.callState -ceq '2') "Exact callback and separate receiver ownership: $lastResult"
+    Check ($callbacks.matches[1].target.resolution -ceq 'unresolved' -and $callbacks.matches[2].target.fileID -ceq '9007199254740993' -and $listener.targetScript.guid -ceq $guid) 'Raw unresolved and external IDs and receiver script are preserved'
+    Check ($callbacks.referenceTargets.Count -eq 1 -and $callbacks.referenceTargets[0].path -ceq 'Assets/DiskReceiver.asset' -and $callbacks.source.kind -ceq 'worktree') 'Only selected external GUIDs resolve against the worktree'
+    $selected=Invoke-ReviewHelper 'asset-context' @{AssetPath=$focusedPath;QueryJson='{"callback":{"ownerName":"Start Button","sourceFileID":"22"}}'}
+    Check ($selected.totalMatches -eq 1 -and $selected.matches[0].sourceComponentFileID -ceq '22' -and -not $selected.referenceTargets) 'Owner and component filters intersect and resolution remains opt-in'
+    $limitedCallback=Invoke-ReviewHelper 'asset-context' ($callbackArgs + @{MaxGroups=1})
+    Check ($limitedCallback.coverage -ceq 'partial' -and $limitedCallback.totalMatches -eq 3 -and $limitedCallback.omissions.matches -eq 2 -and $limitedCallback.maxOutputBytes -eq 4096) 'Focused match count is exact with bounded output'
+    $focusedIndex=Invoke-ReviewHelper 'asset-context' ($callbackArgs + @{Source='Index'})
+    $focusedRevision=Invoke-ReviewHelper 'asset-context' ($callbackArgs + @{Source='Revision';Revision=$base})
+    Check ($focusedIndex.referenceTargets[0].path -ceq 'Assets/StagedReceiver.asset' -and $focusedRevision.referenceTargets[0].path -ceq 'Assets/OldReceiver.asset' -and $focusedIndex.source.kind -ceq 'index' -and $focusedRevision.source.revision -ceq $base) 'Focused reference results honor staged and historical metadata'
+    $prefab=Invoke-ReviewHelper 'asset-context' @{AssetPath=$focusedPath;QueryJson='{"prefabSources":{}}';ResolveReferences=$true}
+    Check ($prefab.success -and $prefab.coverage -ceq 'complete' -and $prefab.totalMatches -eq 1 -and $prefab.matches[0].instanceFileID -ceq '31' -and $prefab.matches[0].sourcePrefab.fileID -ceq '100100000' -and $prefab.referenceTargets[0].path -ceq 'Assets/Nested.prefab' -and $prefab.referenceTargets.Count -eq 1) 'Only authored direct prefab edges are returned amid overrides and stripped records'
+    $nested=Invoke-ReviewHelper 'asset-context' @{AssetPath=$prefab.referenceTargets[0].path;QueryJson='{"prefabSources":{"instanceFileID":"41","guid":"'+$prefabGuid+'"}}';ResolveReferences=$true}
+    Check ($nested.totalMatches -eq 1 -and $nested.referenceTargets[0].path -ceq 'Assets/Shared.prefab') 'The next focused call verifies the nested prefab edge'
+    $empty=Invoke-ReviewHelper 'asset-context' @{AssetPath=$focusedPath;QueryJson='{"prefabSources":{"instanceFileID":"33"}}'}
+    Check ($empty.coverage -ceq 'complete' -and $empty.totalMatches -eq 0) 'Complete empty results only cover the selected authored records'
+    $conflictingQuery=Invoke-ReviewHelper 'asset-context' @{AssetPath=$focusedPath;QueryJson='{"callback":{"sourceFileID":"21"},"prefabSources":{}}'}
+    Check (-not $conflictingQuery.success -and $conflictingQuery.coverage -ceq 'incomplete') 'Mixed focused modes fail explicitly'
+    Write-ProjectFile 'Assets/Budget.prefab' ($focusedPrefab.Replace('Receiver owner',('x'*2000)))
+    $small=Invoke-ReviewHelper 'asset-context' @{AssetPath='Assets/Budget.prefab';QueryJson=$callbackQuery;MaxOutputBytes=2048}
+    Check ($small.success -and $small.coverage -ceq 'partial' -and $small.totalMatches -eq 3 -and $small.omissions.matches -gt 0 -and [Text.Encoding]::UTF8.GetByteCount($lastResult) -le 2048) 'Byte budget omits whole focused matches while preserving provenance'
+    $numericGuid='00000000000000000000000000000001'
+    Write-ProjectFile 'Assets/Budget.prefab' ($focusedPrefab.Replace('Start Button','0001').Replace($nestedGuid,$numericGuid).Replace('fileID: 23}', 'fileID: +23}'))
+    $numericOwner=Invoke-ReviewHelper 'asset-context' @{AssetPath='Assets/Budget.prefab';QueryJson='{"callback":{"ownerName":"0001","sourceFileID":"21"}}'}
+    $numericEdge=Invoke-ReviewHelper 'asset-context' @{AssetPath='Assets/Budget.prefab';QueryJson='{"prefabSources":{"guid":"'+$numericGuid+'"}}'}
+    Check ($numericOwner.matches[0].sourceOwner.name -ceq '0001' -and $numericOwner.matches[0].target.fileID -ceq '23' -and $numericOwner.matches[0].target.fileIDSpelling -ceq '+23' -and $numericOwner.matches[0].target.resolution -ceq 'local' -and $numericEdge.matches[0].sourcePrefab.guid -ceq $numericGuid) 'Numeric-looking names and GUIDs and exact reference spelling survive parsing'
+    Remove-Item -LiteralPath "$project/Assets/Budget.prefab"
+
     Write-ProjectFile 'Assets/Duplicate.asset.meta' "fileFormatVersion: 2`nguid: $guid`n"
     Git @('add','Game/Assets/Duplicate.asset.meta')
     $duplicate = Invoke-ReviewHelper 'asset-context' ($inspect + @{Source='Index'})
@@ -116,6 +206,8 @@ PrefabInstance:
     Check ($duplicateTarget.status -eq 'ambiguous' -and -not $duplicateTarget.path -and $lastResult -match '"fileID":"9007199254740994"') 'Duplicate staged metadata remains ambiguous'
     $duplicateWorktree = Invoke-ReviewHelper 'asset-context' $inspect
     Check (($duplicateWorktree.referenceTargets | Where-Object guid -eq $guid).status -eq 'ambiguous') 'The first CLI match cannot hide duplicate working-tree metadata'
+    $focusedDuplicate=Invoke-ReviewHelper 'asset-context' ($callbackArgs + @{Source='Index'})
+    Check ($focusedDuplicate.referenceTargets[0].status -ceq 'ambiguous' -and -not $focusedDuplicate.referenceTargets[0].path -and $focusedDuplicate.matches[2].target.fileID -ceq '9007199254740993') 'Focused duplicate lookup retains exact IDs without assigning a path'
     Git @('rm','-q','-f','Game/Assets/Duplicate.asset.meta')
     Move-Item -LiteralPath "$project/Assets/DiskReceiver.asset" -Destination "$project/Assets/StagedReceiver.asset"
     Move-Item -LiteralPath "$project/Assets/DiskReceiver.asset.meta" -Destination "$project/Assets/StagedReceiver.asset.meta"

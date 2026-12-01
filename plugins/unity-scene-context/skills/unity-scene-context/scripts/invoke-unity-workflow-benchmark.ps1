@@ -4,7 +4,7 @@
 .SYNOPSIS
 Runs reviewed, three-turn saved-state workflows with and without Unity Scene Context.
 .DESCRIPTION
-Windows only. Requires Git and authenticated Codex, but no Editor. Explicitly billable.
+Windows only. Requires Git, a dedicated authenticated Codex home, and the reviewed Unity CLI and Pipeline versions. Uses saved state. Explicitly billable.
 Exit codes: 0 all conversations correct and valid; 1 unsuccessful batch; 2 preparation failure.
 #>
 [CmdletBinding()]
@@ -12,6 +12,9 @@ param(
     [Parameter(Mandatory)][string]$UnityProjectRoot,
     [Parameter(Mandatory)][string]$ScenarioPath,
     [Parameter(Mandatory)][ValidatePattern('^[A-Fa-f0-9]{64}$')][string]$ReviewedScenarioSha256,
+    [Parameter(Mandatory)][string]$BenchmarkCodexHome,
+    [Parameter(Mandatory)][string]$UnityCliPath,
+    [switch]$PreflightOnly,
     [string]$CodexPath,
     [string]$OutputDirectory,
     [ValidateRange(1,100)][int]$Repeats=2,
@@ -48,21 +51,44 @@ try {
     }
     if (Test-Path -LiteralPath $directory) { throw 'OutputDirectory already exists; earlier reports are never overwritten.' }
     [void][IO.Directory]::CreateDirectory($directory)
-    $report=@{benchmarkReportVersion=5;workflowProtocolVersion=3;workflowAnswerContractVersion=2;status='preparing';repositoryRoot=$pack.repositoryRoot;gitProbes=@();scenarioSha256=$ReviewedScenarioSha256.ToUpperInvariant();instructionPrecedencePolicy=(Get-BenchmarkInstructionPrecedence);projectPath=$root;model=$Model;reasoningEffort=$ReasoningEffort;repeats=$Repeats;timeoutSeconds=$TimeoutSeconds;conversationTimeoutSeconds=$ConversationTimeoutSeconds;scheduledConversations=$pack.scenarios.Count*$Repeats*2;conversations=@();pairs=@();preparationMs=0;gradingMs=0;error=$null;startedAtUtc=[DateTime]::UtcNow.ToString('o');isolation='controlled-and-audited';score='verified factual/checklist accuracy; prose unscored'}
+    $report=@{benchmarkReportVersion=7;workflowProtocolVersion=3;workflowAnswerContractVersion=2;status='preparing';repositoryRoot=$pack.repositoryRoot;gitProbes=@();smokes=@();scenarioSha256=$ReviewedScenarioSha256.ToUpperInvariant();instructionPrecedencePolicy=(Get-BenchmarkInstructionPrecedence);projectPath=$root;model=$Model;reasoningEffort=$ReasoningEffort;repeats=$Repeats;timeoutSeconds=$TimeoutSeconds;conversationTimeoutSeconds=$ConversationTimeoutSeconds;scheduledConversations=$pack.scenarios.Count*$Repeats*2;conversations=@();pairs=@();preparationMs=0;gradingMs=0;error=$null;startedAtUtc=[DateTime]::UtcNow.ToString('o');isolation='dedicated-home-with-verified-tool-inventories';score='verified factual/checklist accuracy; prose unscored'}
     Write-BenchmarkJson (Join-Path $directory 'private-scenarios.json') $pack
     if (-not $CodexPath) { $CodexPath=(Get-Command codex -ErrorAction Stop).Source }
     $CodexPath=(Resolve-Path -LiteralPath $CodexPath).Path
     if ([IO.Path]::GetExtension($CodexPath) -in @('.bat','.cmd')) { throw 'Use codex.exe or codex.ps1, not a batch wrapper.' }
+    $homePath=(Resolve-Path -LiteralPath $BenchmarkCodexHome).Path
+    $defaultHome=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex'
+    $homeItem=Get-Item -LiteralPath $homePath
+    if ($homePath -eq $defaultHome -or -not $homeItem.PSIsContainer -or ($homeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Use a dedicated, non-linked Codex home for the benchmark.' }
+    $homeConfig=Join-Path $homePath 'config.toml'
+    if (Test-Path -LiteralPath $homeConfig) {
+        $configItem=Get-Item -LiteralPath $homeConfig
+        if ($configItem.PSIsContainer -or ($configItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            [IO.File]::ReadAllText($homeConfig) -cnotmatch '\A[ \t\r\n]*\[windows\][ \t]*\r?\n[ \t]*sandbox[ \t]*=[ \t]*"elevated"[ \t\r\n]*\z') {
+            throw 'Benchmark Codex home config may contain only the elevated Windows sandbox setting saved by provisioning.'
+        }
+    }
+    foreach ($entry in @('rules','plugins','AGENTS.md','AGENTS.override.md')) {
+        if (Test-Path -LiteralPath (Join-Path $homePath $entry)) { throw "Benchmark Codex home contains $entry. Use a dedicated authentication-only home." }
+    }
+    $codexEnvironment=New-WorkflowBenchmarkCodexEnvironment $homePath
+    $isolationOverrides=@('-c','features.plugins=false','-c','features.remote_plugin=false','-c','features.skill_mcp_dependency_install=false',
+        '-c','features.skill_search=false','-c','shell_environment_policy.exclude=["CODEX_HOME","OPENAI_API_KEY","CODEX_API_KEY"]')
+    $dependency=Get-WorkflowBenchmarkDependencies $root $UnityCliPath
+    $report.unityDependencies=$dependency
     $version=& $CodexPath --version
     if ($LASTEXITCODE -ne 0) { throw 'Codex version probe failed.' }
     $report.codexVersion=($version -join '').Trim()
-    $state=Get-BenchmarkCodexState $CodexPath $root -Models -DiagnosticPath (Join-Path $directory 'preflight.stderr.txt')
-    if (-not $state.authenticated) { throw 'Codex is not authenticated. Run codex login and retry.' }
-    $models=@($state.models | Where-Object model -eq $Model)
-    if ($models.Count -ne 1) { throw "Requested model not available: $Model" }
+    if (-not $PreflightOnly) {
+        $state=Get-BenchmarkCodexState $CodexPath $directory $isolationOverrides -Models -Environment $codexEnvironment -DiagnosticPath (Join-Path $directory 'preflight.stderr.txt')
+        if (-not $state.authenticated) { throw "Authenticate Codex with CODEX_HOME set to '$homePath', then retry." }
+        $models=@($state.models | Where-Object model -eq $Model)
+        if ($models.Count -ne 1) { throw "Requested model not available: $Model" }
+    }
     $instructions=Get-WorkflowBenchmarkInstructions $root $pack
     $report.instructionHashes=$instructions.hashes
     $skillRoot=Split-Path $PSScriptRoot
+    $expectedPayload=Get-WorkflowBenchmarkPayload $skillRoot
     $pluginManifest=Join-Path (Split-Path (Split-Path $skillRoot)) '.codex-plugin/plugin.json'
     $report.pluginVersion=if (Test-Path -LiteralPath $pluginManifest) { (Get-Content -LiteralPath $pluginManifest -Raw | ConvertFrom-Json).version } else { 'portable; see payload hashes' }
     $workRoot=Join-Path ([IO.Path]::GetTempPath()) ('usc-workflow-workers-'+[guid]::NewGuid().ToString('N'))
@@ -71,32 +97,58 @@ try {
     $conditions=@{}
     foreach ($condition in @('baseline','skill')) {
         $workspace=Join-Path $workRoot $condition
-        $linkedSkill=Join-Path $workspace '.agents/skills/unity-scene-context'
-        [void][IO.Directory]::CreateDirectory((Split-Path $linkedSkill))
-        if ($condition -eq 'skill') { $null=New-Item -ItemType Junction -Path $linkedSkill -Target $skillRoot }
-        $local=Get-BenchmarkCodexState $CodexPath $workspace -DiagnosticPath (Join-Path $directory "$condition-discovery.stderr.txt")
-        $local.skills=@($state.skills)+@($local.skills)
-        $overrides=New-BenchmarkOverrides $local $linkedSkill ($condition -eq 'skill') $Model $ReasoningEffort
-        $gitEnvironment=New-WorkflowBenchmarkGitEnvironment $pack.repositoryRoot $local.config
-        if ($condition -eq 'skill' -and -not (Test-WorkflowBenchmarkEqual $gitEnvironment $conditions.baseline.gitEnvironment)) { throw 'Conditions resolve different Git environment settings.' }
-        $overrides+=Get-WorkflowBenchmarkGitOverrides $gitEnvironment
-        $checked=Get-BenchmarkCodexState $CodexPath $workspace $overrides -DiagnosticPath (Join-Path $directory "$condition-validation.stderr.txt")
-        $enabled=@($checked.skills | Where-Object enabled)
-        if (@($enabled | Where-Object { $_.name -notmatch '(^|:)unity-scene-context$' -or $condition -eq 'baseline' }).Count -or ($condition -eq 'skill' -and $enabled.Count -ne 1)) { throw "Skill isolation failed for $condition" }
-        $conditions[$condition]=@{workspace=$workspace;skillPath=$linkedSkill;overrides=$overrides;gitEnvironment=$gitEnvironment}
         foreach ($scenario in $pack.scenarios) {
             for ($repetition=1;$repetition -le $Repeats;$repetition++) {
                 $id="$($scenario.id)-$repetition-$condition"
                 $workerWorkspace=Join-Path $workspace $id
                 [void][IO.Directory]::CreateDirectory($workerWorkspace)
-                $probe=Test-WorkflowBenchmarkGitAccess $CodexPath $workerWorkspace $root $pack.repositoryRoot $pack.revisions $overrides $gitEnvironment (Join-Path $directory "$id.git-probe.json")
-                $report.gitProbes+=@{condition=$condition;workspace=$workerWorkspace;result=$probe}
+                $workerSkill=Join-Path $workerWorkspace '.agents/skills/unity-scene-context'
+                if ($condition -eq 'skill') {
+                    [void][IO.Directory]::CreateDirectory((Split-Path $workerSkill))
+                    Copy-Item -LiteralPath $skillRoot -Destination $workerSkill -Recurse -Force
+                    if (-not (Test-WorkflowBenchmarkEqual (Get-WorkflowBenchmarkPayload $workerSkill) $expectedPayload)) { throw "Copied skill payload differs in $id." }
+                }
+                $local=Get-BenchmarkCodexState $CodexPath $workerWorkspace $isolationOverrides -Environment $codexEnvironment -DiagnosticPath (Join-Path $directory "$id-discovery.stderr.txt")
+                $overrides=New-BenchmarkOverrides $local $workerSkill ($condition -eq 'skill') $Model $ReasoningEffort
+                $overrides+=$isolationOverrides
+                $toolEnvironment=New-WorkflowBenchmarkGitEnvironment $pack.repositoryRoot $local.config
+                $conditionDependency=if ($condition -eq 'skill') { $dependency }
+                $toolEnvironment.PATH=Get-WorkflowBenchmarkToolPath $conditionDependency
+                $toolEnvironment.UNITY_NO_UPDATE_CHECK='1'
+                $toolEnvironment.UNITY_NO_CLI_INVOKED_TELEMETRY='1'
+                $overrides+=Get-WorkflowBenchmarkShellOverrides $toolEnvironment
+                $processEnvironment=$codexEnvironment+$toolEnvironment
+                $checked=Get-BenchmarkCodexState $CodexPath $workerWorkspace $overrides -Environment $processEnvironment -DiagnosticPath (Join-Path $directory "$id-validation.stderr.txt")
+                Assert-WorkflowBenchmarkToolInventory $checked $condition @((Join-Path $workerSkill 'SKILL.md'))
+                $conditions[$id]=@{workspace=$workerWorkspace;skillPath=$workerSkill;overrides=$overrides;processEnvironment=$processEnvironment;dependency=$conditionDependency}
+                $skillHash=if ($condition -eq 'skill') { $expectedPayload['SKILL.md'] }
+                $probe=Test-WorkflowBenchmarkGitAccess $CodexPath $workerWorkspace $root $pack.repositoryRoot $pack.revisions $overrides $processEnvironment (Join-Path $directory "$id.git-probe.json") $conditionDependency $workerSkill $skillHash
+                $report.gitProbes+=@{condition=$condition;workspace=$workerWorkspace;enabledSkills=@($checked.skills | Where-Object enabled | ForEach-Object name);result=$probe}
             }
         }
+    }
+    if ($PreflightOnly) {
+        $report.preparationMs=$watch.ElapsedMilliseconds
+        $report.status='preflightPassed'
+        exit 0
     }
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot
     $fingerprint=Get-BenchmarkStateFingerprint $snapshot
     $report.initialSnapshot=$snapshot
+    $smokeAsset=$pack.inputs.Keys | Where-Object { [IO.Path]::GetExtension($_) -in @('.prefab','.unity','.asset') } | Sort-Object | Select-Object -First 1
+    if (-not $smokeAsset) { throw 'The reviewed pack needs a saved, serialized asset for worker smoke checks.' }
+    foreach ($condition in @('baseline','skill')) {
+        $expected=@{projectSha256=$pack.inputs[$smokeAsset]}
+        if ($condition -eq 'skill') {
+            $expected.skillSha256=$expectedPayload['SKILL.md']
+            $expected.helperSha256=$pack.inputs[$smokeAsset]
+            $expected.helperOperation='inspect'
+        }
+        Write-Host "Running $condition model smoke check"
+        $smoke=Invoke-WorkflowBenchmarkSmoke $CodexPath $conditions["$($pack.scenarios[0].id)-1-$condition"] $root $smokeAsset $directory $condition $expected
+        $report.smokes+=$smoke
+        if (-not $smoke.passed) { throw "Model smoke failed for $condition. See $($smoke.transcript) and its stderr log." }
+    }
     $report.preparationMs=$watch.ElapsedMilliseconds
     $report.status='running';$exitCode=1
     Write-WorkflowBenchmarkReport $directory $report
@@ -107,10 +159,13 @@ try {
             $order=if ($pairNumber++ % 2) { @('skill','baseline') } else { @('baseline','skill') }
             foreach ($condition in $order) {
                 if ((Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot)) -cne $fingerprint) { throw 'Project, instructions, pack or skill changed; stopping without restoring files.' }
-                $environment=$conditions[$condition]
+                if ((Get-BenchmarkHash $dependency.path) -cne $dependency.sha256) { throw 'Benchmark Unity CLI binary changed.' }
                 $id="$($scenario.id)-$repetition-$condition"
-                $workspace=Join-Path $environment.workspace $id
-                [void][IO.Directory]::CreateDirectory($workspace)
+                $environment=$conditions[$id]
+                $workspace=$environment.workspace
+                if ($condition -eq 'skill' -and -not (Test-WorkflowBenchmarkEqual (Get-WorkflowBenchmarkPayload $environment.skillPath) $expectedPayload)) {
+                    throw "Copied skill payload changed before $id."
+                }
                 $conversation=@{scenarioId=$scenario.id;repetition=$repetition;condition=$condition;status='running';pairValidated=$false;sessionId=$null;turns=@();workspace=$workspace}
                 $report.conversations+=$conversation;$pair+=$conversation
                 $conversationWatch=[Diagnostics.Stopwatch]::StartNew()
@@ -120,22 +175,23 @@ try {
                     if ($remaining -le 0) { $conversation.status='timeout';$conversation.error='Conversation deadline exceeded.';break }
                     $schemaPath=Join-Path $workspace "turn-$number.schema.json"
                     Write-BenchmarkJson $schemaPath $turn.responseSchema
-                    $prompt=New-WorkflowBenchmarkPrompt $root $scenario $turn $instructions.text $condition $environment.skillPath $number
+                    $prompt=New-WorkflowBenchmarkPrompt $root $scenario $turn $instructions.text $condition $environment.skillPath $number $environment.dependency
                     [IO.File]::WriteAllText((Join-Path $directory "$prefix.prompt.txt"),$prompt)
-                    $arguments=@('exec','--cd',$workspace,'--sandbox','workspace-write')+$environment.overrides
+                    $arguments=Get-WorkflowBenchmarkExecArguments $environment
                     if ($conversation.sessionId) { $arguments+=@('resume',$conversation.sessionId) }
                     $arguments+=@('--json','--skip-git-repo-check','--output-schema',$schemaPath,'--output-last-message',(Join-Path $directory "$prefix.answer.json"),'-')
                     Write-Host "[$prefix] Starting $Model ($ReasoningEffort)"
                     $budget=[int][Math]::Ceiling([Math]::Min($TimeoutSeconds,$remaining))
-                    $run=Invoke-BenchmarkWorker $CodexPath $arguments $workspace $prompt (Join-Path $directory "$prefix.jsonl") (Join-Path $directory "$prefix.stderr.txt") $budget $environment.gitEnvironment
+                    $run=Invoke-BenchmarkWorker $CodexPath $arguments $workspace $prompt (Join-Path $directory "$prefix.jsonl") (Join-Path $directory "$prefix.stderr.txt") $budget $environment.processEnvironment
                     $run.number=$number;$run.answerPath="$prefix.answer.json";$run.promptPath="$prefix.prompt.txt";$run.transcript="$prefix.jsonl";$run.answerDiagnostics=@();$run.checks=@()
                     $conversation.turns+=$run
-                    $forbidden=@($directory,(Split-Path $ScenarioPath),'private-scenarios.json','report.json','report.md')
+                    $forbidden=@($directory,$homePath,(Split-Path $ScenarioPath),'private-scenarios.json','report.json','report.md')
                     $forbidden+=@($report.conversations | Where-Object workspace -ne $workspace | ForEach-Object workspace)
                     $forbidden+=@($conditions.Values.workspace | Where-Object { $_ -ne $environment.workspace })
-                    if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,'SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','unity-serialized-context') }
+                    if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,$dependency.path,'unity.exe','SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','invoke-unity-vcs-diff','invoke-unity-change-summary','unity-serialized-context') }
+                    $run.auditPaths=$forbidden
                     $previous=if ($i -gt 0) { $conversation.turns[$i-1].telemetry } else { $null }
-                    $run.telemetry=Get-WorkflowBenchmarkTelemetry (Join-Path $directory $run.transcript) $forbidden $workspace $previous
+                    $run.telemetry=Get-WorkflowBenchmarkTelemetry (Join-Path $directory $run.transcript) $forbidden $workspace $previous -ForbidUnityCli:($condition -eq 'baseline')
                     if ($run.telemetry.telemetryFailed) { $run.error=$run.telemetry.telemetryError }
                     $run.status=if ($run.executionStatus -ne 'completed') { $run.executionStatus } elseif ($run.telemetry.violations.Count) { 'invalid' } elseif ($run.telemetry.telemetryFailed) { 'executionFailure' } else { 'completed' }
                     if ($conversationWatch.Elapsed.TotalSeconds -gt $ConversationTimeoutSeconds) { $run.status='timeout';$run.error='Conversation deadline exceeded.' }
@@ -147,28 +203,21 @@ try {
                         } catch { $run.status='executionFailure';$run.error=$_.Exception.Message }
                     }
                     $gradingWatch=[Diagnostics.Stopwatch]::StartNew()
-                    $answer=$null
-                    try { $answer=Get-Content -LiteralPath (Join-Path $directory $run.answerPath) -Raw | ConvertFrom-Json -AsHashtable } catch { }
-                    $evaluation=Get-WorkflowBenchmarkEvaluation $turn $answer
-                    $run.answerGrade=$evaluation.status;$run.answerDiagnostics=$evaluation.diagnostics;$run.checks=$evaluation.checks
-                    if ($run.status -eq 'completed') {
-                        $run.status=$evaluation.status
-                        if ($null -eq $answer -or -not (Test-Json -Json (ConvertTo-Json -InputObject $answer -Depth 90) -Schema (ConvertTo-Json -InputObject $turn.responseSchema -Depth 90) -ErrorAction SilentlyContinue)) {
-                            $run.status='incomplete';$run.error='Answer does not match the public response schema.'
-                            $run.answerDiagnostics+=@{checkId='responseSchema';pointer='/';reason='invalidAnswerShape';required=$true;expected=$turn.responseSchema;actual=$answer}
-                            if ($evaluation.status -eq 'incorrect') { $run.status='incorrect' }
-                        }
-                    }
+                    Set-WorkflowBenchmarkTurnGrade $run $turn (Join-Path $directory $run.answerPath)
                     $report.gradingMs+=$gradingWatch.ElapsedMilliseconds
                     Write-Host "[$prefix] $($run.status), $($run.elapsedMs) ms"
                     Write-WorkflowBenchmarkReport $directory $report
                     if ($run.status -in @('timeout','executionFailure','invalid')) { $conversation.status=$run.status;break }
                 }
                 if ($conversation.status -eq 'running') {
-                    $statuses=@($conversation.turns | ForEach-Object status)
-                    $conversation.status=if ($statuses -contains 'incorrect') { 'incorrect' } elseif ($statuses -contains 'incomplete') { 'incomplete' } elseif ($statuses -contains 'needsReview') { 'needsReview' } else { 'correct' }
+                    $conversation.status=Get-WorkflowBenchmarkConversationStatus $conversation.turns
                 }
-                if ((Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot)) -cne $fingerprint) {
+                $copyChanged=$false
+                if ($condition -eq 'skill') {
+                    try { $copyChanged=-not (Test-WorkflowBenchmarkEqual (Get-WorkflowBenchmarkPayload $environment.skillPath) $expectedPayload) }
+                    catch { $copyChanged=$true }
+                }
+                if ($copyChanged -or (Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot)) -cne $fingerprint -or (Get-BenchmarkHash $dependency.path) -cne $dependency.sha256) {
                     foreach ($affected in $pair) { $affected.status='invalid';$affected.error='Inputs changed during the pair.' }
                     throw 'Inputs changed; affected pair invalidated and batch stopped without restoring files.'
                 }
