@@ -4,13 +4,16 @@
 <#
 .SYNOPSIS
 Installs the portable skill and, optionally, its Unity project exporter.
+.DESCRIPTION
+Run without arguments in a terminal to select skills, clients, and setup options.
+Supply -Name and -Provider to use the flag-based installer.
 .PARAMETER InstallUnityPipeline
 Installs the optional Unity Pipeline package. The installer suppresses Unity CLI's companion-skill updates when --no-skill is available. Other CLI versions may install or update the unity-pipeline skill in agent clients.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [Parameter(Mandatory = $true)][ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')][string]$Name,
-    [Parameter(Mandatory = $true)][ValidateSet('Codex','Claude','Gemini','Copilot','Cursor','OpenCode','Agents','All')][string]$Provider,
+    [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')][string]$Name,
+    [ValidateSet('Codex','Claude','Gemini','Copilot','Cursor','OpenCode','Agents','All')][string]$Provider,
     [ValidateSet('User','Workspace')][string]$Scope = 'User',
     [string]$RepoRoot,
     [switch]$Force,
@@ -30,29 +33,26 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'agent-skill-installation.psm1') -Force
 
+$repositoryRoot = ConvertTo-AgentFullPath (Join-Path $PSScriptRoot '..')
+if ($PSBoundParameters.Count -eq 0) {
+    if ([Console]::IsInputRedirected -or $Host.Name -ne 'ConsoleHost') {
+        throw 'The menu needs an interactive terminal. For unattended installation, pass -Name and -Provider.'
+    }
+    . (Join-Path $PSScriptRoot 'agent-skill-installation-menu.ps1')
+    Show-SkillInstallationMenu -InstallerPath $PSCommandPath -RepositoryRoot $repositoryRoot -ReadLine {
+        try { $Host.UI.ReadLine() }
+        catch { throw 'The menu needs an interactive terminal. For unattended installation, pass -Name and -Provider.' }
+    }
+    return
+}
+if (-not $Name -or -not $Provider) { throw 'Supply both -Name and -Provider, or run without arguments in an interactive terminal.' }
+
 function FullPath([string]$Path) { (ConvertTo-AgentFullPath $Path) }
 function IsUnityRoot([string]$Path) {
     $required = @('Assets','ProjectSettings')
     if (-not $AllowLegacyProjectRoot) { $required += 'Packages' }
     foreach ($name in $required) { if (-not (Test-Path -LiteralPath (Join-Path $Path $name) -PathType Container)) { return $false } }
     return $true
-}
-function Get-SkillSource([string]$SkillName) {
-    $repo = FullPath (Join-Path $PSScriptRoot '..')
-    $matches = @(Get-ChildItem -LiteralPath (Join-Path $repo 'plugins') -Directory | ForEach-Object {
-        $candidate = Join-Path $_.FullName "skills/$SkillName"
-        if (Test-Path -LiteralPath (Join-Path $candidate 'SKILL.md') -PathType Leaf) { $candidate }
-    })
-    if ($matches.Count -eq 0) { throw "No published skill named '$SkillName' was found under plugins/*/skills/." }
-    if ($matches.Count -gt 1) { throw "More than one published skill is named '$SkillName'; installation is ambiguous." }
-    $source = FullPath $matches[0]; $pluginRoot = Split-Path (Split-Path $source -Parent) -Parent
-    $manifestPath = Join-Path $pluginRoot '.codex-plugin/plugin.json'
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "The skill's source plugin has no manifest: $pluginRoot" }
-    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-    [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
-}
-function Get-SkillsRoot([string]$ProviderName,[string]$InstallScope,[string]$Workspace) {
-    return Get-AgentSkillsRoot -Provider $ProviderName -Scope $InstallScope -Workspace $Workspace
 }
 function Get-Relative([string]$Base,[string]$Path) { [IO.Path]::GetRelativePath($Base,$Path).Replace('\','/') }
 function Get-WorkspaceExclude([string]$Workspace) {
@@ -114,7 +114,7 @@ function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOv
         $relative = Get-Relative $Source $file.FullName; $target = Get-AgentContainedPath $Destination $relative
         if (Test-Path -LiteralPath $target -PathType Container) { throw "The destination is a directory, not a skill file: $target" }
         if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
-            $same = (Get-FileHash $file.FullName -Algorithm SHA256).Hash -eq (Get-FileHash $target -Algorithm SHA256).Hash
+            $same = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
             if (-not $same) { throw "$target has local changes. Re-run with -Force only if you intend to replace them." }
         }
     }
@@ -122,7 +122,7 @@ function Test-SkillPreflight([string]$Source,[string]$Destination,[bool]$AllowOv
         foreach ($entry in @($old.managedFiles)) {
             $target = Get-AgentContainedPath $Destination ([string]$entry.path)
             if ((Test-Path -LiteralPath $target -PathType Leaf) -and -not $AllowOverwrite) {
-                $actual = (Get-FileHash $target -Algorithm SHA256).Hash
+                $actual = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
                 if ([string]$entry.sha256 -ne $actual -and -not (Get-SourceFiles $Source | Where-Object { (Get-AgentPathComparer).Equals((Get-Relative $Source $_.FullName), [string]$entry.path) })) {
                     throw "$target has local changes and is obsolete. Re-run with -Force only if you intend to remove it."
                 }
@@ -137,8 +137,8 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
     foreach ($file in Get-SourceFiles $Source) {
         $relative = Get-Relative $Source $file.FullName; $target = Get-AgentContainedPath $Destination $relative
         New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
-        if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash $file.FullName).Hash -ne (Get-FileHash $target).Hash) { Copy-Item -LiteralPath $file.FullName -Destination $target -Force }
-        $managed += [pscustomobject]@{ path=$relative.Replace('\','/'); sha256=(Get-FileHash $target -Algorithm SHA256).Hash }
+        if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) { Copy-Item -LiteralPath $file.FullName -Destination $target -Force }
+        $managed += [pscustomobject]@{ path=$relative.Replace('\','/'); sha256=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash }
     }
     $old = $null
     $oldMetadataPath = Join-Path $Destination '.agent-skill-installation.json'
@@ -148,7 +148,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
         foreach ($entry in @($old.managedFiles)) {
             if ($newPaths.Contains([string]$entry.path)) { continue }
             $obsolete = Get-AgentContainedPath $Destination ([string]$entry.path)
-            if ((Test-Path -LiteralPath $obsolete -PathType Leaf) -and ($Force -or (Get-FileHash $obsolete -Algorithm SHA256).Hash -eq [string]$entry.sha256)) {
+            if ((Test-Path -LiteralPath $obsolete -PathType Leaf) -and ($Force -or (Get-FileHash -LiteralPath $obsolete -Algorithm SHA256).Hash -eq [string]$entry.sha256)) {
                 if ($PSCmdlet.ShouldProcess($obsolete,'Remove obsolete managed skill file')) { Remove-Item -LiteralPath $obsolete -Force }
             }
         }
@@ -203,7 +203,7 @@ if($ReplaceUnityCli -and -not $InstallUnityCli){throw '-ReplaceUnityCli requires
 if ($InstallUnityPipeline -or $ReplaceUnityPipeline -or $PSBoundParameters.ContainsKey('UnityPipelineVersion')) {
     if ($Name -ne 'unity-scene-context' -or -not $SetupProject) { throw 'Pipeline options require -Name unity-scene-context and -SetupProject.' }
 }
-$package=Get-SkillSource $Name
+$package=Get-AgentSkillSource -RepositoryRoot $repositoryRoot -SkillName $Name
 if ($Name -eq 'unity-scene-context') {
     Import-Module (Join-Path $package.Source 'scripts/unity-pipeline-install.psm1') -Force -DisableNameChecking
     Assert-ScenePipelineArguments $InstallUnityPipeline $ReplaceUnityPipeline $UnityPipelineVersion ($PSBoundParameters.ContainsKey('UnityPipelineVersion'))
@@ -214,8 +214,7 @@ if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.C
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=[Collections.Hashtable]::new((Get-AgentPathComparer))
 foreach ($providerName in $providers) {
-    $installRoot = if ($Scope -eq 'Workspace') { FullPath $RepoRoot } else { ConvertTo-AgentFullPath ([Environment]::GetFolderPath('UserProfile')) }
-    $destination = Assert-AgentPathWithinRoot -Root $installRoot -Path (Join-Path (Get-SkillsRoot $providerName $Scope $RepoRoot) $Name)
+    $destination = Get-AgentSkillDestination -Name $Name -Provider $providerName -Scope $Scope -Workspace $RepoRoot
     if (-not $destinations.ContainsKey($destination)) { $destinations[$destination] = @() }
     $destinations[$destination] += $providerName
 }

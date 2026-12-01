@@ -15,7 +15,7 @@ Write-Host "PowerShell $($PSVersionTable.PSVersion) ($shell)"
 git --version
 python --version
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-$suites = @('toolchain.regression.ps1', 'installers.regression.ps1', 'uninstallers.regression.ps1', 'unity-scene-context.client.ps1',
+$suites = @('toolchain.regression.ps1', 'installers.regression.ps1', 'installer-menu.regression.ps1', 'uninstallers.regression.ps1', 'unity-scene-context.client.ps1',
     'unity-serialized-context.ps1', 'unity-review-context.ps1', 'unity-dependency-free.ps1', 'unity-vcs-diff.ps1', 'unity-cli-support.ps1', 'unity-pipeline-installer.ps1')
 $failed = @()
 $suites += 'unity-portability.ps1'

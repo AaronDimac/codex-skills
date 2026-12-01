@@ -22,7 +22,13 @@ Use the [installation route comparison](docs/installation.md#choose-an-installat
 
 ### Terminal installation
 
-Follow [Install a portable skill](docs/installation.md#install-a-portable-skill) for user or workspace commands and [provider destinations](docs/installation.md#provider-destinations).
+From the root of a source checkout, open the installation menu:
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1
+```
+
+Choose skills, clients, and scopes, then review the destinations before installing. See the [terminal walkthrough](docs/installation.md#install-a-portable-skill) and [scripted examples](docs/installation.md#install-with-command-line-flags).
 
 ### Install through the Codex marketplace
 

@@ -73,6 +73,14 @@ Two paths have different purposes:
 
 Replace the absolute-path placeholders with your own paths, for example `/home/me/my-game` on Linux or `/Users/me/my-game` on macOS. Run multiline examples in PowerShell on every platform. A legacy project without `Packages` requires the explicit `-AllowLegacyProjectRoot` override.
 
+### Terminal menu
+
+1. Open the [terminal installer](../../docs/installation.md#install-a-portable-skill) and select **unity-scene-context**. Choose your clients and scope. For **Workspace**, enter the repository where those clients should find the skill.
+2. Review the detected Unity CLI or supply its executable path. On Windows, you can request installation of the version specified in the skill's dependency contract. Replacing a Unity CLI already installed in the user-profile destination requires approval. On macOS and Linux, install the Unity CLI separately if you want to use it.
+3. Choose **Install skill only** for saved inspection or **Install the live Editor exporter** for live queries. For the exporter, enter the Unity project folder that contains `Assets`, `Packages`, and `ProjectSettings`. This folder may be inside the workspace you selected earlier.
+4. For an eligible Unity 6+ project with a compatible CLI or a planned CLI install, the menu offers Pipeline setup. Choose the latest or enter an exact version. The menu keeps an existing dependency by default and asks for approval before replacing it. See [Optional Unity CLI and Pipeline](#optional-unity-cli-and-pipeline) for the effects on packages and agent clients.
+5. Review and apply the batch. Start a new client session and, for live queries, follow [Verify and use](#verify-and-use) to check Editor activation.
+
 ### Codex marketplace plus project setup
 
 Follow the [marketplace installation instructions](../../docs/installation.md#install-through-the-codex-marketplace), then install the exporter from this checkout:
