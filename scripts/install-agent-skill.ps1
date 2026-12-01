@@ -1,8 +1,11 @@
 #requires -Version 7.6
 #requires -PSEdition Core
-<##
+
+<#
 .SYNOPSIS
 Installs the portable skill and, optionally, its Unity project exporter.
+.PARAMETER InstallUnityPipeline
+Installs the optional Unity Pipeline package. The installer suppresses Unity CLI's companion-skill updates when --no-skill is available. Other CLI versions may install or update the unity-pipeline skill in agent clients.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -206,7 +209,7 @@ if ($Name -eq 'unity-scene-context') {
     Assert-ScenePipelineArguments $InstallUnityPipeline $ReplaceUnityPipeline $UnityPipelineVersion ($PSBoundParameters.ContainsKey('UnityPipelineVersion'))
 }
 $script:unityCliState=Get-UnityCliState $package
-if($script:unityCliState -and $script:unityCliState.Classification -eq 'newerUntested'){Write-Warning 'Unity CLI is newer than tested releases. Declared operations will be probed and responses validated at runtime; installation does not validate responses.'}
+if($script:unityCliState -and $script:unityCliState.Classification -eq 'newerUntested'){Write-Warning 'This Unity CLI version is untested. Declared operations will be probed and responses validated at runtime. Installation does not validate responses.'}
 if (($PSBoundParameters.ContainsKey('UnityProjectRoot') -or $PSBoundParameters.ContainsKey('StartPath') -or $PSBoundParameters.ContainsKey('SearchDepth') -or $PSBoundParameters.ContainsKey('WaitForReadySeconds') -or $PSBoundParameters.ContainsKey('AllowLegacyProjectRoot')) -and -not $SetupProject) { throw 'UnityProjectRoot, StartPath, SearchDepth, WaitForReadySeconds, and AllowLegacyProjectRoot require -SetupProject.' }
 if ($UnityProjectRoot -and $StartPath) { throw 'UnityProjectRoot and StartPath are mutually exclusive.' }
 $providers=if($Provider -eq 'All'){@('Agents','Claude')}else{@($Provider)}; $destinations=[Collections.Hashtable]::new((Get-AgentPathComparer))
@@ -238,7 +241,9 @@ if($SetupProject){
 if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
 foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
 if($SetupProject -and -not $WhatIfPreference){
-    if($PSCmdlet.ShouldProcess($project,'Install Unity Scene Context exporter')){
+    $action = 'Install Unity Scene Context exporter'
+    if ($InstallUnityPipeline) { $action += ' with optional Pipeline setup. Unity CLI may install or update the unity-pipeline skill in agent clients if it lacks the --no-skill option.' }
+    if($PSCmdlet.ShouldProcess($project,$action)){
         $projectArguments=@('-UnityProjectRoot',$project,'-WaitForReadySeconds',$WaitForReadySeconds) + $pipelineForward
         if($Force){$projectArguments += '-Force'}
         if($AllowLegacyProjectRoot){$projectArguments += '-AllowLegacyProjectRoot'}

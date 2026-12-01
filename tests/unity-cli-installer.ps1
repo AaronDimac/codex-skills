@@ -29,7 +29,7 @@ public static class FakeUnityVersion {
     Assert-True ($calls.Count -eq 1 -and $calls[0] -eq '--version') 'Provider All must check the CLI dependency once, not once per installed copy'
     foreach($metadataPath in Get-ChildItem -LiteralPath $workspace -Filter '.agent-skill-installation.json' -File -Recurse -Force){
         $metadata=Get-Content -Raw -LiteralPath $metadataPath.FullName|ConvertFrom-Json
-        Assert-True ($metadata.unityCliRequiredVersion -eq '1.0.0-beta.13' -and $metadata.unityCliDetectedVersion -eq '1.0.0-beta.9') 'Installation metadata must record required and detected CLI versions'
+        Assert-True ($metadata.unityCliRequiredVersion -eq '1.1.0' -and $metadata.unityCliDetectedVersion -eq '1.0.0-beta.9') 'Installation metadata must record required and detected CLI versions'
     }
 
     $installedSkill=Join-Path $workspace '.agents\skills\unity-scene-context\SKILL.md'
@@ -48,20 +48,20 @@ public static class FakeUnityVersion {
     Assert-True (-not (($retainedWarnings|Out-String) -match 'recommends Unity CLI')) 'Compatible beta.9 must be retained even with InstallUnityCli'
     $replace=Join-Path $testRoot 'replace';New-Item -ItemType Directory -Path $replace|Out-Null
     $replaceWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $replace -UnityCliPath $fakeCli -InstallUnityCli -ReplaceUnityCli -WhatIf -WarningVariable replaceWarnings|Out-Null
-    Assert-True (($replaceWarnings|Out-String) -match 'recommends Unity CLI 1.0.0-beta.13') 'Explicit replacement targets beta.13'
-    $env:FAKE_UNITY_VERSION='1.0.0-beta.13';$latest=Join-Path $testRoot 'latest';New-Item -ItemType Directory -Path $latest|Out-Null
+    Assert-True (($replaceWarnings|Out-String) -match 'recommends Unity CLI 1\.1\.0') 'Explicit replacement targets 1.1.0'
+    $env:FAKE_UNITY_VERSION='1.1.0';$latest=Join-Path $testRoot 'latest';New-Item -ItemType Directory -Path $latest|Out-Null
     $latestWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $latest -UnityCliPath $fakeCli -InstallUnityCli -WarningVariable latestWarnings|Out-Null
-    Assert-True (-not (($latestWarnings|Out-String) -match 'recommends Unity CLI')) 'Tested beta.13 stays installed'
+    Assert-True (-not (($latestWarnings|Out-String) -match 'recommends Unity CLI')) 'Tested 1.1.0 stays installed'
     $env:FAKE_UNITY_VERSION='1.0.0-beta.8';Clear-Content -LiteralPath $log
     $older=Join-Path $testRoot 'older';New-Item -ItemType Directory -Path $older|Out-Null
     $warnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $older -UnityCliPath $fakeCli -WarningVariable warnings | Out-Null
-    Assert-True (($warnings|Out-String) -match 'recommends Unity CLI 1.0.0-beta.13' -and ($warnings|Out-String) -match 'installed Unity CLI is 1.0.0-beta.8') 'Older versions must produce exact actionable mismatch output'
+    Assert-True (($warnings|Out-String) -match 'recommends Unity CLI 1\.1\.0' -and ($warnings|Out-String) -match 'installed Unity CLI is 1.0.0-beta.8') 'Older versions must produce exact actionable mismatch output'
     $metadata=Get-Content -Raw -LiteralPath (Join-Path $older '.agents\skills\unity-scene-context\.agent-skill-installation.json')|ConvertFrom-Json
     Assert-True ($metadata.unityCliDetectedVersion -eq '1.0.0-beta.8') 'Core skill installation must still succeed with an incompatible CLI'
 
     $env:FAKE_UNITY_VERSION='1.0.0';$preview=Join-Path $testRoot 'preview';New-Item -ItemType Directory -Path $preview|Out-Null
     $newerWarnings=@();& $installer -Name unity-scene-context -Provider Agents -Scope Workspace -RepoRoot $preview -UnityCliPath $fakeCli -InstallUnityCli -WhatIf -WarningVariable newerWarnings | Out-Null
-    Assert-True (($newerWarnings|Out-String) -match 'newer than tested releases') 'Newer versions remain probe-eligible without replacement'
+    Assert-True (($newerWarnings|Out-String) -match 'CLI version is untested') 'Intervening versions remain probe-eligible without replacement'
     Assert-True (-not(Test-Path -LiteralPath (Join-Path $preview '.agents\skills\unity-scene-context\.agent-skill-installation.json'))) '-WhatIf must not install the CLI or skill files'
 
     $oldPath=$env:PATH

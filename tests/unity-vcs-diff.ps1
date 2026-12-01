@@ -25,6 +25,7 @@ public class AdapterFixture {
   if(Array.IndexOf(args,"--version")>=0){Console.Write(Environment.GetEnvironmentVariable("ADAPTER_VERSION"));return 0;}
   if(Array.IndexOf(args,"--help")>=0){Console.Write("Usage: unity "+args[0]+" "+args[1]+" [options] <path>\n--from <ref> --to <ref> --format <format> --non-interactive");return 0;}
   if(args.Length>0 && args[0]=="commands"){Console.Write("{\"data\":{\"commands\":[{\"name\":\"vcs\",\"subcommands\":[{\"name\":\"diff\"}]}]}}");return 0;}
+  if(!Directory.Exists(Path.Combine(Environment.CurrentDirectory,".git","objects")))return 8;
   string mode=Environment.GetEnvironmentVariable("ADAPTER_MODE");
   if(mode=="error")return 7;if(mode=="malformed"){Console.Write("{");return 0;}
   string aggregate=mode=="aggregate"?"true":"false";
@@ -47,7 +48,7 @@ public class AdapterFixture {
   }
  }
  $log=Get-Content -Raw -LiteralPath $env:ADAPTER_LOG
- Check ($log -match 'vcs diff --help' -and $log -match '--from [a-f0-9]{40} --to [a-f0-9]{40}') 'Discovery and synthetic snapshot endpoints'
+ Check ($log -match 'vcs diff --help' -and $log -match '--from [a-f0-9]{40} --to [a-f0-9]{40}.*unity-scene-context-git-[a-f0-9]+[\\/]\.git[\\/]objects') 'Discovery and snapshot comparison in a separate Git repository'
  $env:ADAPTER_VERSION='1.0.0-beta.8';$data=(& $helper -UnityProjectRoot $root -AssetPath Assets/Test.asset -UnityCliPath $exe)|ConvertFrom-Json
  Check ($data.provider -eq 'offline-exact' -and $data.warnings -match 'Unsupported') 'Untested versions stay offline'
  $data=(& $helper -UnityProjectRoot $root -AssetPath Assets/Test.asset -UnityCliPath (Join-Path $root 'missing.exe'))|ConvertFrom-Json

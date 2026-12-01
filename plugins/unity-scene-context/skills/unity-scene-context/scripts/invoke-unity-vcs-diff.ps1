@@ -11,7 +11,7 @@ param(
  [ValidateRange(1,10000)][int]$MaxValueCharacters=1000,
  [ValidateRange(2048,1048576)][int]$MaxOutputBytes=16384,
  [ValidateRange(0,1)][double]$NumericTolerance=0,
- [switch]$IncludeImpactSummary,[string]$UnityCliPath,
+ [switch]$IncludeImpactSummary,[switch]$ResolveReferences,[string]$UnityCliPath,
  [string]$QueryJson,[string]$QueryJsonPath,
  [ValidateRange(1,67108864)][int]$MaxInputBytes=67108864,
  [ValidateRange(1,64)][int]$MaxDepth=64,
@@ -41,6 +41,13 @@ try {
  if($attribution.Used){$result.provider='unity-cli+serialized';foreach($group in $result.groups){$key=$group.object.classId+':'+$group.object.fileID;if($attribution.Labels.ContainsKey($key)){$label=$attribution.Labels[$key];$group.confidence=$label.confidence;if($label.hierarchyPath){$group.objectPath=$label.hierarchyPath}}}}
  if($renamed.Count){$result.previousAssetPath=$renamed[0].previousPath}
  $result.truncation.cliValueTruncations=$attribution.Truncations
+ if ($ResolveReferences) {
+     $properties = @($result.groups.properties)
+     $oldTargets = Get-ReviewReferenceTargets $ctx $cli @($properties.before) $before.Identity 'baseline'
+     $newTargets = Get-ReviewReferenceTargets $ctx $cli @($properties.after) $after.Identity 'candidate'
+     $result.referenceTargets = @($oldTargets.items) + @($newTargets.items)
+     $result.omissions.referenceTargets = $oldTargets.omitted + $newTargets.omitted
+ }
  if($IncludeImpactSummary){$categories=@{};foreach($g in $result.groups){foreach($p in $g.properties){$category=if($g.component -in @('Transform','RectTransform')){'transforms'}elseif($p.property -match 'PersistentCalls'){'unityEvents'}elseif($p.before.state -eq 'reference' -or $p.after.state -eq 'reference'){'references'}elseif($g.component -match 'Collider'){'colliders'}elseif($p.property -eq 'm_IsActive'){'activeState'}else{'serializedProperties'};if(-not $categories.ContainsKey($category)){$categories[$category]=0};$categories[$category]++}};$result.impactSummary=[ordered]@{coverage=$result.coverage;categories=@($categories.GetEnumerator()|Sort-Object Key|ForEach-Object{[ordered]@{category=$_.Key;changeCount=$_.Value}})}}
  Write-SerializedResult $result $MaxOutputBytes
 }catch{

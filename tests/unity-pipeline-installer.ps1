@@ -49,6 +49,9 @@ class PipelineFixture {
   if (args.Length == 1 && args[0] == "--version") { Console.Write(Environment.GetEnvironmentVariable("PIPELINE_FIXTURE_VERSION") ?? "1.0.0-beta.13"); return 0; }
   if (Array.IndexOf(args, "--help") >= 0) {
    if (mode == "missingHelp") { Console.Write("Usage: unity pipeline install [options]\n--project-path <path>\n"); return 0; }
+   if (mode == "stable" || mode == "unsupportedEditor") {
+    Console.Write("Usage: unity pipeline install [options]\n--project-path <path> --force --version <version> --format <format> --non-interactive\n  --no-skill  Skip companion skill setup\n"); return 0;
+   }
    Console.Write("Usage: unity pipeline install [options]\n--project-path <path> --force --package-version <version> --format <format> --non-interactive\n"); return 0;
   }
   if (mode == "timeout" || mode == "overflow") {
@@ -57,12 +60,13 @@ class PipelineFixture {
    Thread.Sleep(30000); return 0;
   }
   if (mode == "fail") { Console.Write("{\"success\":false,\"errors\":[{\"code\":\"NETWORK_ERROR\"}]}"); return 7; }
+  if (mode == "unsupportedEditor") { Console.Write("{\"success\":false,\"errors\":[{\"code\":\"PIPELINE_EDITOR_UNSUPPORTED\"}]}"); return 6; }
   if (mode == "badjson") { Console.Write("not JSON"); return 0; }
   if (mode == "contradictory") { Console.Write("{\"success\":true,\"errors\":[{\"code\":\"ERROR\"}]}"); return 0; }
   if (mode == "missingSuccess") { Console.Write("{\"data\":{}}"); return 0; }
   if (mode == "nochange") { Console.Write("{\"success\":true}"); return 0; }
   string path = args[Array.IndexOf(args, "--project-path") + 1];
-  int versionIndex = Array.IndexOf(args, "--package-version");
+  int versionIndex = Array.IndexOf(args, mode == "stable" ? "--version" : "--package-version");
   string version = versionIndex >= 0 ? args[versionIndex + 1] : "0.9.0-exp.1";
   string manifest = Path.Combine(path, "Packages", "manifest.json");
   string text = File.ReadAllText(manifest);
@@ -85,6 +89,20 @@ class PipelineFixture {
     $project = New-Project 'missing install flags'
     Run-Project $project @('-InstallUnityPipeline') | Out-Null
     Check ((Read-Metadata $project).pipeline.state -eq 'failed' -and @((Get-Calls) | Where-Object { $_ -match '^pipeline\|install\|--project-path' }).Count -eq 0) 'Missing CLI flags prevent mutation and preserve core setup'
+    $env:PIPELINE_FIXTURE_MODE = 'success'
+    $env:PIPELINE_FIXTURE_VERSION = '1.0.0-beta.13'
+
+    $env:PIPELINE_FIXTURE_VERSION = '1.1.0'
+    $env:PIPELINE_FIXTURE_MODE = 'stable'
+    $project = New-Project 'stable exact package'
+    Run-Project $project @('-InstallUnityPipeline', '-UnityPipelineVersion', '1.0.1') | Out-Null
+    Check ((Read-Metadata $project).pipeline.observedDependency -eq '1.0.1' -and @(Get-Calls)[-1] -match '\|--version\|1\.0\.1\|--no-skill$') 'Stable CLI installs an exact package without modifying agent skills'
+    $env:PIPELINE_FIXTURE_MODE = 'unsupportedEditor'
+    $project = New-Project 'unsupported stable editor'
+    $before = (Get-FileHash "$project/Packages/manifest.json").Hash
+    Run-Project $project @('-InstallUnityPipeline', '-UnityPipelineVersion', '1.0.1') | Out-Null
+    $pipeline = (Read-Metadata $project).pipeline
+    Check ($pipeline.state -eq 'failed' -and $pipeline.message -match '6000\.5\.3f1' -and (Get-FileHash "$project/Packages/manifest.json").Hash -eq $before) 'Vendor refusal keeps core installation and reports the required Editor patch'
     $env:PIPELINE_FIXTURE_MODE = 'success'
     $env:PIPELINE_FIXTURE_VERSION = '1.0.0-beta.13'
 

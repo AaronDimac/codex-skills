@@ -39,8 +39,8 @@ function Invoke-LocalProcess {
         return [pscustomobject]@{ExitCode=$process.ExitCode;Bytes=$stream.ToArray();Text=[Text.Encoding]::UTF8.GetString($stream.ToArray());Error=if($stderr.Length -gt 200){$stderr.Substring(0,200)}else{$stderr}}
     } finally {if($stream){$stream.Dispose()};$process.Dispose()}
 }
-function Invoke-ContextGit {param($Context,[string[]]$Arguments,[hashtable]$Environment=@{},[byte[]]$InputBytes,[switch]$AllowFailure)
-    $run=Invoke-LocalProcess $Context.Git $Arguments $Context.Project $Environment $InputBytes
+function Invoke-ContextGit {param($Context,[string[]]$Arguments,[hashtable]$Environment=@{},[byte[]]$InputBytes,[switch]$AllowFailure,[int]$MaxBytes=67108864)
+    $run=Invoke-LocalProcess $Context.Git $Arguments $Context.Project $Environment $InputBytes $MaxBytes
     if($run.ExitCode -ne 0 -and -not $AllowFailure){throw "Git operation failed ($($run.ExitCode)): $($run.Error)"};return $run
 }
 function New-SerializedContext {param([string]$UnityProjectRoot,[string]$AssetPath,[switch]$RequireGit)
@@ -92,7 +92,10 @@ function Write-SerializedResult {param($Result,[int]$MaxOutputBytes=16384)
     if($Result.omissions.Contains('values')){$Result.omissions.values=$lost}
     if($lost -and $Result.coverage -eq 'complete'){$Result.coverage='partial'}
     while($true){if($Result.Contains('truncation')){$Result.truncation.omittedGroups=$Result.omissions.groups;$Result.truncation.omittedProperties=$Result.omissions.properties};if($Result.Contains('impactSummary')){$Result.impactSummary.coverage=$Result.coverage};$json=ConvertTo-Json -InputObject $Result -Depth 90 -Compress;$size=[Text.Encoding]::UTF8.GetByteCount($json);if($size -le $MaxOutputBytes){return $json}
-        if($Result.Contains('groups') -and @($Result.groups).Count -gt 0){$groups=@($Result.groups);$last=$groups[-1];if($last.properties -and @($last.properties).Count -gt 1){$last.properties=@($last.properties|Select-Object -SkipLast 1);$Result.omissions.properties++;if($last.Contains('omittedProperties')){$last.omittedProperties++}}else{$Result.omissions.groups++;if($last.properties){$Result.omissions.properties+=@($last.properties).Count};$Result.groups=@($groups|Select-Object -SkipLast 1)}}
+        if($Result.referenceTargets.Count){$Result.referenceTargets=@($Result.referenceTargets|Select-Object -SkipLast 1);$Result.omissions.referenceTargets++}
+        elseif($Result.branchReview.items.Count){$Result.branchReview.items=@($Result.branchReview.items|Select-Object -SkipLast 1);$Result.branchReview.omittedItems++}
+        elseif($Result.affected.paths.Count){$Result.affected.paths=@($Result.affected.paths|Select-Object -SkipLast 1);$Result.affected.omittedPaths++}
+        elseif($Result.Contains('groups') -and @($Result.groups).Count -gt 0){$groups=@($Result.groups);$last=$groups[-1];if($last.properties -and @($last.properties).Count -gt 1){$last.properties=@($last.properties|Select-Object -SkipLast 1);$Result.omissions.properties++;if($last.Contains('omittedProperties')){$last.omittedProperties++}}else{$Result.omissions.groups++;if($last.properties){$Result.omissions.properties+=@($last.properties).Count};$Result.groups=@($groups|Select-Object -SkipLast 1)}}
         elseif($Result.Contains('files') -and @($Result.files).Count -gt 0){$Result.files=@($Result.files|Select-Object -SkipLast 1);$Result.omissions.files++}
         elseif(@($Result.warnings).Count -gt 0){$Result.warnings=@($Result.warnings|Select-Object -SkipLast 1);$Result['omittedWarnings']=1+[int]$Result.omittedWarnings}
         elseif($Result.counts -is [array] -and $Result.counts.Count -gt 0){$Result.counts=@($Result.counts|Select-Object -SkipLast 1);$Result.omissions['classes']=1+[int]$Result.omissions.classes}
@@ -247,18 +250,21 @@ function Get-SerializedCli {param($Context,[string]$UnityCliPath)
 function Get-CliSnapshotDiff {param($Context,$Before,$After,$Cli)
     $r=[pscustomobject]@{Used=$false;Matches=@{};Labels=@{};Warnings=@();Truncations=0}
     if(-not $Cli.Path -or -not $Cli.Operations['diff'] -or -not $Before.Document.Complete -or -not $After.Document.Complete){return $r}
-    $temp=Join-Path ([IO.Path]::GetTempPath()) ('unity-scene-context-git-objects-'+[Guid]::NewGuid().ToString('N'))
+    $temp=Join-Path ([IO.Path]::GetTempPath()) ('unity-scene-context-git-'+[Guid]::NewGuid().ToString('N'))
     try{
         [void](New-Item -ItemType Directory -Path $temp)
-        $common=(Invoke-ContextGit $Context @('rev-parse','--path-format=absolute','--git-common-dir')).Text.Trim()
-        $envs=@{GIT_OBJECT_DIRECTORY=$temp;GIT_ALTERNATE_OBJECT_DIRECTORIES=(Join-Path $common 'objects');GIT_INDEX_FILE=(Join-Path $temp 'index');GIT_AUTHOR_NAME='Unity Context';GIT_AUTHOR_EMAIL='context@invalid';GIT_COMMITTER_NAME='Unity Context';GIT_COMMITTER_EMAIL='context@invalid'}
+        # CLI 1.1 ignores Git's alternate object location when resolving revisions.
+        $gitDir=Join-Path $temp '.git'
+        $snapshotContext=@{Git=$Context.Git;Project=$temp}
+        $envs=@{GIT_DIR=$gitDir;GIT_COMMON_DIR=$gitDir;GIT_WORK_TREE=$temp;GIT_OBJECT_DIRECTORY=(Join-Path $gitDir 'objects');GIT_ALTERNATE_OBJECT_DIRECTORIES='';GIT_INDEX_FILE=(Join-Path $gitDir 'index');GIT_AUTHOR_NAME='Unity Context';GIT_AUTHOR_EMAIL='context@invalid';GIT_COMMITTER_NAME='Unity Context';GIT_COMMITTER_EMAIL='context@invalid'}
+        [void](Invoke-ContextGit $snapshotContext @('init','--quiet','--template=','--object-format=sha1') $envs)
         $commits=@()
         foreach($snapshot in @($Before,$After)){
-            [void](Invoke-ContextGit $Context @('read-tree','--empty') $envs)
-            if($null -ne $snapshot.Bytes){$blob=(Invoke-ContextGit $Context @('hash-object','-w','--stdin') $envs $snapshot.Bytes).Text.Trim();[void](Invoke-ContextGit $Context @('update-index','--add','--cacheinfo','100644',$blob,$Context.RepoPath) $envs)}
-            $tree=(Invoke-ContextGit $Context @('write-tree') $envs).Text.Trim();$commits+=,(Invoke-ContextGit $Context @('commit-tree',$tree) $envs ([Text.Encoding]::UTF8.GetBytes("context snapshot`n"))).Text.Trim()
+            [void](Invoke-ContextGit $snapshotContext @('read-tree','--empty') $envs)
+            if($null -ne $snapshot.Bytes){$blob=(Invoke-ContextGit $snapshotContext @('hash-object','-w','--stdin') $envs $snapshot.Bytes).Text.Trim();[void](Invoke-ContextGit $snapshotContext @('update-index','--add','--cacheinfo','100644',$blob,$Context.Asset) $envs)}
+            $tree=(Invoke-ContextGit $snapshotContext @('write-tree') $envs).Text.Trim();$commits+=,(Invoke-ContextGit $snapshotContext @('commit-tree',$tree) $envs ([Text.Encoding]::UTF8.GetBytes("context snapshot`n"))).Text.Trim()
         }
-        $run=Invoke-SceneCliProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $Context.Project -Environment $envs -TimeoutMilliseconds 30000 -MaxBytes 67108864
+        $run=Invoke-SceneCliProcess $Cli.Path @('vcs','diff',$Context.Asset,'--from',$commits[0],'--to',$commits[1],'--format','json','--non-interactive') $temp -Environment $envs -TimeoutMilliseconds 30000 -MaxBytes 67108864
         $data=Read-SceneCliEnvelope $run $Cli 'diff';Assert-SceneCliVcsData $data 'diff';$Cli.OperationStates['diff']='validated'
         foreach($change in @($data.changes)){
             if(-not $change.object){continue};$key=[string]$change.object.classId+':'+[string]$change.object.anchor
@@ -313,4 +319,5 @@ function Add-CliConflictContext {param($Context,$Cli,$Result)
     }catch{if($Cli.OperationStates[$op] -ne 'failed'){$Cli.OperationStates[$op]='incompatible'};$Result.warnings+='CLI conflict context unavailable or incompatible; exact Git stages used. '+$_.Exception.Message}
     $Result.warnings+=@($Cli.Warnings | Select-Object -Skip $warningCount);$Result.cliNotifications=$Cli.Notifications
 }
+. (Join-Path $PSScriptRoot 'unity-review-context.ps1')
 Export-ModuleMember -Function *

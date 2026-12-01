@@ -2,6 +2,8 @@
 
 Write, improve, review, audit, and maintain software documentation using repository evidence. The skill covers READMEs, onboarding, guides, API references, architecture explanations, comments, and docstrings. It uses Diátaxis to choose an appropriate form for substantial documentation.
 
+Across languages and frameworks, it prioritizes maintainer readability: discoverable setup, cohesive documents, clear ownership of authoritative details, purposeful repetition, and accuracy against implementation. Documentation usefulness matters more than file count.
+
 ## Installation
 
 Use an Agent Skills-compatible client with access to the repository being documented. This instruction-only skill needs no runtime helpers or project setup. Its recommended scope is **User**, so it is available across the current account's projects. The portable terminal installer requires PowerShell 7.6+; see the [shared installation guide](../../docs/installation.md) for client destinations and other installation routes.
@@ -19,7 +21,9 @@ Start a new client session in the repository you want to document and ask:
 
 > Use $documentation to update this repository's README onboarding instructions. Check the commands and prerequisites against the implementation and report what you verified.
 
-Expect targeted documentation edits and a summary of checks and limitations. For a review or audit request, expect findings with source locations and suggested corrections; a review alone does not authorize edits. The skill supports documentation work without changing application behavior.
+Expect edits within the requested scope, including restructuring when useful, and a summary of checks and limitations. Broad improvement requests can reorganize the repository's documentation; narrow requests keep restructuring within the affected topics. The skill preserves useful context, repairs navigation, and chooses steps, tables, examples, or prose to fit the information. Detailed instructions have one canonical home, with concise summaries and contextual examples where they help readers.
+
+For a review or audit request, expect findings with source locations and suggested corrections; a review alone does not authorize edits. The skill supports documentation work without changing application behavior.
 
 ## Updates and customization
 

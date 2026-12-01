@@ -1,49 +1,58 @@
 {
-  "reviewedRelease": "1.0.0-beta.13",
-  "reviewDate": "2026-10-07",
+  "reviewedRelease": "1.1.0",
+  "reviewDate": "2026-11-30",
   "officialSources": [
     {
-      "url": "https://discussions.unity.com/t/unity-cli-1-0-0-beta-13-is-rolling-out/1738551",
-      "revision": "beta.13 announcement published 2026-10-07",
-      "retrieved": "2026-10-07"
+      "url": "https://docs.unity.com/en-us/unity-cli/release-notes/2026/october",
+      "revision": "beta.14 (2026-10-21) and beta.15 (2026-10-29)",
+      "retrieved": "2026-11-30"
     },
     {
-      "url": "https://docs.unity.com/ko-kr/unity-cli/release-notes",
-      "revision": "1.0.0-beta.13 section",
-      "retrieved": "2026-10-07"
+      "url": "https://docs.unity.com/en-us/unity-cli/release-notes/2026/november",
+      "revision": "beta.16 through 1.1.0 (2026-11-25), reviewed with the changelogs embedded in 1.1.0",
+      "retrieved": "2026-11-30"
     },
     {
-      "url": "https://github.com/Unity-Technologies/skills/tree/cb1dccb8f5adffcca43a5a26993fdeb8eae59433/skills/unity-cli",
-      "revision": "cb1dccb8f5adffcca43a5a26993fdeb8eae59433",
-      "retrieved": "2026-10-07"
+      "url": "https://github.com/Unity-Technologies/skills/tree/14ec283e62c449cc889f018b864a04d683579bfa/skills/unity-cli",
+      "revision": "14ec283e62c449cc889f018b864a04d683579bfa. Embedded version-control reference checked separately with skill show.",
+      "retrieved": "2026-11-30"
     },
     {
-      "url": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.0.0-beta.13/latest.json",
-      "revision": "win32-x64 SHA-256 9a63636402d8a087e9b67621f31b15fbe0f48eba130a91bdefb88b68aa717b20; embedded unity-cli skill",
-      "retrieved": "2026-10-07"
+      "url": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.1.0/latest.json",
+      "revision": "win32-x64 SHA-256 7c744f5e1e2304a403f9138a75ef4367998876d806472d718de06275249bceab",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "url": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/install.ps1",
+      "revision": "Pinned target, empty stable channel, and UNITY_CLI_SKIP_SETUP handling",
+      "retrieved": "2026-11-30"
+    },
+    {
+      "url": "https://packages.unity.com/com.unity.pipeline",
+      "revision": "1.0.1 published 2026-11-20. Tarball SHA-1 c0af79690db1fdbc7076658c338a320f40a3b41d and SHA-256 c4f60429683149ce5290d839f6d00980cd2eb367ceba34dcd2a825e53fac9e22.",
+      "retrieved": "2026-11-30"
     }
   ],
-  "integrationDisposition": "Integrated into unity-scene-context 4.1.0, CLI contract 3; Editor schema 3.0 unchanged. Explicit installer target beta.13; existing tested versions retained. Shared regressions, both skill validators, plugin validation and diff checks passed. Persistent transport not shipped.",
+  "integrationDisposition": "Unity Scene Context 4.5.0, dependency contract 5, Editor schema 3.0. Stable CLI 1.1.0 and Pipeline 1.0.1 remain the reviewed installer targets. The CLI probe floor remains beta.13.",
   "reviewedFeatures": [
-    "STATUS_BLOCKED_BY_DIALOG and optional dialog level/title details",
-    "Documented shell NDJSON framing and manual transport benchmark",
-    "Upgrade/open/build changes outside the plugin operation allowlist"
+    "Observed breaking changes: CLI 1.1.0 does not resolve snapshot commits through the old alternate object location. Diff now runs in a standalone disposable Git repository. Grouped Editor commands omit legacy invocation labels and return direct JSON. The adapter normalizes only the two explicitly allowed console reads.",
+    "Observed installer changes: exact Pipeline pins use --version in 1.1.0 and --package-version in older versions. Setup uses --no-skill when advertised. The vendor's separate all-client skill setup is suppressed for CLI installation. The package install refusal for Unity 6000.5.0 through 6000.5.2 has an actionable Editor upgrade message.",
+    "Existing per-operation probes, exact-data fallback, output bounds, read-only diagnostics, exact project and PID readiness, and optional package setup carry forward.",
+    "Optional saved review integrates vcs guid, vcs summarize --objects, and vcs affected. Project-scoped metadata verifies GUID paths. Merge-base and source checks govern branch and impact evidence.",
+    "Other VCS commands, editor mutation and dialog answers, setup integrations, build and cloud commands, and persistent transport remain outside the integration."
   ],
   "verifiedOperations": [
-    "Isolated hash-verified beta.13 exact help/flags for all eight declared operations",
-    "Real machine command discovery and search",
-    "Real disposable VCS diff, conflicts and explain through plugin adapters",
-    "Real status with no Pipeline instances",
-    "Real shell NDJSON command discovery equivalence and timing",
-    "Fixture blocked recovery, identity, optional-field and output-budget checks",
-    "Fixture no query resubmission and fresh exporter barrier after dialog resolution",
-    "Fixture installer target, retention, customization, explicit replacement preview and WhatIf",
-    "Fixture benchmark deadlines, stream limits, correlation and process cleanup"
+    "Hash-verified Windows x64 CLI 1.1.0 passed all eight help and flag probes, real command discovery and search, and real plugin-backed diff, conflicts and explain in disposable Git fixtures. The serialized workflow suite passed 124 assertions each with CLI 1.1.0 and the hash-verified beta.13.",
+    "Verified Pipeline 1.0.1 exact installation, unchanged manifest on repetition, and resolved lockfile in a disposable Unity 6000.0.67f1 project copy. CLI 1.1.0 honored the project-scoped install with --no-skill.",
+    "Observed start and ready states, exact-project and PID readiness wait, completed compilation, fresh exporter status, grouped console status and bounded console error reads. Oversized console output was explicitly truncated.",
+    "Observed CLI 1.1.0 refuse Pipeline on a scratch Unity 6000.5.2f1 project. Installer fixtures cover the resulting error, legacy and stable package flags, stable channel overriding inherited beta, child-scoped setup suppression, and grouped console validation.",
+    "Windows CLI 1.1.0 verified batched GUID lookups, merge-base object summaries, and lower-bound affected paths in a disposable nested project. CLI 1.1.0 returned the first duplicate GUID in a probe. Snapshot metadata verification rejects ambiguous resolutions.",
+    "The opt-in review fixture passed 28 real-CLI assertions and 19 offline assertions, including wrong-source paths, malformed CLI data, output limits, and Git state preservation. The three benchmark questions passed fixture truth checks. Evidence and question sizes, including source labels, measured with o200k_base were 22,981 raw YAML tokens, 5,272 current helper tokens, and 2,836 enriched tokens. No model accuracy trial was run."
   ],
   "unverifiedLiveScenarios": [
-    "Actual beta.13 blocked-dialog response capture, including per-instance field placement and types",
-    "Connected Editor readiness waiting, console diagnostics and Editor-dependent benchmark",
-    "Actual dialog resolution followed by a live exporter barrier"
+    "Blocked-dialog responses and recovery across an actual dialog resolution with CLI 1.1.0",
+    "Live package installation and console diagnostics on other Editor versions, macOS and Linux",
+    "The official installer replacing a real user-global CLI. The installer invocation was verified with a vendor-script fixture."
   ],
-  "liveValidationLimit": "Read-only status found no Pipeline-connected Editor. No Editor was launched, Pipeline installed, or dialog created/dismissed. Dialog details use documented fields validated defensively with fixtures; they are not claimed as experimentally verified."
+  "liveValidationLimit": "Unity 6000.0.67f1 was launched only on a disposable XR-Apiary copy. Original Assets, Packages and ProjectSettings matched their pre-check hashes. The copied project logged Meta XR Audio errors during import. The final Editor reported compilationFailed false and the exporter answered its status request."
 }

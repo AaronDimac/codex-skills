@@ -5,6 +5,7 @@ param(
  [Parameter(Mandatory=$true)][string]$UnityProjectRoot,
  [ValidateSet('Auto','Index','Worktree','Revision')][string]$Source='Auto',
  [string]$FromRef='HEAD',[string]$ToRef,[string[]]$AssetPaths,
+ [switch]$BranchReview,[switch]$IncludeAffected,[string]$UnityCliPath,
  [ValidateRange(1,500)][int]$MaxFiles=50,
  [ValidateRange(2048,1048576)][int]$MaxOutputBytes=16384
 )
@@ -14,11 +15,36 @@ Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -Disable
 try {
  $ctx=New-SerializedContext $UnityProjectRoot -RequireGit
  if($Source -eq 'Revision' -and -not $ToRef){throw 'ToRef is required for Revision source'}
+ if ($BranchReview -and ($Source -ne 'Revision' -or -not $PSBoundParameters.ContainsKey('FromRef'))) {
+     throw '-BranchReview requires -Source Revision with explicit -FromRef and -ToRef.'
+ }
+ $explicitWorktree = $Source -eq 'Worktree'
  $from=Resolve-ContextRevision $ctx $FromRef -AllowUnborn;$to=if($Source -eq 'Revision'){Resolve-ContextRevision $ctx $ToRef}else{$null}
+ $reviewSince = $null
+ if ($BranchReview) {
+     $reviewSince = $from
+     $from = (Invoke-ContextGit $ctx @('merge-base',$reviewSince,$to)).Text.Trim()
+     if ($from -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { throw 'The branch range has no usable merge base.' }
+     $FromRef = $from
+     $ToRef = $to
+ }
  if($Source -eq 'Auto'){$staged=@(Get-ChangedAssetPaths $ctx 'Index' $FromRef);$Source=if($staged.Count){'Index'}else{'Worktree'}}
  $files=@(Get-ChangedAssetPaths $ctx $Source $FromRef $ToRef)
  if($AssetPaths){$paths=[Collections.Generic.HashSet[string]]::new((Get-AgentPathComparer));foreach($path in $AssetPaths){[void]$paths.Add((New-SerializedContext $UnityProjectRoot $path).Asset)};$files=@($files|Where-Object { $paths.Contains($_.path) -or ($_.previousPath -and $paths.Contains($_.previousPath)) })}
  $r=New-SerializedResult $ctx 'change-summary';$r.Remove('groups');$r.source=$Source.ToLowerInvariant();$r.fromRevision=$from;$r.toRevision=$to;$r.totalFiles=$files.Count;$r.files=@();$r.omissions.files=[Math]::Max(0,$files.Count-$MaxFiles)
+ if ($BranchReview -or $IncludeAffected) { $cli = New-ReviewCli $ctx $UnityCliPath }
+ if ($BranchReview) {
+     $review = Get-BranchReview $ctx $cli $files $reviewSince $from $to
+     $r.branchReview = $review.result
+     $r.branchReview.sinceRevision = $reviewSince
+     $prioritized = @($files | Where-Object { $review.reasons.ContainsKey($_.path) })
+     $files = $prioritized + @($files | Where-Object { -not $review.reasons.ContainsKey($_.path) })
+     $r.branchReview.items = @(foreach ($file in @($prioritized | Select-Object -First $MaxFiles)) {
+         [ordered]@{path=$file.path; reasons=$review.reasons[$file.path]}
+     })
+     $r.branchReview.omittedItems = $prioritized.Count - $r.branchReview.items.Count
+ }
+ if ($IncludeAffected) { $r.affected = Get-SceneAffected $ctx $cli $Source $from $to $reviewSince $explicitWorktree $MaxFiles }
  foreach($file in @($files|Select-Object -First $MaxFiles)){
    $fact=[ordered]@{path=$file.path;status=$file.status;previousPath=$file.previousPath}
    $fact.metaPair=if($file.path.EndsWith('.meta')){$file.path.Substring(0,$file.path.Length-5)}else{$file.path+'.meta'};$fact.pairChanged=(@($files|Where-Object {(Get-AgentPathComparer).Equals($_.path,$fact.metaPair)}).Count -gt 0)
