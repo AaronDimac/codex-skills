@@ -25,7 +25,7 @@ function ConvertTo-AgentFullPath {
         $root = [IO.Path]::GetPathRoot($full)
         $current = $root
         foreach ($part in $full.Substring($root.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)) {
-            $current = Join-Path $current $part
+            $current = [IO.Path]::Combine($current, $part)
             $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
             if ($item -and $item.LinkTarget) {
                 $link = $current

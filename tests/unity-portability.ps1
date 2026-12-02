@@ -94,9 +94,10 @@ try {
             }
             Check (@(Get-ChildItem -LiteralPath $caseRoot -Directory).Count -eq 2) 'The configured filesystem is case-sensitive'
             $resolutionError = $null
-            try { & (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot | Out-Null }
+            $selectedProject = $null
+            try { $selectedProject = & (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot }
             catch { $resolutionError = $_.Exception.Message }
-            Check ($resolutionError -like 'Multiple Unity projects*') "Case-distinct projects remain ambiguous: $resolutionError"
+            Check ($resolutionError -like 'Multiple Unity projects*') "Case-distinct projects remain ambiguous. Selected: $selectedProject. Error: $resolutionError"
             $game = Join-Path $caseRoot 'Game'
             git -C $game init -q
             git -C $game config user.name Test
