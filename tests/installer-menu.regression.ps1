@@ -13,10 +13,11 @@ function New-FixtureDirectory([string]$Name) {
     (New-Item -ItemType Directory -Path (Join-Path $root $Name) -Force).FullName
 }
 
-function New-FixtureSkill([string]$Plugin, [string]$Name) {
+function New-FixtureSkill([string]$Plugin, [string]$Name, [string]$Description, [string]$Title) {
     $skill = New-FixtureDirectory "source checkout/plugins/$Plugin/skills/$Name"
     $manifest = New-FixtureDirectory "source checkout/plugins/$Plugin/.codex-plugin"
-    Set-Content -LiteralPath (Join-Path $manifest 'plugin.json') -Value ('{"name":"' + $Plugin + '","version":"1.0.0"}')
+    @{ name=$Plugin; version='1.0.0'; description=$Description; interface=@{ displayName=$Title } } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $manifest 'plugin.json')
     Set-Content -LiteralPath (Join-Path $skill 'SKILL.md') -Value "source $Name"
     $skill
 }
@@ -47,40 +48,60 @@ try {
     }
     Import-Module (Join-Path $scriptFolder 'agent-skill-installation.psm1')
     . (Join-Path $scriptFolder 'agent-skill-installation-menu.ps1')
-    $null = New-FixtureSkill 'local-plugin' 'local-addon'
+    $localSkill = New-FixtureSkill 'local-plugin' 'local-addon' 'Review release notes.' 'Release Helper'
     $unitySkill = New-FixtureSkill 'unity-scene-context' 'unity-scene-context'
     $null = New-FixtureSkill 'windows-wizard-ux' 'windows-wizard-ux'
     $workspace = New-FixtureDirectory 'first workspace'
     $otherWorkspace = New-FixtureDirectory 'another [workspace]'
 
-    $result = Invoke-FixtureMenu @('1,3', '7', '', '2', '', $otherWorkspace, '3')
+    $listed = @(& $installer -List)
+    Assert-Menu (($listed.Name -join ',') -ceq 'local-addon,unity-scene-context,windows-wizard-ux' -and
+        $listed[0].PluginVersion -eq '1.0.0' -and $listed[0].Description -eq 'Review release notes.') 'Catalog did not discover the local skill and manifest metadata.'
+    $result = Invoke-FixtureMenu @('', '/RELEASE HELPER', '1', '/no-match', '1', '/WINDOWS', '3', '/',
+        '/RELEASE NOTES', '1,1', '', '2', '', $otherWorkspace, '2', 'q')
+    Assert-Menu (-not $result.Error -and $result.Text -match 'Select at least one skill' -and
+        $result.Text -match '1\) \[ \] Release Helper \[local-addon\] v1\.0\.0' -and
+        $result.Text -match 'No skills match that filter\.\s+1 selected \(1 hidden by filter\): local-addon' -and
+        $result.Text -match 'Choose a number from the visible list' -and
+        $result.Text -match '3\) \[ \] windows-wizard-ux' -and
+        $result.Text -match '2 selected \(1 hidden by filter\): local-addon, windows-wizard-ux' -and
+        $result.Text -match 'Selected skills: windows-wizard-ux' -and
+        $result.Text -match '3\) \[x\] windows-wizard-ux') "Catalog filtering, toggling, or selection retention on edit failed.`n$($result.Text)"
+
+    $result = Invoke-FixtureMenu @('1,3', '', '7', '', '2', '', $otherWorkspace, '3')
     Assert-Menu (-not $result.Error -and $result.Text -match 'local-addon \(User\)' -and $result.Text -match 'windows-wizard-ux \(Workspace\)') 'Mixed scopes or cancel failed.'
     Assert-Menu (-not (Test-Path -LiteralPath (Join-Path $otherWorkspace '.claude'))) 'Cancel wrote workspace files.'
-    $result = Invoke-FixtureMenu @('1', '1', '2', $workspace)
+    $result = Invoke-FixtureMenu @('1', '', '1', '2', $workspace)
     Assert-Menu ($result.Text -match 'Installation cancelled' -and -not (Test-Path -LiteralPath (Join-Path $workspace '.agents'))) 'EOF must cancel before writing.'
-    $result = Invoke-FixtureMenu @('9', '1,3', 'codex', '1,7,1', '2', (Join-Path $root 'missing'), $workspace, '2', '', $otherWorkspace, '1')
+    Set-Content -LiteralPath (Join-Path $localSkill 'old.txt') -Value 'obsolete fixture'
+    $result = Invoke-FixtureMenu @('9', '1,3', '/WINDOWS', '', 'codex', '1,7,1', '2', (Join-Path $root 'missing'), $workspace, '2', '', $otherWorkspace, '1')
     Assert-Menu (-not $result.Error -and $result.Text -match 'Choose a number' -and $result.Text -match 'Enter an existing folder') "Invalid input or apply failed. $($result.Error)`n$($result.Text)"
-    Assert-Menu (([regex]::Matches($result.Text, '(?m)^Completed local-addon').Count -eq 1) -and $result.Text -match '\[Codex, Agents\]') 'Shared client destination was duplicated.'
+    Assert-Menu (([regex]::Matches($result.Text, '(?m)^Completed local-addon').Count -eq 1) -and
+        $result.Text -match '\[Codex, Agents\]' -and $result.Text -match 'Selected skills: local-addon, windows-wizard-ux' -and
+        $result.Text -match 'Files: 2 to add, 0 already match') 'Review omitted the hidden selection, shared clients, or planned files.'
     $installed = Join-Path $workspace '.agents/skills/local-addon/SKILL.md'
     Assert-Menu ((Test-Path -LiteralPath $installed) -and (Test-Path -LiteralPath (Join-Path $otherWorkspace '.claude/skills/windows-wizard-ux/SKILL.md'))) 'Independent skill selections did not install.'
 
     Set-Content -LiteralPath $installed -Value 'custom version'
-    $result = Invoke-FixtureMenu @('1', '1,2', '2', $workspace, '1', '2')
-    Assert-Menu ($result.Text -match 'Replace .*SKILL\.md' -and (Get-Content -LiteralPath $installed) -eq 'custom version') 'Refusing replacement did not preserve the custom file.'
+    Remove-Item -LiteralPath (Join-Path $localSkill 'old.txt')
+    $result = Invoke-FixtureMenu @('1', '', '1,2', '2', $workspace, '1', '2')
+    Assert-Menu ($result.Text -match 'Replace .*SKILL\.md' -and $result.Text -match 'Remove obsolete managed file .*old\.txt' -and
+        (Test-Path -LiteralPath (Join-Path (Split-Path $installed) 'old.txt')) -and
+        (Get-Content -LiteralPath $installed) -eq 'custom version') 'Review omitted planned changes or wrote files after declining replacement.'
     Assert-Menu (-not (Test-Path -LiteralPath (Join-Path $workspace '.claude'))) 'Declining a replacement still applied the batch.'
-    $result = Invoke-FixtureMenu @('1', '1', '2', $workspace, '2', 'apply-after-edit') -OnApply {
+    $result = Invoke-FixtureMenu @('1', '', '1', '2', $workspace, '2', 'apply-after-edit') -OnApply {
         Set-Content -LiteralPath $installed -Value 'changed since review'
     }
     Assert-Menu ($result.Error -match 'changed after review' -and (Get-Content -LiteralPath $installed) -eq 'changed since review') 'An approved file changed after review and was overwritten.'
-    $result = Invoke-FixtureMenu @('1', '1', '2', $workspace, '2', '1')
+    $result = Invoke-FixtureMenu @('1', '', '1', '2', $workspace, '2', '1')
     Assert-Menu (-not $result.Error -and (Get-Content -LiteralPath $installed) -eq 'source local-addon') 'Approved replacement did not apply.'
 
     $null = New-FixtureDirectory 'blocked/.claude/skills/local-addon/SKILL.md'
     $blockedWorkspace = Join-Path $root 'blocked'
-    $result = Invoke-FixtureMenu @('1', '1,2', '2', $blockedWorkspace, '2')
+    $result = Invoke-FixtureMenu @('1', '', '1,2', '2', $blockedWorkspace, '2')
     Assert-Menu ($result.Text -match 'directory blocks installation' -and -not (Test-Path -LiteralPath (Join-Path $blockedWorkspace '.agents'))) 'A blocked preflight permitted a different destination to write.'
     $null = New-FixtureDirectory 'blocked/.gemini/skills/local-addon/.agent-skill-installation.json'
-    $result = Invoke-FixtureMenu @('1', '1,3', '2', $blockedWorkspace, '2')
+    $result = Invoke-FixtureMenu @('1', '', '1,3', '2', $blockedWorkspace, '2')
     Assert-Menu ($result.Text -match 'directory blocks installation metadata' -and -not (Test-Path -LiteralPath (Join-Path $blockedWorkspace '.agents'))) 'A metadata directory must block the batch before writes.'
 
     $failureInstaller = Join-Path $scriptFolder 'fixture-failure.ps1'
@@ -91,7 +112,7 @@ if (-not $WhatIfPreference -and $Provider -eq 'Claude') { exit 17 }
 & (Join-Path $PSScriptRoot 'install-agent-skill.ps1') @PSBoundParameters
 '@
     $partial = New-FixtureDirectory 'partial'
-    $result = Invoke-FixtureMenu @('1', '1,2,3', '2', $partial, '1') -InstallerPath $failureInstaller
+    $result = Invoke-FixtureMenu @('1', '', '1,2,3', '2', $partial, '1') -InstallerPath $failureInstaller
     Assert-Menu ($result.Error -match 'Failed .*\[Claude\].*17' -and $result.Text -match 'Completed .*\[Codex\]' -and $result.Text -match 'Pending .*\[Gemini\]') "Apply failure did not identify completed, failed, and pending operations. $($result.Error)`n$($result.Text)"
     Assert-Menu ((Test-Path -LiteralPath (Join-Path $partial '.agents/skills/local-addon/SKILL.md')) -and -not (Test-Path -LiteralPath (Join-Path $partial '.gemini'))) 'Apply did not stop after failure.'
 
@@ -126,22 +147,22 @@ if ($PSCmdlet.ShouldProcess($UnityProjectRoot, 'Install exporter fixture')) {
     foreach ($folder in @('Assets', 'Packages', 'ProjectSettings')) { $null = New-FixtureDirectory "a separate Unity project/$folder" }
     Set-Content -LiteralPath (Join-Path $project 'Packages/manifest.json') -Value '{"dependencies":{"com.unity.pipeline":"file:local-pipeline"}}'
     $log = Join-Path $root 'unity-actions.log'
-    $result = Invoke-FixtureMenu @('2', '1,2', '', $workspace, '', '2', $project, '', '1')
+    $result = Invoke-FixtureMenu @('2', '', '1,2', '', $workspace, '', '2', $project, '', '1')
     Assert-Menu (-not $result.Error -and $result.Text -notmatch 'Install Unity CLI' -and $result.Text -match 'Approve Pipeline replacement') "Non-Windows Unity setup failed. $($result.Error)`n$($result.Text)"
     $actions = @(Get-Content -LiteralPath $log)
     Assert-Menu ($actions.Count -eq 1 -and $actions[0] -match '^exporter\|.*\|False\|False\|\|False$') 'Unity exporter should run once and preserve Pipeline by default.'
 
     $exporterTarget = New-FixtureDirectory 'a separate Unity project/Assets/Editor/AgentContext'
     Set-Content -LiteralPath (Join-Path $exporterTarget 'Fixture.cs') -Value 'custom exporter'
-    $result = Invoke-FixtureMenu @('2', '1,2', '', $workspace, '', '2', $project, '', '', '2')
+    $result = Invoke-FixtureMenu @('2', '', '1,2', '', $workspace, '', '2', $project, '', '', '2')
     Assert-Menu (-not $result.Error -and $result.Text -match 'Replace .*Fixture\.cs' -and @(Get-Content -LiteralPath $log).Count -eq 1) 'Declining exporter replacement still applied the batch.'
 
     $standard = New-FixtureDirectory 'local app data/Unity/bin'
     $standardCli = Join-Path $standard 'unity.exe'
     Set-Content -LiteralPath $standardCli -Value 'existing fixture CLI'
-    $result = Invoke-FixtureMenu @('2', '1,2', '', $workspace, '3', '', '', '1') -StandardCliPath $standardCli
+    $result = Invoke-FixtureMenu @('2', '', '1,2', '', $workspace, '3', '', '', '1') -StandardCliPath $standardCli
     Assert-Menu (-not $result.Error -and $result.Text -match 'Approve CLI replacement' -and @(Get-Content -LiteralPath $log).Count -eq 1) 'Declining CLI replacement invoked a dependency installer.'
-    $result = Invoke-FixtureMenu @('2', '1,2', '', $workspace, '3', '2', '2', $project, '2', 'bad version', '1.0.1', '2', '1') -StandardCliPath $standardCli
+    $result = Invoke-FixtureMenu @('2', '', '1,2', '', $workspace, '3', '2', '2', $project, '2', 'bad version', '1.0.1', '2', '1') -StandardCliPath $standardCli
     $actions = @(Get-Content -LiteralPath $log)
     Assert-Menu (-not $result.Error -and $result.Text -match 'exact SemVer' -and $actions.Count -eq 3 -and $actions[1] -eq 'install-cli' -and $actions[2] -match '\|True\|True\|1\.0\.1\|True$') "Approved Unity dependencies were not scheduled exactly once or did not receive the chosen version. $($result.Error)`n$($result.Text)"
 

@@ -66,7 +66,7 @@ Put this in `.codex-plugin/plugin.json`, replacing the author and repository val
 }
 ```
 
-The repository validator requires a numeric `major.minor.patch` version and a nonempty, unique subset of `["Read", "Write"]` capabilities. Declare the plugin's actual behavior: use `["Read"]` for read-only workflows and `["Read", "Write"]` for workflows that also edit user content, such as the [Documentation plugin](../plugins/documentation/README.md).
+The repository validator requires a numeric `major.minor.patch` version and a nonempty, unique subset of `["Read", "Write"]` capabilities. Declare the plugin's actual behavior: use `["Read"]` for read-only workflows and `["Read", "Write"]` for workflows that also edit user content, such as the [Documentation plugin](../plugins/documentation/README.md). The terminal menu searches the skill ID and the manifest description. The wizard displays the manifest title and description. Use a description that tells users what they can do with the plugin.
 
 Append the following object to the existing `plugins` array in [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json), preserving the other entries and valid JSON commas:
 
@@ -98,6 +98,8 @@ The descriptor validator accepts a nonempty, unique subset of `windows-x64`, `li
 Other project setup kinds need implementation and tests in the adapter and wizard before they can be declared. The direct terminal installer's combined Unity options are specifically wired to `unity-scene-context`; adding a descriptor alone does not extend those options. Document a separate manual setup path for a new skill until its adapter exists. Do not copy Unity hooks into an unrelated skill.
 
 ## Validate and try the skill
+
+Run `pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -List` from the checkout root to check that the terminal installer discovers the new skill and its description. An instruction-only skill needs no installer code changes. The wizard discovers catalog entries from the marketplace file.
 
 Run the [plugin packaging checks and skill validator](../CONTRIBUTING.md#verification) against `plugins/review-notes/skills/review-notes`. If you use `skill-creator` to scaffold the skill, still check the generated files against this repository's manifest and catalog requirements.
 

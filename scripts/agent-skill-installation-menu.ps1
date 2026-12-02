@@ -31,6 +31,54 @@ function Read-SkillMenuChoice([scriptblock]$ReadLine, [string]$Prompt, [string[]
     }
 }
 
+function Read-SkillMenuCatalog([scriptblock]$ReadLine, [System.Collections.IDictionary]$Skills, [string[]]$Selected) {
+    $names = @($Skills.Keys)
+    $query = ''
+    while ($true) {
+        Write-Host "`nSelect skills to install"
+        $visible = @{}
+        for ($index = 0; $index -lt $names.Count; $index++) {
+            $skill = $Skills[$names[$index]]
+            if (-not ($skill.Name.Contains($query, [StringComparison]::OrdinalIgnoreCase) -or
+                      $skill.DisplayName.Contains($query, [StringComparison]::OrdinalIgnoreCase) -or
+                      $skill.Description.Contains($query, [StringComparison]::OrdinalIgnoreCase))) { continue }
+            $visible[$index + 1] = $skill.Name
+            $mark = if ($skill.Name -in $Selected) { 'x' } else { ' ' }
+            $label = if ($skill.DisplayName -eq $skill.Name) { $skill.Name } else { "$($skill.DisplayName) [$($skill.Name)]" }
+            if ($skill.PluginVersion) { $label += " v$($skill.PluginVersion)" }
+            Write-Host "  $($index + 1)) [$mark] $label"
+            if ($skill.Description) { Write-Host "         $($skill.Description)" }
+        }
+        if ($query) { Write-Host "Filter: $query" }
+        if (-not $visible.Count) { Write-Host 'No skills match that filter.' }
+        $hidden = @($Selected | Where-Object { $_ -notin $visible.Values }).Count
+        $summary = "$($Selected.Count) selected"
+        if ($hidden) { $summary += " ($hidden hidden by filter)" }
+        if ($Selected.Count) { $summary += ": $($Selected -join ', ')" }
+        Write-Host $summary
+        $answer = Read-SkillMenuLine $ReadLine 'Toggle numbers separated by commas, /text to filter by title, ID, or description, / to clear, Enter to continue (q to cancel)'
+        if ($answer.StartsWith('/')) { $query = $answer.Substring(1).Trim(); continue }
+        if (-not $answer) {
+            if ($Selected.Count) { return $Selected }
+            Write-Host 'Select at least one skill to continue.'
+            continue
+        }
+        $numbers = @($answer -split '\s*,\s*')
+        if ($numbers | Where-Object {
+            $number = 0
+            -not [int]::TryParse($_, [ref]$number) -or -not $visible.ContainsKey($number)
+        }) {
+            Write-Host 'Choose a number from the visible list.'
+            continue
+        }
+        foreach ($number in ($numbers | ForEach-Object { [int]$_ } | Select-Object -Unique)) {
+            $name = $visible[$number]
+            if ($name -in $Selected) { $Selected = @($Selected | Where-Object { $_ -ne $name }) }
+            else { $Selected += $name }
+        }
+    }
+}
+
 function Resolve-SkillMenuPath([string]$Path, [string]$Type) {
     if (-not $Path) { return }
     try {
@@ -64,6 +112,7 @@ function Get-SkillMenuOperationReview($Operation) {
     $blocked = @($files | Where-Object state -eq 'blocked')
     if ($blocked.Count) { throw "A directory blocks installation at $($blocked[0].path)" }
     [pscustomobject]@{
+        Files = $files
         Conflicts = @($files | Where-Object state -eq 'conflict')
         Stamp = [ordered]@{
             files = $files
@@ -178,23 +227,16 @@ function Show-SkillInstallationMenu {
 
     $providers = @('Codex', 'Claude', 'Gemini', 'Copilot', 'Cursor', 'OpenCode', 'Agents')
     $skills = [ordered]@{}
-    $names = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'plugins') -Directory | ForEach-Object {
-        $directory = Join-Path $_.FullName 'skills'
-        if (Test-Path -LiteralPath $directory -PathType Container) { Get-ChildItem -LiteralPath $directory -Directory }
-    } | Where-Object {
-        $_.Name -cmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') -PathType Leaf)
-    } | Select-Object -ExpandProperty Name | Sort-Object -Unique)
-    foreach ($name in $names) {
-        try { $skills[$name] = Get-AgentSkillSource -RepositoryRoot $RepositoryRoot -SkillName $name }
-        catch { Write-Warning $_.Exception.Message }
-    }
+    foreach ($skill in (Get-AgentInstallableSkill $RepositoryRoot | Sort-Object DisplayName, Name)) { $skills[$skill.Name] = $skill }
     if (-not $skills.Count) { throw 'No installable skills were found in this checkout.' }
 
+    $selected = @()
     try {
         while ($true) {
             $operations = [Collections.Generic.List[hashtable]]::new()
             $unity = $null
-            foreach ($name in (Read-SkillMenuChoice $ReadLine 'Select skills to install' @($skills.Keys) -Multiple)) {
+            $selected = @(Read-SkillMenuCatalog $ReadLine $skills $selected)
+            foreach ($name in $selected) {
                 $clients = @(Read-SkillMenuChoice $ReadLine "Select clients for $name" $providers -Multiple)
                 $default = if ($name -in @('unity-scene-context', 'windows-wizard-ux')) { 2 } else { 1 }
                 $scope = Read-SkillMenuChoice $ReadLine "Installation scope for $name" @('User', 'Workspace') $default
@@ -226,6 +268,7 @@ function Show-SkillInstallationMenu {
             if ($unity.Exporter) { $operations.Add($unity.Exporter) }
 
             Write-Host "`nReview installation"
+            Write-Host "  Selected skills: $($selected -join ', ')"
             if ($unity.CliPath -and -not $unity.CliOperation) { Write-Host "  Use existing Unity CLI: $($unity.CliPath)" }
             $ready = $true
             foreach ($operation in $operations) {
@@ -247,6 +290,12 @@ function Show-SkillInstallationMenu {
                     }
                     $review = Get-SkillMenuOperationReview $operation
                     $operation.Review = $review.Stamp
+                    $new = @($review.Files | Where-Object state -eq 'new').Count
+                    $same = @($review.Files | Where-Object state -eq 'same').Count
+                    Write-Host "    Files: $new to add, $same already match."
+                    foreach ($file in ($review.Files | Where-Object state -eq 'obsolete')) {
+                        Write-Host "    Remove obsolete managed file $($file.path)"
+                    }
                     if ($review.Conflicts.Count) {
                         foreach ($file in $review.Conflicts) {
                             $action = if ($file.source) { 'Replace' } else { 'Remove obsolete managed file' }
@@ -258,7 +307,10 @@ function Show-SkillInstallationMenu {
                         }
                         $operation.Parameters.Force = $true
                     }
-                    if ($operation.Parameters.RepoRoot) { $null = Get-AgentGitExclude $operation.Parameters.RepoRoot }
+                    if ($operation.Parameters.RepoRoot) {
+                        $exclude = Get-AgentGitExclude $operation.Parameters.RepoRoot
+                        if ($exclude) { Write-Host "    Local Git exclusions may be updated in $exclude" }
+                    }
                     Invoke-SkillMenuScript $operation.Path $operation.Parameters -Preview
                 } catch [System.OperationCanceledException] { throw }
                 catch { Write-Warning $_.Exception.Message; $ready = $false }

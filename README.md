@@ -21,15 +21,31 @@ The portable installer provides destinations for Codex, Claude Code, Gemini CLI,
 
 Use the [installation route comparison](docs/installation.md#choose-an-installation-route) to choose the desktop wizard, portable copies, or Codex marketplace packaging. Each plugin's setup guide lists any additional project requirements.
 
+### Windows installer wizard
+
+On Windows 11 x64, look for a stable release tagged `installer-vX.Y.Z`. Download **AgentSkillsInstaller-win-x64.exe** from its **Assets** and double-click it in File Explorer. [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases)
+
+In **Setup**, choose your skills, clients, and repository folder. Select **Review changes**, check the destinations, and approve any replacements you want to make. Select **Install / update**, then start a new client session after setup completes.
+
+If no installer release is available, follow the [instructions to launch from source](tools/installer/README.md#build-and-run-from-source).
+
 ### Terminal installation
 
-From the root of a source checkout, open the installation menu:
+Run either command from the root of a source checkout.
+
+**Open the interactive menu** to choose skills, clients, and scopes, then review the destinations before installing.
 
 ```powershell
 pwsh -NoProfile -File ./scripts/install-agent-skill.ps1
 ```
 
-Choose skills, clients, and scopes, then review the destinations before installing. See the [terminal walkthrough](docs/installation.md#install-a-portable-skill) and [scripted examples](docs/installation.md#install-with-command-line-flags).
+**Install with flags** to install the Documentation skill for Codex in the current workspace.
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name documentation -Provider Codex -Scope Workspace -RepoRoot .
+```
+
+See the [terminal walkthrough](docs/installation.md#install-a-portable-skill) and [command-line options](docs/installation.md#install-with-command-line-flags).
 
 ### Install through the Codex marketplace
 

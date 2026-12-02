@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 param([ValidateScript({Test-Path -LiteralPath $_ -PathType Leaf})][string]$UnityCliPath)
 Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'fixture-compiler.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('unity-serialized-tests-'+[guid]::NewGuid().ToString('N'))
 $helpers=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
@@ -112,14 +113,21 @@ Transform:
  Check ($fields.coverage -eq 'complete' -and $fields.groups[0].properties.Count -gt 0) 'Documented raised command limit executes'
  $detail=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity';QueryJson='{"identities":["3"],"fieldPaths":["count","blank","nil","text"]}'}
  Check ($detail.groups[0].properties.Count -eq 4) 'Focused fields';Check (($detail.groups[0].properties|Where-Object property -eq nil).data.state -eq 'null') 'Null distinction'
- $oldOwnerFlag=$env:GIT_TEST_ASSUME_DIFFERENT_OWNER
+ $gitFixtureDir=Join-Path $root 'ownership-fixture'
+ $gitFixture=Join-Path $gitFixtureDir $(if($IsWindows){'git.exe'}else{'git'})
+ # Exercise stderr propagation independently of the installed Git build and trust settings.
+ New-FixtureExecutable -OutputPath $gitFixture -Source @'
+System.Console.Error.WriteLine("fatal: detected dubious ownership in repository");
+return 128;
+'@
+ $oldPath=$env:PATH
  try {
-  $env:GIT_TEST_ASSUME_DIFFERENT_OWNER='1'
+  $env:PATH=$gitFixtureDir+[IO.Path]::PathSeparator+$oldPath
   $failed=$false;try { $null=New-SerializedContext $root -RequireGit } catch { $failed=$_.Exception.Message -match 'dubious ownership' }
   Check $failed 'Git ownership failures retain the underlying explanation'
   $saved=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'}
   Check ($saved.success -and $saved.coverage -eq 'complete') 'Standalone saved inspection survives inaccessible Git'
- } finally { $env:GIT_TEST_ASSUME_DIFFERENT_OWNER=$oldOwnerFlag }
+ } finally { $env:PATH=$oldPath }
  WriteAsset 'Assets/Test.unity' ($asset.Replace('count: 1','count: 2').Replace('x: 0','x: 0.000001'))
  git -C $root add Assets/Test.unity
  $index=(git -C $root rev-parse ':Assets/Test.unity').Trim()

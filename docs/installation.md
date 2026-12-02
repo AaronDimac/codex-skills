@@ -41,12 +41,18 @@ cd codex-skills
    pwsh -NoProfile -File ./scripts/install-agent-skill.ps1
    ```
 
-2. Enter one skill number or a comma-separated list. For each skill, select clients the same way, choose **User** or **Workspace**, and enter the target folder for a workspace install. You can use a different folder for each skill. Press Enter to accept a displayed default or type `q` to cancel.
+2. Type `/text` to search by title, skill ID, or plugin description. Type `/` to clear the filter. Enter one visible skill number or a comma-separated list to toggle those skills. The numbers stay the same as you filter, and the selection summary lists checked skills even when they are hidden. Press Enter to continue with your selection. For each skill, choose clients and **User** or **Workspace** scope. You can use a different workspace folder for each skill. Press Enter to accept a displayed default or type `q` to cancel.
 3. If you selected Unity Scene Context, review the Unity CLI and project setup choices. You can install the skill by itself or include the live Editor exporter and eligible dependencies. See the [Unity setup guide](../plugins/unity-scene-context/README.md#terminal-menu) for the paths and dependency options.
-4. Review the resolved destinations and any managed files the installer requests permission to replace or remove. Choose **Install** to apply the batch, **Edit selections** to start the selection again, or **Cancel** to exit. A blocked or declined change prevents the batch from starting. If an operation fails after the batch starts, the installer reports what completed and what is pending.
+4. Review the selected skill IDs, clients, scopes, destinations, and file changes. Approve any listed replacements that should proceed. Choose **Install** to apply the batch, **Edit selections** to return to your checked skills and choose their install settings again, or **Cancel** to exit. A blocked or declined change prevents the batch from starting. If an operation fails after the batch starts, the installer reports what completed and what is pending.
 5. Start a new client session, then [verify the installation](#verify-installation-and-first-use).
 
 ### Install with command-line flags
+
+List the available skill names, plugin versions, and descriptions without entering the menu or installing anything.
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -List
+```
 
 Use `-Name` and `-Provider` for scripts, CI, and terminals with redirected input. Add `-WhatIf` to preview the selected installation.
 

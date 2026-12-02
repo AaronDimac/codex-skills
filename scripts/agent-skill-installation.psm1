@@ -36,7 +36,21 @@ function Get-AgentSkillSource {
     $manifestPath = Join-Path $pluginRoot '.codex-plugin/plugin.json'
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "The skill's source plugin has no manifest: $pluginRoot" }
     $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-    [pscustomobject]@{ Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
+    $displayName = if ($manifest.interface.displayName) { [string]$manifest.interface.displayName } else { $SkillName }
+    [pscustomobject]@{ Name=$SkillName; DisplayName=$displayName; Description=[string]$manifest.description; Source=$source; PluginName=[string]$manifest.name; PluginVersion=[string]$manifest.version; Repository=[string]$manifest.repository }
+}
+
+function Get-AgentInstallableSkill([string]$RepositoryRoot) {
+    $names = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'plugins') -Directory | ForEach-Object {
+        $directory = Join-Path $_.FullName 'skills'
+        if (Test-Path -LiteralPath $directory -PathType Container) { Get-ChildItem -LiteralPath $directory -Directory }
+    } | Where-Object {
+        $_.Name -cmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') -PathType Leaf)
+    } | Select-Object -ExpandProperty Name | Sort-Object -Unique)
+    foreach ($name in $names) {
+        try { Get-AgentSkillSource -RepositoryRoot $RepositoryRoot -SkillName $name }
+        catch { Write-Warning $_.Exception.Message }
+    }
 }
 
 function Get-AgentSkillDestination {
@@ -139,4 +153,4 @@ function Get-AgentFilePlan {
     }
 }
 
-Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Get-AgentSkillSource, Get-AgentSkillDestination, Assert-AgentPlainPath, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude
+Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Get-AgentSkillSource, Get-AgentInstallableSkill, Get-AgentSkillDestination, Assert-AgentPlainPath, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude

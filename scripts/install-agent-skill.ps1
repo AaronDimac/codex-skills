@@ -7,11 +7,14 @@ Installs the portable skill and, optionally, its Unity project exporter.
 .DESCRIPTION
 Run without arguments in a terminal to select skills, clients, and setup options.
 Supply -Name and -Provider to use the flag-based installer.
+.PARAMETER List
+Lists available skill names, plugin versions, and descriptions without installing anything.
 .PARAMETER InstallUnityPipeline
 Installs the optional Unity Pipeline package. The installer suppresses Unity CLI's companion-skill updates when --no-skill is available. Other CLI versions may install or update the unity-pipeline skill in agent clients.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
+    [switch]$List,
     [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)*$')][string]$Name,
     [ValidateSet('Codex','Claude','Gemini','Copilot','Cursor','OpenCode','Agents','All')][string]$Provider,
     [ValidateSet('User','Workspace')][string]$Scope = 'User',
@@ -34,6 +37,11 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'agent-skill-installation.psm1') -Force
 
 $repositoryRoot = ConvertTo-AgentFullPath (Join-Path $PSScriptRoot '..')
+if ($List) {
+    if ($PSBoundParameters.Count -ne 1) { throw 'Use -List by itself to browse available skills.' }
+    Get-AgentInstallableSkill $repositoryRoot | Select-Object Name, PluginVersion, Description
+    return
+}
 if ($PSBoundParameters.Count -eq 0) {
     if ([Console]::IsInputRedirected -or $Host.Name -ne 'ConsoleHost') {
         throw 'The menu needs an interactive terminal. For unattended installation, pass -Name and -Provider.'

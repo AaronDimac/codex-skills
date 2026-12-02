@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using Microsoft.Win32;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -21,8 +22,11 @@ public sealed class SkillChoice
     public bool Selected { get; set; }
     public required string Name { get; init; }
     public required string Title { get; init; }
+    public required string Version { get; init; }
     public required string Description { get; init; }
-    public required string Installed { get; init; }
+    public required string? Installed { get; init; }
+    public string Identity => $" · {Name} · v{Version}";
+    public string AccessibleDetails => $"{Name}, version {Version}. {Description} {Installed}".TrimEnd();
 }
 
 public sealed record ProjectCandidate(string Path, string Label, string EditorVersion);
@@ -52,6 +56,19 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Skills.ItemsSource = choices;
+        var skillView = CollectionViewSource.GetDefaultView(choices);
+        skillView.SortDescriptions.Add(new SortDescription(nameof(SkillChoice.Title), ListSortDirection.Ascending));
+        skillView.SortDescriptions.Add(new SortDescription(nameof(SkillChoice.Name), ListSortDirection.Ascending));
+        skillView.Filter = item =>
+        {
+            var skill = (SkillChoice)item;
+            var query = SkillSearch.Text.Trim();
+            return (SelectedOnly.IsChecked != true || skill.Selected) &&
+                (skill.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                skill.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                skill.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+        };
+        UpdateSkillResults();
         discoveryTimer.Tick += async (_, _) =>
         {
             if (busy) return;
@@ -124,20 +141,25 @@ public partial class MainWindow : Window
                 .Select(n => $"{n!["provider"]}: {n["installedVersion"]?.GetValue<string>() ?? "unmanaged copy"}").ToList();
             foreach (var plugin in inspect["codex"]?["installed"]?.AsArray() ?? [])
                 if (plugin?["name"]?.GetValue<string>() == skill["plugin"]?.GetValue<string>()) installed.Add($"Codex marketplace: {plugin!["version"]}");
-            choices.Add(new SkillChoice { Name = name, Title = $"{skill["displayName"]}  ·  {skill["version"]}", Description = skill["description"]!.GetValue<string>(), Installed = installed.Count == 0 ? "Not installed for this user. Workspace copies are checked after choosing a workspace." : string.Join("; ", installed), Selected = name == "unity-scene-context" });
+            choices.Add(new SkillChoice { Name = name, Title = skill["displayName"]!.GetValue<string>(), Version = skill["version"]!.GetValue<string>(), Description = skill["description"]!.GetValue<string>(), Installed = installed.Count == 0 ? null : "Installed for this user: " + string.Join("; ", installed), Selected = name == "unity-scene-context" });
         }
-        if (!choices.Any(c => c.Selected) && choices.Count > 0) choices[0].Selected = true;
+        if (!choices.Any(c => c.Selected) && choices.Count > 0)
+        {
+            choices[0].Selected = true;
+            CollectionViewSource.GetDefaultView(choices).Refresh();
+        }
         var codex = inspect["codex"]!;
         CodexStatus.Text = codex["available"]!.GetValue<bool>() ? "Codex marketplace commands are available." : $"{codex["message"]} Choose portable installation if needed.";
         UpdateSetupControls();
-        plan = null; SaveSettings(); Status.Text = $"Loaded {choices.Count} {(choices.Count == 1 ? "capability" : "capabilities")}. Choose which ones to install or update.";
+        UpdateSkillResults();
+        plan = null; SaveSettings(); Status.Text = "Choose which skills to install or update.";
     }
 
     private JsonObject Request()
     {
         var skills = choices.Where(c => c.Selected).Select(c => c.Name).ToArray();
         var clients = ClientChoices.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
-        if (skills.Length == 0) throw new InvalidOperationException("Choose at least one capability.");
+        if (skills.Length == 0) throw new InvalidOperationException("Choose at least one skill.");
         if (clients.Length == 0) throw new InvalidOperationException("Choose at least one client.");
         if (Scope.SelectedIndex == 1 && !Directory.Exists(WorkspacePath.Text)) throw new InvalidOperationException("Select an existing workspace folder.");
         bool unity = skills.Contains("unity-scene-context");
@@ -173,6 +195,7 @@ public partial class MainWindow : Window
         ApproveMarketplace.Visibility = operations.Any(op => op!["collision"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
         ApproveDependencies.Visibility = operations.Any(op => op!["requiresApproval"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
         applyBlocked = operations.Any(op => op!["action"]?.ToString() == "resolve" || op["blocker"] is not null || op["files"]!.AsArray().Any(f => f!["state"]?.ToString() == "blocked"));
+        ReviewSkills.Text = "Selected skills: " + string.Join(", ", choices.Where(skill => skill.Selected).Select(skill => skill.Name));
         ReviewLocations.Text = $"Repository: {WorkspacePath.Text}\nUnity project: {(string.IsNullOrEmpty(ProjectPath.Text) ? "Not selected" : ProjectPath.Text)}";
         var summary = new StringBuilder();
         foreach (var op in operations)
@@ -196,6 +219,7 @@ public partial class MainWindow : Window
         if (effects.Count > 0) effects.Add("External dependency changes are not automatically undone.");
         ReviewWarning.Text = (applyBlocked ? "Go Back to correct the dependency or use Advanced Setup.\n" : "") +
             string.Join("\n", effects);
+        ReviewWarning.Visibility = ReviewWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var text = new StringBuilder();
         foreach (var warning in plan["warnings"]!.AsArray()) text.AppendLine("NOTICE: " + warning!.GetValue<string>()).AppendLine();
         foreach (var op in plan["operations"]!.AsArray())
@@ -349,11 +373,64 @@ public partial class MainWindow : Window
     private static string ComponentName(string? kind) => kind switch { "project" => "Live inspection", "unityCli" => "Unity CLI", "portable" => "Skill", "marketplace" => "Codex plugin", _ => kind ?? "Setup" };
     private void Announce(string message)
     {
-        Status.Text = message;
-        var peer = UIElementAutomationPeer.FromElement(Status) ?? UIElementAutomationPeer.CreatePeerForElement(Status);
+        SetLiveText(Status, message);
+    }
+
+    private static void SetLiveText(TextBlock label, string message)
+    {
+        if (label.Text == message) return;
+        label.Text = message;
+        var peer = UIElementAutomationPeer.FromElement(label) ?? UIElementAutomationPeer.CreatePeerForElement(label);
         peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
-    private void CapabilityChanged(object sender, RoutedEventArgs e) => UpdateSetupControls();
+    private void SkillSearchChanged(object sender, RoutedEventArgs e) => RefreshSkillResults();
+
+    private void RefreshSkillResults()
+    {
+        if (Skills?.ItemsSource is null) return;
+        CollectionViewSource.GetDefaultView(choices).Refresh();
+        UpdateSkillResults();
+    }
+
+    private void ClearSkillSearch(object sender, RoutedEventArgs e)
+    {
+        SkillSearch.Clear();
+        SkillSearch.Focus();
+    }
+
+    private void UpdateSkillResults()
+    {
+        var visible = Skills.Items.Count;
+        var selected = choices.Count(c => c.Selected);
+        var hidden = selected - Skills.Items.Cast<SkillChoice>().Count(skill => skill.Selected);
+        if (choices.Count == 0 || (SelectedOnly.IsChecked == true && selected == 0))
+        {
+            SetLiveText(SkillResults, choices.Count == 0 ? "No skills loaded" : "No skills selected");
+            return;
+        }
+        var matches = visible == 0 ? "No matching skills" : $"{visible} shown";
+        var selection = hidden == 0 ? $"{selected} selected" : $"{selected} selected ({hidden} hidden by search)";
+        SetLiveText(SkillResults, $"{matches} · {selection}");
+    }
+
+    private void SkillSelectionChanged(object sender, DataTransferEventArgs e)
+    {
+        UpdateSetupControls();
+        if (SelectedOnly.IsChecked != true)
+        {
+            UpdateSkillResults();
+            return;
+        }
+
+        var row = (CheckBox)sender;
+        // Refresh after binding finishes because it can remove the checkbox being updated.
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (SelectedOnly.IsChecked == true && row.IsChecked == false && row.IsKeyboardFocusWithin)
+                SelectedOnly.Focus();
+            RefreshSkillResults();
+        });
+    }
     private void SetupChanged(object sender, RoutedEventArgs e) => UpdateSetupControls();
     private void UpdateSetupControls()
     {
@@ -429,6 +506,8 @@ public partial class MainWindow : Window
         await initialized.Task.WaitAsync(TimeSpan.FromMinutes(2));
         if (powerShell is null || choices.Count == 0) throw new InvalidOperationException("Packaged startup did not load the embedded catalog: " + Status.Text);
         if (Steps.SelectedIndex != 0) throw new InvalidOperationException("The setup page must be selected at startup.");
+        var defaultWidth = Width;
+        var defaultHeight = Height;
         var fixture = Path.Combine(Path.GetTempPath(), "agent-skills-ui-" + Guid.NewGuid().ToString("N"));
         var workspace = Path.Combine(fixture, "disposable workspace café"); Directory.CreateDirectory(workspace);
         WorkspacePath.Text = workspace; Scope.SelectedIndex = 1; CodexRoute.SelectedIndex = 1;
@@ -444,6 +523,15 @@ public partial class MainWindow : Window
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var file = File.Create(Path.Combine(output, name + ".png")); encoder.Save(file);
         }
+        CheckBox CatalogCheckBox(SkillChoice skill)
+        {
+            UpdateLayout();
+            var container = Skills.ItemContainerGenerator.ContainerFromItem(skill);
+            return container is not null && VisualTreeHelper.GetChildrenCount(container) > 0 &&
+                VisualTreeHelper.GetChild(container, 0) is Border { Child: CheckBox checkBox }
+                ? checkBox
+                : throw new InvalidOperationException("Catalog checkbox was not rendered.");
+        }
         try
         {
             var project = Path.Combine(workspace, "game");
@@ -452,18 +540,50 @@ public partial class MainWindow : Window
             File.WriteAllText(Path.Combine(project, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.67f1");
             await Work(DiscoverProjects);
             if (ProjectPath.Text != project) throw new InvalidOperationException("Nested project discovery failed.");
+            var selectedSkill = choices.Single(c => c.Selected);
+            var instructionSkill = choices.Single(c => c.Name == "documentation");
+            SkillSearch.Text = "zz-no-matching-skill";
+            if (Skills.Items.Count != 0 || !SkillResults.Text.Contains("1 hidden by search", StringComparison.Ordinal) ||
+                Request()["skills"]!.AsArray().Single()!.GetValue<string>() != selectedSkill.Name)
+                throw new InvalidOperationException("Filtering out the selected skill changed the installation request.");
+            foreach (var query in new[] { instructionSkill.Name.ToUpperInvariant(), instructionSkill.Title, instructionSkill.Description })
+            {
+                SkillSearch.Text = query;
+                if (!Skills.Items.Contains(instructionSkill)) throw new InvalidOperationException("Skill search missed an instruction-only skill.");
+            }
+            CatalogCheckBox(instructionSkill).SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            if (!instructionSkill.Selected || !SkillResults.Text.Contains("2 selected (1 hidden by search)", StringComparison.Ordinal))
+                throw new InvalidOperationException("Checking a skill did not update the selection count.");
+            SelectedOnly.IsChecked = true;
+            CatalogCheckBox(instructionSkill).SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            if (instructionSkill.Selected || Skills.Items.Count != 0 || !SkillResults.Text.Contains("1 hidden by search", StringComparison.Ordinal))
+                throw new InvalidOperationException("Unchecking a skill did not remove it from the selected-only results.");
+            ClearSkillSearch(this, new RoutedEventArgs());
+            if (Skills.Items.Count != 1 || !Skills.Items.Contains(selectedSkill))
+                throw new InvalidOperationException("Clearing search in selected-only mode did not reveal the selected skill.");
+            SelectedOnly.IsChecked = false;
+            if (Skills.Items.Count != choices.Count) throw new InvalidOperationException("Clearing search did not restore the catalog.");
             SetupMode.SelectedIndex = 0;
             await Capture("setup-recommended");
             SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = false;
             await Capture("step-1");
+            SkillSearch.Text = instructionSkill.Name;
             await Work(CreatePlan);
-            if (Steps.SelectedIndex != 1 || plan is null) throw new InvalidOperationException("Review navigation failed: " + Status.Text);
+            if (Steps.SelectedIndex != 1 || plan is null || !ReviewSkills.Text.Contains(selectedSkill.Name, StringComparison.Ordinal))
+                throw new InvalidOperationException("Review did not include the hidden selection: " + Status.Text);
             await Capture("step-2");
+            Width = MinWidth; Height = MinHeight;
+            await Capture("review-small");
             await Work(Apply);
-            if (!File.Exists(Path.Combine(workspace, ".agents", "skills", choices.Single(c => c.Selected).Name, "SKILL.md"))) throw new InvalidOperationException("Desktop installation did not create the selected portable skill.");
+            if (!File.Exists(Path.Combine(workspace, ".agents", "skills", selectedSkill.Name, "SKILL.md"))) throw new InvalidOperationException("Desktop installation did not create the selected portable skill.");
+            Width = defaultWidth; Height = defaultHeight;
             await Capture("step-3");
-            GoTo(0); Width = 720; Height = 560;
+            GoTo(0); Width = MinWidth; Height = MinHeight;
+            SkillSearch.Clear();
             await Capture("setup-small");
+            SkillSearch.Text = instructionSkill.Name;
+            await Capture("setup-filtered-small");
         }
         finally { if (Path.GetFullPath(fixture).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)) Directory.Delete(fixture, true); }
         GoTo(0);

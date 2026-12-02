@@ -10,7 +10,7 @@ From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), cho
 
 If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
-1. On **Setup**, select clients and the repository folder. The included bundle is used automatically; **Change skill source** offers release downloads and trusted local checkouts.
+1. On **Setup**, choose skills, clients, and the repository folder. **Find skills** searches by title, ID, or description. The selection count shows how many checked skills the search hides. Clear the search and use **Selected only** to see every checked skill. The included bundle is used automatically. **Change skill source** offers release downloads and trusted local checkouts.
 2. The wizard discovers Unity projects inside the repository. A single result is selected automatically; multiple results require a choice. Repository and Unity project paths remain separate.
 3. **Recommended Setup** installs the live exporter, CLI diagnostics, and Pipeline integration. **Advanced Setup** supports saved-assets-only inspection, exporter-only operation, and optional diagnostics. Turning a feature off leaves existing installations untouched. For projects older than Unity 6, choose **Use core setup** to omit Pipeline explicitly.
 4. Review component actions and destinations, approve any specific replacements, then select **Install / update**. Healthy current components are kept. If all components are current, select **Finish** to verify without installation.
@@ -81,7 +81,7 @@ pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 
 Stop if any command fails. Use a new `X.Y.Z` version for each release. The Windows regression workflow continues to run checks and build/test the installer; GitHub Actions does not package or publish releases.
 
-The packaged executable also accepts `--smoke-test=<output-folder>` for offscreen rendering and a portable install into a separate disposable temporary workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It produces five PNGs (Recommended, Advanced, review, results and minimum size) and `result.txt` and removes its temporary workspace afterward; normal usage does not run smoke tests.
+The packaged executable also accepts `--smoke-test=<output-folder>` to check catalog search and selection, review, and a portable install into a disposable workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It saves setup and review screenshots at default and minimum window sizes, a results screenshot, and `result.txt`. It removes its temporary workspace afterward.
 
 Run the packaged smoke test before the manual checks:
 

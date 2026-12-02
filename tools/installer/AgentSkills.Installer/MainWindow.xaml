@@ -25,6 +25,37 @@
             <WrapPanel><Button Content="Latest release" Click="DownloadRelease"/><Button Content="Select checkout…" Click="SelectSource"/><Button Content="Reload" Click="ReloadSource"/></WrapPanel>
             <TextBox x:Name="SourcePath" IsReadOnly="True" AutomationProperties.Name="Selected skill source"/>
           </StackPanel></Expander>
+          <Label Content="_Find skills" Target="{Binding ElementName=SkillSearch}" FontSize="20" FontWeight="SemiBold"/>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="SkillSearch" TextChanged="SkillSearchChanged" AutomationProperties.Name="Find skills"/>
+            <Button Grid.Column="1" Content="Clear search" Click="ClearSkillSearch"/>
+          </Grid>
+          <DockPanel Margin="0,4">
+            <CheckBox x:Name="SelectedOnly" DockPanel.Dock="Right" Content="Selected only" Checked="SkillSearchChanged" Unchecked="SkillSearchChanged"/>
+            <TextBlock x:Name="SkillResults" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
+          <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="Skills"><ItemsControl.ItemTemplate><DataTemplate>
+              <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" Padding="0,5,8,5">
+                <CheckBox HorizontalContentAlignment="Stretch" Margin="0"
+                          IsChecked="{Binding Selected, NotifyOnSourceUpdated=True}" SourceUpdated="SkillSelectionChanged"
+                          AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding AccessibleDetails}">
+                  <StackPanel>
+                    <TextBlock TextWrapping="Wrap"><Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="{Binding Identity, Mode=OneWay}" FontSize="12"/></TextBlock>
+                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Installed}" TextWrapping="Wrap" FontSize="12">
+                      <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                        <DataTrigger Binding="{Binding Installed}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      </Style.Triggers></Style></TextBlock.Style>
+                    </TextBlock>
+                  </StackPanel>
+                </CheckBox>
+              </Border>
+            </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+          </ScrollViewer>
+          <TextBlock Text="Make skills available to these clients (client apps are installed separately)." TextWrapping="Wrap" Margin="0,12,0,0"/>
+          <WrapPanel x:Name="ClientChoices"/>
           <Label Content="_Repository folder" Target="{Binding ElementName=WorkspacePath}"/>
           <DockPanel><Button Content="_Browse…" DockPanel.Dock="Right" Click="SelectWorkspace"/><TextBox x:Name="WorkspacePath" AutomationProperties.Name="Repository folder" TextChanged="RepositoryChanged"/></DockPanel>
           <TextBlock x:Name="DiscoveryStatus" AutomationProperties.LiveSetting="Polite"/>
@@ -52,13 +83,6 @@
               </StackPanel></Expander>
             </StackPanel>
           </StackPanel>
-          <TextBlock Text="Make skills available to these clients (client apps are installed separately)." Margin="0,12,0,0"/>
-          <WrapPanel x:Name="ClientChoices"/>
-          <Expander Header="Choose capabilities" Margin="0,12"><StackPanel>          <ItemsControl x:Name="Skills"><ItemsControl.ItemTemplate><DataTemplate>
-            <StackPanel Margin="0,4"><CheckBox IsChecked="{Binding Selected}" Content="{Binding Title}" Checked="CapabilityChanged" Unchecked="CapabilityChanged" FontWeight="SemiBold"/><TextBlock Text="{Binding Description}"/><TextBlock Text="{Binding Installed}" FontSize="12"/></StackPanel>
-          </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-</StackPanel></Expander>
-          <TextBlock Text="Recommended scope: Documentation — User (across projects); Unity Scene Context and Windows Wizard UX — Workspace (this repository)." TextWrapping="Wrap" Margin="0,8,0,0"/>
           <TextBlock Text="One scope covers selected skills; install mixed recommendations separately. Codex workspace installs use portable copies." TextWrapping="Wrap" Margin="0,4,0,0"/>
           <Expander Header="Advanced client installation" Margin="0,12"><StackPanel>          <Label Content="Installation _scope" Target="{Binding ElementName=Scope}"/>
           <ComboBox x:Name="Scope" SelectedIndex="0" SelectionChanged="ScopeChanged" AutomationProperties.Name="Installation scope"><ComboBoxItem Content="User — across projects"/><ComboBoxItem Content="Workspace — this repository"/></ComboBox>
@@ -75,9 +99,10 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto"><DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="Review setup" FontSize="20" FontWeight="SemiBold"/>
-            <TextBlock x:Name="ReviewLocations" Margin="0,8"/>
-            <TextBlock x:Name="ReviewSummary" Margin="0,8" AutomationProperties.Name="Planned component actions"/>
-            <TextBlock x:Name="ReviewWarning" Margin="0,8" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="ReviewSkills" Margin="0,8,0,0" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ReviewLocations" Margin="0,8" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ReviewSummary" Margin="0,8" TextWrapping="Wrap" AutomationProperties.Name="Planned component actions"/>
+            <TextBlock x:Name="ReviewWarning" Margin="0,8" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             <CheckBox x:Name="ApproveConflicts" Content="Replace the customized files listed in details; back them up first" Visibility="Collapsed"/>
             <CheckBox x:Name="ApproveMarketplace" Content="Replace the marketplace registration shown in details" Visibility="Collapsed"/>
             <CheckBox x:Name="ApproveDependencies" Content="Approve the dependency replacements listed above" Visibility="Collapsed"/>
