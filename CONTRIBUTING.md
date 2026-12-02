@@ -53,7 +53,7 @@ If a customization should benefit the shared baseline, submit it as a pull reque
 | Installer scripts or runtime helpers | Run the shared regression runner below; test installation changes against isolated fixtures before publishing |
 | Desktop installer | Also run the [desktop development checks](tools/installer/README.md#build-and-run-from-source) |
 | Unity Editor C# | Also perform a Unity-generated project build or real Editor compilation check; see [Unity development](#unity-scene-context-development) |
-| Release assets | Follow the [manual build and acceptance workflow](tools/installer/README.md#verify-and-publish-a-release-manually) |
+| Packaged installer | Follow the [packaged installer checks](tools/installer/README.md#verify-a-packaged-build) |
 
 The shared runner uses the exact pinned PowerShell version and launches each suite in a fresh process under the same executable:
 
@@ -131,4 +131,4 @@ For one billable task pair with a disposable Windows Editor project, run `pwsh -
 
 Review `git diff` and `git status` for unintended files. Keep generated project context, credentials, caches, build outputs, and machine-specific paths out of commits. Update the documentation nearest the changed contract and link to it instead of duplicating it. Report checks actually run, their results, and unavailable Editor/client verification.
 
-Plugins are versioned independently in their manifests. The desktop installer has its own release version and workflow; use the [release guide](tools/installer/README.md#verify-and-publish-a-release-manually) for packaging and publication. Do not hand-edit generated catalogs or bundles.
+Plugins are versioned independently in their manifests. The desktop installer has its own version. Use the [installer build script](tools/installer/README.md#build-and-run-from-source) to generate the catalog and bundle.

@@ -6,7 +6,7 @@ For provider destinations and the lifecycle of portable skills, see the [shared 
 
 ## Download and use
 
-From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release and download **AgentSkillsInstaller-win-x64.exe** from its **Assets**. Double-click it in File Explorer. Published executables include a matching skill bundle and the .NET runtime; no clone or .NET installation is needed. GitHub's automatic **Source code** archives are source snapshots, not the built wizard. Releases are built, tested, and uploaded manually by the maintainer.
+From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release and download **AgentSkillsInstaller-win-x64.exe** from its **Assets**. Double-click it in File Explorer. Published executables include a matching skill bundle and the .NET runtime; no clone or .NET installation is needed. GitHub's automatic **Source code** archives are source snapshots, not the built wizard.
 
 If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
@@ -67,19 +67,9 @@ To build a standalone EXE with an embedded skill bundle, also install Python 3 f
 pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 ```
 
-The script validates plugins, creates the skill bundle, and runs `dotnet publish` locally. It does not upload files or create a GitHub release. Double-click `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Generated output stays gitignored under `tools/installer/artifacts/`; distribute it through release assets.
+The script validates plugins, creates the skill bundle, and runs `dotnet publish` locally. Double-click `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Build output is gitignored under `tools/installer/artifacts/`.
 
-## Verify and publish a release manually
-
-Use a clean checkout of the commit you intend to release. Install the [regression prerequisites](../../CONTRIBUTING.md#verification) and .NET 10 SDK, then run from the repository root:
-
-```powershell
-pwsh -NoProfile -File ./tests/run-regression.ps1
-dotnet run --project tools/installer/AgentSkills.Installer.Tests -c Release
-pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
-```
-
-Stop if any command fails. Use a new `X.Y.Z` version for each release. The Windows regression workflow continues to run checks and build/test the installer; GitHub Actions does not package or publish releases.
+## Verify a packaged build
 
 The packaged executable also accepts `--smoke-test=<output-folder>` to check catalog search and selection, review, and a portable install into a disposable workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It saves setup and review screenshots at default and minimum window sizes, a results screenshot, and `result.txt`. It removes its temporary workspace afterward.
 
@@ -102,19 +92,9 @@ try {
 finally { $env:AGENT_SKILLS_INSTALLER_DATA_ROOT = $previousDataRoot }
 ```
 
-Inspect the images and results in `$smokeOutput`. After completing the [manual acceptance checks](#manual-release-acceptance):
+Inspect the images and results in `$smokeOutput`, then run the manual checks.
 
-1. Push the tested source commit to GitHub. Open the repository's **Releases** page and select **Draft a new release**.
-2. Choose or create the tag `installer-vX.Y.Z`, matching the version passed to the build script. For a new tag, select the tested commit as its target. Creating a tag does not build or upload the installer.
-3. Set a title such as `Agent Skills Installer X.Y.Z`. Describe the included skill changes, Windows 11 x64 requirement, how to download and run the EXE, and whether it is unsigned.
-4. Attach all four files from the same `tools/installer/artifacts/` build: `AgentSkillsInstaller-win-x64.exe`, `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Keep these names: the wizard's **Latest GitHub release** feature needs the bundle, catalog, and checksums as separate assets. Uploading only the EXE lets users run its embedded bundle but does not support that download feature.
-5. Select **Save draft**, then review the version, target commit, notes, and attached files. If you sign the EXE, regenerate its entry in `checksums.sha256` before uploading. Never replace assets in an already published version.
-6. For a stable release, leave **This is a pre-release** unchecked, select **Set as latest release** when offered, and click **Publish release**. Drafts and prereleases are excluded from the wizard's stable release lookup, which requires an `installer-v` tag.
-7. Check the public release page and verify that the EXE and all companion assets are downloadable. Share that release page with users.
-
-See GitHub's [manual release instructions](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) for the release form.
-
-### Manual release acceptance
+### Manual installer checks
 
 - On a clean Windows 11 x64 machine without Git, .NET, or PowerShell, launch the EXE, install PowerShell with consent, and install a portable skill from the included bundle.
 - Exercise client multi-selection, workspace paths containing spaces and Unicode, and user/workspace transitions.
