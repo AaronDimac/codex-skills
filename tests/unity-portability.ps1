@@ -34,6 +34,9 @@ try {
     $alias = Join-Path $fixture 'root-alias'
     New-Item -ItemType $linkType -Path $alias -Target $root | Out-Null
     Check (Test-AgentPathEqual $alias $root) 'Existing root aliases canonicalize'
+    $nestedAlias = Join-Path $fixture 'library-alias'
+    New-Item -ItemType $linkType -Path $nestedAlias -Target (Join-Path $alias 'Library') | Out-Null
+    Check (Test-AgentPathEqual $nestedAlias (Join-Path $root 'Library')) 'Aliases in ancestors of a link target also canonicalize'
     $link = Join-Path $root 'Assets/escape'
     New-Item -ItemType $linkType -Path $link -Target $fixture | Out-Null
     Reject { New-SerializedContext $root 'Assets/escape/outside.asset' } 'Saved asset lookup rejects linked descendants'

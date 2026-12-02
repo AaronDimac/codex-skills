@@ -213,7 +213,7 @@ try {
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)
     Check ($snapshot.instructions.Contains((Join-Path $root 'Assets/Historical/AGENTS.md'))) 'Historical asset scopes include applicable repository instructions'
     $repositoryPrefix = (ConvertTo-AgentFullPath $root) + [IO.Path]::DirectorySeparatorChar
-    Check (@($snapshot.instructions.Keys | Where-Object { -not $_.StartsWith($repositoryPrefix,(Get-AgentPathComparison)) }).Count -eq 0) 'Repository instructions stop at the canonical Git root'
+    Check (@($snapshot.instructions.Keys | Where-Object { -not (ConvertTo-AgentFullPath $_).StartsWith($repositoryPrefix,(Get-AgentPathComparison)) }).Count -eq 0) 'Repository instructions stop at the canonical Git root'
     [IO.File]::WriteAllText((Join-Path $root 'Assets/AGENTS.md'),'New instructions')
     Check ((Get-BenchmarkStateFingerprint $snapshot) -cne (Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)))) 'New instruction files invalidate snapshot'
     Remove-Item -LiteralPath (Join-Path $root 'Assets/AGENTS.md')
