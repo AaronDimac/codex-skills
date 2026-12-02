@@ -19,20 +19,28 @@ function ConvertTo-AgentFullPath {
     # Resolve existing ancestors, including macOS /var and /tmp aliases, without
     # requiring the final path to exist. Callers separately reject links below
     # their trusted root before accessing managed content.
-    $full = [IO.Path]::GetFullPath($Path)
-    $root = [IO.Path]::GetPathRoot($full)
-    $current = $root
-    foreach ($part in $full.Substring($root.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)) {
-        $current = Join-Path $current $part
-        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if ($item -and $item.LinkTarget) {
-            $target = $item.ResolveLinkTarget($true)
-            if (-not $target) { throw "Cannot resolve linked path: $current" }
-            $current = $target.FullName
+    $activeLinks = [Collections.Generic.HashSet[string]]::new((Get-AgentPathComparer))
+    function Resolve-Ancestors([string]$Candidate) {
+        $full = [IO.Path]::GetFullPath($Candidate)
+        $root = [IO.Path]::GetPathRoot($full)
+        $current = $root
+        foreach ($part in $full.Substring($root.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)) {
+            $current = [IO.Path]::Combine($current, $part)
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+            if ($item -and $item.LinkTarget) {
+                $link = $current
+                if (-not $activeLinks.Add($link)) { throw "Circular linked path: $link" }
+                try {
+                    $target = $item.ResolveLinkTarget($true)
+                    if (-not $target) { throw "Cannot resolve linked path: $link" }
+                    $current = Resolve-Ancestors $target.FullName
+                } finally { [void]$activeLinks.Remove($link) }
+            }
         }
+        if ($current.Length -gt $root.Length) { $current = $current.TrimEnd([IO.Path]::DirectorySeparatorChar) }
+        $current
     }
-    if ($current.Length -gt $root.Length) { $current = $current.TrimEnd([IO.Path]::DirectorySeparatorChar) }
-    $current
+    Resolve-Ancestors $Path
 }
 
 function Test-AgentPathEqual {

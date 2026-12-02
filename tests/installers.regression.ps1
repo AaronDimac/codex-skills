@@ -11,7 +11,8 @@ $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $portableInstaller = Join-Path $repositoryRoot 'scripts/install-agent-skill.ps1'
 $compatibilityInstaller = Join-Path $repositoryRoot 'plugins/unity-scene-context/scripts/install-project.ps1'
 $sourceSkill = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context'
-$testRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("unity-scene-context-tests-{0}" -f [Guid]::NewGuid().ToString('N'))
+$tempRoot = ConvertTo-AgentFullPath ([IO.Path]::GetTempPath())
+$testRoot = Join-Path $tempRoot ("unity-scene-context-tests-{0}" -f [Guid]::NewGuid().ToString('N'))
 $script:assertions = 0
 
 function Assert-True {
@@ -313,8 +314,8 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 finally {
     $resolvedTestRoot = [System.IO.Path]::GetFullPath($testRoot)
-    $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-    if ($resolvedTestRoot.StartsWith($resolvedTemp, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
+    $tempPrefix = $tempRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if ($resolvedTestRoot.StartsWith($tempPrefix, (Get-AgentPathComparison)) -and (Test-Path -LiteralPath $resolvedTestRoot)) {
         Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
     }
 }

@@ -28,12 +28,15 @@ try {
     Reject { Assert-AgentPathWithinRoot $root (Join-Path $fixture 'project-other/file') } 'Sibling prefixes cannot escape containment'
     Reject { Assert-AgentPathWithinRoot $root (Join-Path $root '../outside') } 'Parent traversal cannot escape containment'
     $result = Join-Path $root 'Library/AgentContext/Results/result.json'
-    Check ((Get-AgentContextSafeResultPath $result $root) -eq $result) 'Result validation accepts a contained path'
+    Check ((Get-AgentContextSafeResultPath $result $root) -ceq (ConvertTo-AgentFullPath $result)) 'Result validation canonicalizes a contained path'
     Reject { Get-AgentContextSafeResultPath (Join-Path $root 'Library/AgentContext/Results-other/result.json') $root } 'Result validation rejects sibling directories'
     $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
     $alias = Join-Path $fixture 'root-alias'
     New-Item -ItemType $linkType -Path $alias -Target $root | Out-Null
     Check (Test-AgentPathEqual $alias $root) 'Existing root aliases canonicalize'
+    $nestedAlias = Join-Path $fixture 'library-alias'
+    New-Item -ItemType $linkType -Path $nestedAlias -Target (Join-Path $alias 'Library') | Out-Null
+    Check (Test-AgentPathEqual $nestedAlias (Join-Path $root 'Library')) 'Aliases in ancestors of a link target also canonicalize'
     $link = Join-Path $root 'Assets/escape'
     New-Item -ItemType $linkType -Path $link -Target $fixture | Out-Null
     Reject { New-SerializedContext $root 'Assets/escape/outside.asset' } 'Saved asset lookup rejects linked descendants'
@@ -90,8 +93,11 @@ try {
                 foreach ($directory in @('Assets', 'Packages', 'ProjectSettings')) { New-Item -ItemType Directory -Path (Join-Path $caseRoot "$name/$directory") -Force | Out-Null }
             }
             Check (@(Get-ChildItem -LiteralPath $caseRoot -Directory).Count -eq 2) 'The configured filesystem is case-sensitive'
-            $found = & (Get-AgentPowerShellPath) -NoProfile -File (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot 2>&1
-            Check ($LASTEXITCODE -ne 0 -and ($found | Out-String) -match 'Multiple Unity projects') 'Case-distinct projects remain ambiguous'
+            $resolutionError = $null
+            $selectedProject = $null
+            try { $selectedProject = & (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot }
+            catch { $resolutionError = $_.Exception.Message }
+            Check ($resolutionError -like 'Multiple Unity projects*') "Case-distinct projects remain ambiguous. Selected: $selectedProject. Error: $resolutionError"
             $game = Join-Path $caseRoot 'Game'
             git -C $game init -q
             git -C $game config user.name Test

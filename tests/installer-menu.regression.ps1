@@ -175,7 +175,8 @@ if ($PSCmdlet.ShouldProcess($UnityProjectRoot, 'Install exporter fixture')) {
     try {
         $process.StandardInput.Close()
         if (-not $process.WaitForExit(10000)) { $process.Kill(); throw 'Redirected installer waited for input.' }
-        Assert-Menu ($process.ExitCode -ne 0 -and $process.StandardError.ReadToEnd() -match 'interactive terminal.*-Name and -Provider') 'Redirected invocation did not give usage guidance.'
+        $stderr = $process.StandardError.ReadToEnd()
+        Assert-Menu ($process.ExitCode -ne 0 -and $stderr -match 'interactive terminal' -and $stderr -match '-Name' -and $stderr -match '-Provider') "Redirected invocation exited $($process.ExitCode) without usage guidance: $stderr"
     } finally { $process.Dispose() }
     Write-Host 'Terminal installer menu regression suite passed.'
 } finally {

@@ -378,19 +378,22 @@ function Assert-WorkflowBenchmarkPack($Pack, $Root) {
 }
 
 function Get-WorkflowBenchmarkInstructions($Root, $Pack) {
+    $Root=ConvertTo-AgentFullPath $Root
     $gitRoot=(& git -C $Root rev-parse --show-toplevel).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve repository instructions.' }
-    $gitRoot=[IO.Path]::GetFullPath($gitRoot)
+    $gitRoot=ConvertTo-AgentFullPath $gitRoot
+    $comparison=Get-AgentPathComparison
+    if (-not $Root.Equals($gitRoot,$comparison)) { [void](Assert-AgentPathWithinRoot $gitRoot $Root) }
     $paths=@();$cursor=$Root
     while ($cursor) {
         $paths+=Join-Path $cursor 'AGENTS.md'
-        if ($cursor.Equals($gitRoot,[StringComparison]::OrdinalIgnoreCase)) { break }
+        if ($cursor.Equals($gitRoot,$comparison)) { break }
         $cursor=Split-Path $cursor
     }
     $assets=@($Pack.inputs.Keys)+@($Pack.scenarios | ForEach-Object { $_.assetPaths })
     foreach ($asset in @($assets | Sort-Object -Unique)) {
         $cursor=Split-Path (Get-WorkflowBenchmarkPath $Root $asset)
-        while ($cursor -and -not $cursor.Equals($Root,[StringComparison]::OrdinalIgnoreCase)) { $paths+=Join-Path $cursor 'AGENTS.md';$cursor=Split-Path $cursor }
+        while ($cursor -and -not $cursor.Equals($Root,$comparison)) { $paths+=Join-Path $cursor 'AGENTS.md';$cursor=Split-Path $cursor }
     }
     $hashes=[ordered]@{};$texts=@()
     foreach ($path in @($paths | Sort-Object -Unique)) {

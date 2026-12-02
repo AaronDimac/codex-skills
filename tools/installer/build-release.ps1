@@ -10,12 +10,16 @@ New-Item -ItemType Directory -Path $output -Force|Out-Null
 if($LASTEXITCODE){throw 'Plugin validation failed.'}
 $bundle=Join-Path $output 'skill-bundle.zip'
 $marketplace=Get-Content -Raw -LiteralPath (Join-Path $root '.agents/plugins/marketplace.json')|ConvertFrom-Json
-$paths=@('.agents/plugins/marketplace.json','tests/toolchain.json','LICENSE','README.md')
-$paths+=@(Get-ChildItem -LiteralPath (Join-Path $root 'scripts') -File|ForEach-Object {[IO.Path]::GetRelativePath($root,$_.FullName)})
+$bundlePaths=@('.agents/plugins/marketplace.json','tests/toolchain.json','LICENSE','README.md',':(glob)scripts/*')
 foreach($plugin in $marketplace.plugins){
     if($plugin.name -notmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$'){throw 'Invalid plugin name.'}
-    $paths+=@(Get-ChildItem -LiteralPath (Join-Path $root "plugins/$($plugin.name)") -File -Recurse -Force|ForEach-Object {[IO.Path]::GetRelativePath($root,$_.FullName)})
+    $bundlePaths+="plugins/$($plugin.name)"
 }
+$paths=@(& git -C $root -c core.quotepath=false ls-files -- $bundlePaths)
+if($LASTEXITCODE -or -not $paths){throw 'Could not list tracked release inputs.'}
+$ignored=@(& git -C $root ls-files --cached --ignored --exclude-per-directory=.gitignore -- $bundlePaths)
+if($LASTEXITCODE){throw 'Could not check release inputs against repository ignore rules.'}
+if($ignored){throw "Tracked release inputs match repository ignore rules: $($ignored -join ', ')"}
 $stream=[IO.File]::Open($bundle,[IO.FileMode]::Create)
 try{
     $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$true)
@@ -26,11 +30,14 @@ try{
         try{$sourceStream.CopyTo($target)}finally{$sourceStream.Dispose();$target.Dispose()}
     }}finally{$zip.Dispose()}
 }finally{$stream.Dispose()}
-$plugins=@($marketplace.plugins|ForEach-Object {
-    $pluginRoot=Join-Path $root "plugins/$($_.name)"
+$plugins=@(foreach($plugin in $marketplace.plugins){
+    $pluginRoot=Join-Path $root "plugins/$($plugin.name)"
     $manifest=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot '.codex-plugin/plugin.json')|ConvertFrom-Json
-    $descriptor=$null;if(Test-Path -LiteralPath (Join-Path $pluginRoot 'installation.json')){$descriptor=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot 'installation.json')|ConvertFrom-Json}
-    [ordered]@{name=$manifest.name;version=$manifest.version;displayName=$manifest.interface.displayName;description=$manifest.description;skills=@(Get-ChildItem -LiteralPath (Join-Path $pluginRoot $manifest.skills) -Directory|ForEach-Object Name);installation=$descriptor}
+    $descriptor=$null;if("plugins/$($plugin.name)/installation.json" -in $paths){$descriptor=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot 'installation.json')|ConvertFrom-Json}
+    $skillsDirectory=$manifest.skills -replace '^\./|/$',''
+    $skillsPrefix="plugins/$($plugin.name)/$skillsDirectory/"
+    $skills=@(foreach($path in $paths){if($path -cmatch ('^' + [regex]::Escape($skillsPrefix) + '([^/]+)/SKILL\.md$')){$Matches[1]}})
+    [ordered]@{name=$manifest.name;version=$manifest.version;displayName=$manifest.interface.displayName;description=$manifest.description;skills=$skills;installation=$descriptor}
 })
 [ordered]@{schemaVersion=1;installerVersion=$Version;minimumInstallerVersion='0.2.0';bundleSha256=(Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant();plugins=$plugins}|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $output 'catalog.json') -Encoding utf8NoBOM
 & dotnet publish (Join-Path $PSScriptRoot 'AgentSkills.Installer/AgentSkills.Installer.csproj') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$Version -p:PublishTrimmed=false -o (Join-Path $output 'publish') --nologo

@@ -1,10 +1,11 @@
 {
-  "contractVersion": "5",
+  "contractVersion": "6",
   "requiredVersion": "1.1.0",
   "probeAfterVersion": "1.0.0-beta.13",
   "versionPolicy": "tested-or-newer-with-operation-validation",
   "requiredChannel": "",
   "officialInstallerUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/install.ps1",
+  "officialInstallerSha256": "96955a848d8c1b308a6d38548e0f6df95e3d3085d59be6edb83a7b64bafd62d4",
   "requiredCommands": [
     "vcs diff"
   ],

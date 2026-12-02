@@ -13,12 +13,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  packaging:
+  validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      regression: ${{ steps.scope.outputs.regression }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Validate plugin packaging
         run: python3 tests/validate-plugins.py
+      - name: Detect installer and Unity changes
+        id: scope
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "regression=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The PR checkout is the test merge commit. Its first parent is the base.
+          status=0
+          git diff --quiet HEAD^1 HEAD -- .gitignore .agents/plugins/marketplace.json .github/scripts .github/workflows scripts tests tools/installer plugins/unity-scene-context || status=$?
+          case "$status" in
+            0) echo "regression=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "regression=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  windows:
+    needs: validate
+    if: needs.validate.outputs.regression == 'true'
+    uses: ./.github/workflows/windows.yml
+
+  packaging:
+    needs: [validate, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require validation and applicable Windows regression
+        shell: bash
+        env:
+          VALIDATION: ${{ needs.validate.result }}
+          RUN_REGRESSION: ${{ needs.validate.outputs.regression }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          test "$VALIDATION" = success
+          case "$RUN_REGRESSION" in
+            true)
+              test "$WINDOWS" = success
+              ;;
+            false)
+              test "$WINDOWS" = skipped
+              ;;
+            *) echo "Missing regression scope result." >&2; exit 1 ;;
+          esac

@@ -23,7 +23,7 @@ Use the [installation route comparison](docs/installation.md#choose-an-installat
 
 ### Windows installer wizard
 
-On Windows 11 x64, look for a stable release tagged `installer-vX.Y.Z`. Download **AgentSkillsInstaller-win-x64.exe** from its **Assets** and double-click it in File Explorer. [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases)
+On Windows 11 x64, look for a stable release tagged `installer-vX.Y.Z`. Download **AgentSkillsInstaller-win-x64.exe** from its **Assets**, [verify the download](tools/installer/README.md#verify-release-downloads), and open it in File Explorer. [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases)
 
 In **Setup**, choose your skills, clients, and repository folder. Select **Review changes**, check the destinations, and approve any replacements you want to make. Select **Install / update**, then start a new client session after setup completes.
 

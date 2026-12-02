@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 $ErrorActionPreference='Stop'
 $helpers=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
+Import-Module (Join-Path $helpers 'agent-platform.psm1') -DisableNameChecking
 Import-Module (Join-Path $helpers 'unity-context-benchmark.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $helpers 'unity-workflow-benchmark.psm1') -Force -DisableNameChecking
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('usc-workflow-tests-'+[guid]::NewGuid().ToString('N'))
@@ -209,9 +210,13 @@ try {
     Check ((@($observations | Where-Object eligible | ForEach-Object requestId) -join ',') -ceq 'cached,current') 'Live evidence counts only new successful asset responses from the selected Editor session'
     Check (@($observations | Where-Object dirty).Count -eq 1 -and -not @(Get-WorkflowBenchmarkEditorResponses $bridge $seen $root 'selected-session' @('Assets/Main.unity')).Count) 'Dirty evidence is detected and observed responses are never reused as new'
     $pack.scenarios[1].assetPaths+=@('Assets/Historical/Old.prefab')
+    $parentInstructions = Join-Path $fixture 'AGENTS.md'
+    Set-Content -LiteralPath $parentInstructions -Value 'Instructions outside the fixture repository.'
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)
-    Check ($snapshot.instructions.Contains((Join-Path $root 'Assets/Historical/AGENTS.md'))) 'Historical asset scopes include applicable repository instructions'
-    Check (@($snapshot.instructions.Keys | Where-Object { -not $_.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) 'Repository instructions stop at Git root, normalizing Windows separators'
+    Check ($snapshot.instructions.Contains((ConvertTo-AgentFullPath (Join-Path $root 'Assets/Historical/AGENTS.md')))) 'Historical asset scopes include applicable repository instructions'
+    Check (-not $snapshot.instructions.Contains((ConvertTo-AgentFullPath $parentInstructions))) 'Instructions outside the Git root are excluded'
+    $repositoryPrefix = (ConvertTo-AgentFullPath $root) + [IO.Path]::DirectorySeparatorChar
+    Check (@($snapshot.instructions.Keys | Where-Object { -not (ConvertTo-AgentFullPath $_).StartsWith($repositoryPrefix,(Get-AgentPathComparison)) }).Count -eq 0) 'Repository instructions stop at the canonical Git root'
     [IO.File]::WriteAllText((Join-Path $root 'Assets/AGENTS.md'),'New instructions')
     Check ((Get-BenchmarkStateFingerprint $snapshot) -cne (Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)))) 'New instruction files invalidate snapshot'
     Remove-Item -LiteralPath (Join-Path $root 'Assets/AGENTS.md')

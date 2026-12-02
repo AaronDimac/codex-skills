@@ -29,8 +29,8 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
 | [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
 | [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` |
-| [`.github/workflows/windows.yml`](.github/workflows/windows.yml) | Manually triggered Windows regressions, desktop installer build, and core tests |
-| [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | Manually triggered Linux x64/macOS ARM64 regressions; macOS case-sensitive volume checks |
+| [`.github/workflows/windows.yml`](.github/workflows/windows.yml) | Windows regressions, desktop installer build, and core tests |
+| [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
 | [`.agents/skills/unity-cli-release-review/`](.agents/skills/unity-cli-release-review/SKILL.md) | Maintainer-only CLI review workflow; excluded from published skills |
 
 Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
@@ -61,13 +61,11 @@ The shared runner uses the exact pinned PowerShell version and launches each sui
 pwsh -NoProfile -File ./tests/run-regression.ps1
 ```
 
-The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The manual GitHub regression workflows download the pinned PowerShell archive and verify its published SHA-256 checksum. Toolchain updates must change the pin and pass the runner locally and in CI.
+The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub regression workflows download the pinned PowerShell archive and verify its published SHA-256 checksum. Toolchain updates must change the pin and pass the runner locally and in CI.
 
-GitHub runs only packaging validation automatically, on pull requests and pushes to `main`. Run the full regressions locally with the command above or choose **Run workflow** on [Windows regression](.github/workflows/windows.yml) for the Windows suite, WPF build, and desktop installer core tests.
+GitHub validates plugin packaging on pull requests and pushes to `main`. Pull requests that change installer or Unity Scene Context code, shared scripts or tests, the marketplace catalog, ignore rules, or workflows also run the Windows regression. The required `packaging` check reports the combined result.
 
-Contributors making changes for macOS or Linux must manually run the shared regression command above on each OS their change targets before submitting a pull request, and report the OS and results in the pull request description.
-
-The [macOS and Linux regression workflow](.github/workflows/portability.yml) is manual-only. Dispatch it on the contribution branch to run both Linux x64 and macOS ARM64 jobs, including the case-sensitive filesystem checks. If you cannot dispatch workflows in the repository, ask a maintainer to run it for your branch.
+Run the full regressions locally with the command above. Maintainers can dispatch [Windows regression](.github/workflows/windows.yml) or [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check. Run the portability workflow when a change needs Linux or macOS coverage.
 
 ### Skill validation
 
@@ -131,4 +129,4 @@ For one billable task pair with a disposable Windows Editor project, run `pwsh -
 
 Review `git diff` and `git status` for unintended files. Keep generated project context, credentials, caches, build outputs, and machine-specific paths out of commits. Update the documentation nearest the changed contract and link to it instead of duplicating it. Report checks actually run, their results, and unavailable Editor/client verification.
 
-Plugins are versioned independently in their manifests. The desktop installer has its own version. Use the [installer build script](tools/installer/README.md#build-and-run-from-source) to generate the catalog and bundle.
+Plugins are versioned independently in their manifests. The desktop installer has its own version. See [Draft a release](tools/installer/README.md#draft-a-release) for the attested release workflow.

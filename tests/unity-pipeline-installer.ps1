@@ -121,7 +121,8 @@ class PipelineFixture {
     Check ($metadata.pipeline.activation -eq 'notVerified' -and $output -match 'activation pending') 'No Editor leaves activation unverified and core setup successful'
     $calls = @(Get-Calls)
     Check (@($calls | Where-Object { $_ -match '^pipeline\|install\|--project-path\|' }).Count -eq 1) 'Installation is invoked once'
-    Check ($calls[-1] -like "*--project-path|$project|--format|json|--non-interactive*") 'Explicit spaced project path and noninteractive JSON are preserved'
+    $canonicalProject = ConvertTo-AgentFullPath $project
+    Check ($calls[-1] -like "*--project-path|$canonicalProject|--format|json|--non-interactive*") 'Explicit spaced project path and noninteractive JSON are preserved'
     $manifest = Get-Content -Raw "$project/Packages/manifest.json" | ConvertFrom-Json
     Check ($manifest.dependencies.'com.unity.other' -eq '1.0.0') 'Unrelated dependency survives installation'
     Clear-Calls
@@ -203,7 +204,8 @@ class PipelineFixture {
     Check (@(Get-Calls).Count -eq 0) 'Installed canonical copy is self-contained and retains existing package'
     Add-Content "$installed/SKILL.md" 'local customization'
     $env:PIPELINE_FIXTURE_VERSION = '1.0.0-beta.9'
-    & $shell -NoProfile -File $portable -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $workspace -SetupProject -UnityProjectRoot $project -WaitForReadySeconds 1 -UnityCliPath $fake -InstallUnityCli -ReplaceUnityCli -InstallUnityPipeline -ReplaceUnityPipeline 2>&1 | Out-Null
+    $cliReplacement = @(if ($IsWindows) { '-InstallUnityCli'; '-ReplaceUnityCli' })
+    & $shell -NoProfile -File $portable -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $workspace -SetupProject -UnityProjectRoot $project -WaitForReadySeconds 1 -UnityCliPath $fake @cliReplacement -InstallUnityPipeline -ReplaceUnityPipeline 2>&1 | Out-Null
     Check ($LASTEXITCODE -ne 0 -and @((Get-Calls) | Where-Object { $_ -match '^pipeline\|' }).Count -eq 0) 'Customization preflight precedes external installation'
     $env:PIPELINE_FIXTURE_VERSION = '1.0.0-beta.13'
 
@@ -212,8 +214,9 @@ class PipelineFixture {
     New-Item -ItemType Directory -Path $previewWorkspace | Out-Null
     $previewProject = New-Project 'portable preview project'
     $before = (Get-FileHash "$previewProject/Packages/manifest.json").Hash
-    $preview = & $shell -NoProfile -File $portable -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $previewWorkspace -SetupProject -UnityProjectRoot $previewProject -UnityCliPath $fake -InstallUnityCli -InstallUnityPipeline -WhatIf 2>&1
-    Check ($LASTEXITCODE -eq 0 -and ($preview | Out-String) -match 'What if:.*com.unity.pipeline') 'Portable WhatIf exposes the package action'
+    $cliInstall = @(if ($IsWindows) { '-InstallUnityCli' })
+    $preview = & $shell -NoProfile -File $portable -Name unity-scene-context -Provider All -Scope Workspace -RepoRoot $previewWorkspace -SetupProject -UnityProjectRoot $previewProject -UnityCliPath $fake @cliInstall -InstallUnityPipeline -WhatIf 2>&1
+    Check ($LASTEXITCODE -eq 0 -and ($preview | Out-String) -match 'What if:.*com.unity.pipeline') "Portable WhatIf exposes the package action: $preview"
     Check (-not (Test-Path "$previewWorkspace/.agents") -and -not (Test-Path "$previewProject/Library") -and (Get-FileHash "$previewProject/Packages/manifest.json").Hash -eq $before) 'Combined WhatIf makes no skill, metadata or package writes'
     Check (@((Get-Calls) | Where-Object { $_ -ne '--version' }).Count -eq 0) 'Combined WhatIf only performs local CLI version detection'
     Clear-Calls
