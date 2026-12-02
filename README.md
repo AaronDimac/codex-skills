@@ -7,6 +7,7 @@ The portable installer provides destinations for Codex, Claude Code, Gemini CLI,
 - **Install a capability:** use the [shared installation guide](docs/installation.md) for client destinations, verification, updates, and removal, then follow the plugin's own setup guide.
 - **Maintain the repository:** start with [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, development prerequisites, and checks.
 - **Add a capability:** follow [Add a plugin or skill](docs/adding-plugins.md) for a complete packaging example and an isolated installation check.
+- **Evaluate Unity Scene Context:** see the [live Editor benchmark results and replication guide](docs/benchmarks/README.md) for XR-Apiary and Bruce Power.
 
 ## Available plugins
 
