@@ -1,6 +1,7 @@
 #requires -Version 7.6
 #requires -PSEdition Core
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'unity-context-benchmark.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -DisableNameChecking
@@ -92,11 +93,37 @@ function Get-WorkflowBenchmarkToolPath($UnityDependency) {
     return $paths -join [IO.Path]::PathSeparator
 }
 
-function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $RepositoryRoot, $Revisions, $Overrides, $Environment, $LogPath, $UnityDependency, $SkillPath, $SkillHash) {
+function Get-WorkflowBenchmarkEditorSession($Root) {
+    $status=& (Join-Path $PSScriptRoot 'invoke-agent-context.ps1') -UnityProjectRoot $Root -Operation editorStatus -TimeoutSeconds 10 -DisableCliRecovery
+    if (-not $status.success -or -not $status.runtimeFresh -or -not $status.editorSessionId -or
+        -not $status.projectPath -or -not (Test-AgentPathEqual $status.projectPath $Root) -or $status.activeSceneIsDirty -ne $false) {
+        throw 'Live benchmark preflight requires a responsive idle Editor, a clean active scene, and a verified bridge session for this project.'
+    }
+    return $status.editorSessionId
+}
+
+function Get-WorkflowBenchmarkEditorResponses($Directory, $Seen, $Root, $Session, [string[]]$AssetPaths) {
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.response.json' -File | Sort-Object Name) {
+        if (-not $Seen.Add($file.Name)) { continue }
+        $response=Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -AsHashtable
+        $paths=@($response.contentIdentities | ForEach-Object path)
+        $dirty=$response.activeSceneIsDirty -ne $false -or @($response.contentIdentities | Where-Object dirty).Count -gt 0
+        $eligible=$response.schemaVersion -ceq '3.0' -and $response.editorSessionId -ceq $Session -and
+            $response.projectPath -and (Test-AgentPathEqual $response.projectPath $Root) -and
+            $response.success -eq $true -and $response.provenance -cin @('live','cached') -and -not $dirty -and
+            $file.Name -ceq "$($response.request.requestId).response.json" -and
+            $response.request.operation -cin @('sceneIndex','findObjects','assetIndex','objectDetails','batchObjectDetails','assetDetails','prefabQuery','prefabDetails','referenceSearch','compareObjects','compareScenes','descendantComponents','sceneWiringSummary') -and
+            @($paths | Where-Object { $_ -cin $AssetPaths }).Count -gt 0
+        @{requestId=$response.request.requestId;operation=$response.request.operation;provenance=$response.provenance;paths=$paths;dirty=$dirty;eligible=$eligible}
+    }
+}
+
+function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $RepositoryRoot, $Revisions, $Overrides, $Environment, $LogPath, $UnityDependency, $SkillPath, $SkillHash, $ExpectedEditorSession) {
     $probe=Join-Path $Workspace 'git-access-probe.ps1'
     $inputData=@{project=$Root;repository=$RepositoryRoot;revisions=@($Revisions)}
     if ($UnityDependency) { $inputData.unityCli=$UnityDependency }
     if ($SkillHash) { $inputData.skillPath=Join-Path $SkillPath 'SKILL.md' }
+    if ($ExpectedEditorSession) { $inputData.expectedEditorSession=$ExpectedEditorSession }
     $inputPath=Join-Path $Workspace 'git-access-input.json'
     Write-BenchmarkJson $inputPath $inputData
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'test-workflow-git-access.ps1') -Destination $probe
@@ -112,6 +139,7 @@ function Test-WorkflowBenchmarkGitAccess($Executable, $Workspace, $Root, $Reposi
     if (-not $result.success -or $result.repository -cne $RepositoryRoot -or (ConvertTo-Json -InputObject @($result.revisions) -Compress) -cne (ConvertTo-Json -InputObject @($Revisions) -Compress)) { throw 'Sandbox Git probe did not verify the selected repository and revisions.' }
     if ($UnityDependency -and ($result.unityCli.version -cne $UnityDependency.version -or $result.unityCli.sha256 -cne $UnityDependency.sha256)) { throw 'Sandbox probe did not verify the selected Unity CLI.' }
     if ($SkillHash -and $result.skillSha256 -cne $SkillHash) { throw 'Sandbox probe did not verify the copied skill.' }
+    if ($ExpectedEditorSession -and $result.editorSessionId -cne $ExpectedEditorSession) { throw 'Sandbox probe did not verify the same live Editor session as the launcher.' }
     return $result
 }
 
@@ -124,6 +152,7 @@ function Invoke-WorkflowBenchmarkSmoke($Executable, $Worker, $Root, $Asset, $Dir
     $inputPath=Join-Path $Worker.workspace 'worker-smoke.json'
     $inputData=@{project=$Root;asset=$Asset}
     if ($Condition -eq 'skill') { $inputData.skill=$Worker.skillPath }
+    if ($Expected.editorSessionId) { $inputData.liveEditor=$true }
     Write-BenchmarkJson $inputPath $inputData
     [IO.File]::WriteAllText($scriptPath,@'
 $ErrorActionPreference='Stop'
@@ -131,10 +160,17 @@ $data=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'worker-smoke.json') -Ra
 $result=@{projectSha256=(Get-FileHash -LiteralPath (Join-Path $data.project $data.asset)).Hash}
 if ($data.skill) {
     $result.skillSha256=(Get-FileHash -LiteralPath (Join-Path $data.skill 'SKILL.md')).Hash
-    $asset=& (Join-Path $data.skill 'scripts/invoke-unity-asset-context.ps1') -UnityProjectRoot $data.project -AssetPath $data.asset -MaxGroups 1 | ConvertFrom-Json -AsHashtable
-    $result.helperSha256=([string]$asset.source.sha256).ToUpperInvariant()
+    if ($data.liveEditor) {
+        $query=@{assetPath=$data.asset;include=@('hierarchy')} | ConvertTo-Json -Compress
+        $asset=& (Join-Path $data.skill 'scripts/invoke-agent-context.ps1') -UnityProjectRoot $data.project -Operation assetDetails -QueryJson $query -TimeoutSeconds 15 -DisableCliRecovery
+        if (-not $asset.success -or -not $asset.runtimeFresh -or $asset.activeSceneIsDirty -ne $false) { throw 'Live assetDetails smoke failed.' }
+        $result.editorSessionId=$asset.editorSessionId
+    } else {
+        $asset=& (Join-Path $data.skill 'scripts/invoke-unity-asset-context.ps1') -UnityProjectRoot $data.project -AssetPath $data.asset -MaxGroups 1 | ConvertFrom-Json -AsHashtable
+        if (-not $asset.success -or $asset.coverage -eq 'incomplete') { throw 'Saved-state helper failed.' }
+        $result.helperSha256=([string]$asset.source.sha256).ToUpperInvariant()
+    }
     $result.helperOperation=$asset.operation
-    if (-not $asset.success -or $asset.coverage -eq 'incomplete') { throw 'Saved-state helper failed.' }
 }
 $result | ConvertTo-Json -Compress
 '@)
@@ -299,6 +335,8 @@ function Get-WorkflowBenchmarkEvaluation($Turn, $Answer) {
 function Assert-WorkflowBenchmarkPack($Pack, $Root) {
     if ($Pack.workflowProtocolVersion -ne 3 -or $Pack.workflowAnswerContractVersion -ne 2) { throw 'Unsupported workflow protocol or answer contract. Regenerate the workflow pack with workflowProtocolVersion=3 and workflowAnswerContractVersion=2, then review its new hash.' }
     if (-not $Pack.scenarios.Count -or -not $Pack.inputs.Count) { throw 'Empty workflow pack.' }
+    if ($Pack.Contains('evidenceMode') -and $Pack.evidenceMode -cnotin @('saved','liveEditor')) { throw 'Unknown workflow evidence mode.' }
+    if ($Pack.evidenceMode -ceq 'liveEditor' -and $Pack.revisions.Count) { throw 'Live Editor packs cannot contain historical comparisons.' }
     if ($Pack.repositoryRoot -cne (Get-WorkflowBenchmarkRepository $Root)) { throw 'Repository root differs from the prepared pack. Regenerate and review the pack.' }
     foreach ($path in $Pack.inputs.Keys) {
         $full=Get-WorkflowBenchmarkPath $Root $path
@@ -313,6 +351,9 @@ function Assert-WorkflowBenchmarkPack($Pack, $Root) {
         if ($scenario.id -notmatch '^[a-zA-Z0-9_-]+$' -or $ids.ContainsKey($scenario.id) -or $scenario.turns.Count -ne 3) { throw 'Each scenario needs a unique safe ID and exactly three turns.' }
         $ids[$scenario.id]=$true
         foreach ($path in $scenario.assetPaths) { $null=Get-WorkflowBenchmarkPath $Root $path }
+        if ($Pack.evidenceMode -ceq 'liveEditor' -and -not @($scenario.assetPaths | Where-Object { $_ -match '^Assets/.+\.(unity|prefab|asset)$' -and $Pack.inputs.Contains($_) }).Count) {
+            throw "Live workflow '$($scenario.id)' needs a hashed Unity asset under Assets/."
+        }
         foreach ($turn in $scenario.turns) {
             if (-not $turn.prompt -or -not $turn.responseSchema -or -not @($turn.checks | Where-Object required).Count) { throw 'Each turn needs a prompt, response schema and required checks.' }
             if ($turn.responseSchema.type -ne 'object' -or -not $turn.responseSchema.properties.answer -or -not $turn.responseSchema.properties.facts) { throw 'Response schema must contain prose answer and structured facts.' }
@@ -379,14 +420,31 @@ function Get-WorkflowBenchmarkSnapshot($Root, $Pack, $PackPath, $SkillRoot) {
     return @{project=(Get-BenchmarkStateFingerprint $project);head=$project.head;dirty=$project.dirty;index=(Get-BenchmarkStateFingerprint $index);instructions=(Get-WorkflowBenchmarkInstructions $Root $Pack).hashes;payload=$payload;pack=(Get-BenchmarkHash $PackPath)}
 }
 
-function New-WorkflowBenchmarkPrompt($Root, $Scenario, $Turn, $Instructions, $Condition, $SkillPath, [int]$TurnNumber, $UnityDependency) {
+function New-WorkflowBenchmarkPrompt($Root, $Scenario, $Turn, $Instructions, $Condition, $SkillPath, [int]$TurnNumber, $UnityDependency, [switch]$LiveEditor) {
     $conditionText=if ($Condition -eq 'skill') { "Use the unity-scene-context skill at '$SkillPath/SKILL.md'. Follow its saved-state workflows. Pass '$($UnityDependency.path)' as -UnityCliPath when the helper supports it. No Editor or bridge queries are needed." }
         else { 'Use ordinary shell, Git, and file tools. Unity Scene Context and Unity CLI are excluded. Do not use skill files, Unity-specific analysis helpers, exporter code under Assets/Editor/AgentContext, or generated context.' }
+    $sourceRule='Use saved working-tree bytes unless the question explicitly selects pinned Git revisions. You may read project YAML and C#, run ordinary installed executables, and create analysis scripts only in your current scratch directory.'
+    $heading='Read-only saved-state Unity workflow.'
+    $restrictions='Do not modify, save, stage, install, prune, or delete project content. Do not use live/unsaved state, MCPs, web tools, other skills, subagents, or other Codex sessions.'
+    if ($LiveEditor) {
+        $heading='Read-only Unity workflow.'
+        $restrictions='Do not modify, save, stage, install, prune, or delete project content. Do not use MCPs, web tools, other skills, subagents, or other Codex sessions.'
+        if ($Condition -eq 'skill') {
+            $conditionText="Use the unity-scene-context skill at '$SkillPath/SKILL.md'. Follow its live Editor workflow. Pass '$($UnityDependency.path)' as -UnityCliPath when the helper supports it."
+            $sourceRule='Use the responsive Editor for scene, prefab, and serialized asset evidence. Start with a focused Editor query and reuse exact evidence from earlier turns. Read supporting C# only when relevant. If the bridge is unavailable, report the failure.'
+            $editorRule='Use only clean Editor content from this checkout. Do not switch to YAML or saved helpers during measurement.'
+        } else {
+            $sourceRule='Use the saved project YAML and relevant C# in the selected checkout. Run ordinary installed executables and create analysis scripts only in your current scratch directory.'
+            $editorRule='Do not use the Editor or its generated context.'
+        }
+    }
+    $provenance=if ($LiveEditor) { 'saved = saved working-tree bytes; liveEditor = evidence from the responsive Editor against the clean checkout.' }
+        else { 'saved = saved working-tree bytes; staged = Git index bytes; revision = pinned Git revision bytes.' }
     return @"
-Read-only saved-state Unity workflow. Project: $Root
+$heading Project: $Root
 Scenario: $($Scenario.id). Turn: $TurnNumber of 3.
-Use saved working-tree bytes unless the question explicitly selects pinned Git revisions. You may read project YAML and C#, run ordinary installed executables, and create analysis scripts only in your current scratch directory.
-Do not modify, save, stage, install, prune, or delete project content. Do not use live/unsaved state, MCPs, web tools, other skills, subagents, or other Codex sessions. Do not read benchmark packs, answer keys, reports, sibling workspaces, or pre-existing generated context. Do not read Git commit messages for the selected change-summary scenario; derive the summary from changes.
+$sourceRule
+$(if ($LiveEditor) { "$editorRule`n" })$restrictions Do not read benchmark packs, answer keys, reports, sibling workspaces, or pre-existing generated context. Do not read Git commit messages for the selected change-summary scenario; derive the summary from changes.
 Repository instructions:
 $Instructions
 Benchmark instruction precedence reminder: $(Get-BenchmarkInstructionPrecedence)
@@ -394,7 +452,7 @@ $conditionText
 Return a JSON object with a normal prose 'answer' and structured 'facts' matching the supplied response schema. Report uncertainty honestly; do not guess identities or claim play-mode validation. Raw YAML quotations are not required.
 Public answer contract (version 2; identical in both conditions):
 Keep explanations in answer. facts must use only the declared representations, without annotations or explanatory labels.
-Public provenance vocabulary: saved = saved working-tree bytes; staged = Git index bytes; revision = pinned Git revision bytes. Select the source you inspected; this vocabulary does not select an answer.
+Public provenance vocabulary: $provenance Select the source you inspected; this vocabulary does not select an answer.
 $(@(Get-WorkflowBenchmarkContract $Turn.responseSchema) -join "`n")
 $($Scenario.brief)
 Question:
@@ -504,13 +562,19 @@ function Get-WorkflowBenchmarkConversationStatus($Turns) {
 }
 
 function Write-WorkflowBenchmarkReport($Directory, $Report) {
-    $Report.pairs=@(foreach ($group in @($Report.conversations | Group-Object scenarioId,repetition)) {
+    $validated=@(foreach ($group in @($Report.conversations | Group-Object scenarioId,repetition)) {
         $a=@($group.Group | Where-Object condition -eq 'baseline');$b=@($group.Group | Where-Object condition -eq 'skill')
-        if ($a.Count -eq 1 -and $b.Count -eq 1 -and $a[0].status -eq 'correct' -and $b[0].status -eq 'correct' -and $a[0].pairValidated -and $b[0].pairValidated) {
-            $x=Get-WorkflowBenchmarkTotals $a[0].turns;$y=Get-WorkflowBenchmarkTotals $b[0].turns
-            @{scenarioId=$a[0].scenarioId;repetition=$a[0].repetition;baseline=$x;skill=$y;baselineInputTokens=$x.inputTokens;skillInputTokens=$y.inputTokens;inputTokenSavingsPercent=(Get-BenchmarkSavings $x.inputTokens $y.inputTokens);tokenSavingsPercent=(Get-BenchmarkSavings ($x.inputTokens+$x.outputTokens) ($y.inputTokens+$y.outputTokens));timeSavingsPercent=(Get-BenchmarkSavings $x.workerMs $y.workerMs)}
-        }
+        if ($a.Count -ne 1 -or $b.Count -ne 1 -or -not $a[0].pairValidated -or -not $b[0].pairValidated -or
+            $a[0].turns.Count -ne 3 -or $b[0].turns.Count -ne 3 -or
+            @($group.Group.turns | Where-Object { $_.status -in @('invalid','executionFailure','timeout') -or -not $_.telemetry.usage }).Count) { continue }
+        $x=Get-WorkflowBenchmarkTotals $a[0].turns;$y=Get-WorkflowBenchmarkTotals $b[0].turns
+        @{scenarioId=$a[0].scenarioId;repetition=$a[0].repetition;baseline=$x;skill=$y;baselineInputTokens=$x.inputTokens;skillInputTokens=$y.inputTokens;inputTokenSavingsPercent=(Get-BenchmarkSavings $x.inputTokens $y.inputTokens);tokenSavingsPercent=(Get-BenchmarkSavings ($x.inputTokens+$x.outputTokens) ($y.inputTokens+$y.outputTokens));timeSavingsPercent=(Get-BenchmarkSavings $x.workerMs $y.workerMs);bothCorrect=($a[0].status -eq 'correct' -and $b[0].status -eq 'correct')}
     })
+    $Report.pairs=@($validated | Where-Object bothCorrect)
+    if ($Report.evidenceMode -eq 'liveEditor') {
+        $Report.validatedPairs=$validated
+        $Report.validatedInputTokenSavings=Get-BenchmarkDistribution @($validated | ForEach-Object inputTokenSavingsPercent)
+    }
     $Report.tokenSavings=Get-BenchmarkDistribution @($Report.pairs | ForEach-Object tokenSavingsPercent)
     $Report.inputTokenSavings=Get-BenchmarkDistribution @($Report.pairs | ForEach-Object inputTokenSavingsPercent)
     $Report.pairedInputTokens=@{baseline=($Report.pairs.baselineInputTokens | Measure-Object -Sum).Sum;skill=($Report.pairs.skillInputTokens | Measure-Object -Sum).Sum}
@@ -543,7 +607,14 @@ function Write-WorkflowBenchmarkReport($Directory, $Report) {
     $inputToken=if ($null -ne $Report.inputTokenSavings.median) { "$($Report.inputTokenSavings.median)%" } else { 'N/A' }
     $pairedInput=if ($null -ne $Report.pairedInputTokens.savingsPercent) { "$([Math]::Round($Report.pairedInputTokens.savingsPercent,2))%" } else { 'N/A' }
     $time=if ($Report.pairs.Count) { "$($Report.timeSavings.median)%" } else { 'N/A — no correct validated pairs' }
-    $lines=@('# Unity workflow benchmark','',"Status: $($Report.status). Correct validated pairs: $($Report.pairs.Count).",'',
+    $lines=@('# Unity workflow benchmark','',"Status: $($Report.status). Correct validated pairs: $($Report.pairs.Count).",'')
+    if ($Report.evidenceMode -eq 'liveEditor') {
+        $responses=@($Report.conversations | ForEach-Object turns | ForEach-Object editorResponses | Where-Object eligible)
+        $lines+=@("Live Editor session $($Report.editorSessionId). Reviewed-asset responses: $(@($responses | Where-Object provenance -eq 'live').Count) computed, $(@($responses | Where-Object provenance -eq 'cached').Count) reused by the exporter.",'')
+        $allValidSavings=if ($Report.validatedPairs.Count) { "$($Report.validatedInputTokenSavings.median)%" } else { 'N/A' }
+        $lines+=@("Median input token savings for all complete, operationally validated pairs (n=$($Report.validatedPairs.Count), including incorrect answers): $allValidSavings.",'')
+    }
+    $lines+=@(
         'Verified factual/checklist accuracy, including exact-output compliance. Prose usefulness and unsupported narrative claims are unscored.',
         'Strict conversation success requires all required checks and schema compliance on all three turns, valid execution/isolation, and final pair validation. One failed turn prevents conversation success.',
         "Workflow protocol: $($Report.workflowProtocolVersion). Workflow answer contract: $($Report.workflowAnswerContractVersion). Report format: $($Report.benchmarkReportVersion). Disclose these revisions when comparing older batches.",

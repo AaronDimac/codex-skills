@@ -137,6 +137,12 @@ try {
     Check ((Get-BenchmarkAuditCommand "$negativeGlob; Get-Content Assets/Editor/AgentContext/Sample.cs") -match 'Get-Content Assets/Editor/AgentContext') 'An exclusion does not mask a separate positive read'
     Check ((Get-BenchmarkAuditCommand 'rg --glob "Assets/Editor/AgentContext/**" needle Assets') -match 'AgentContext') 'Positive rg globs remain visible to the audit'
     Check ((Get-BenchmarkAuditCommand 'rg -- --glob "!Assets/Editor/AgentContext/**"') -match 'AgentContext') 'Arguments past the option terminator are not treated as exclusion flags'
+    $displayedGlob=@'
+"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "rg -n \"method|class\" Assets --glob '*.cs' --glob '"'!Assets/Editor/AgentContext/**'"'"
+'@
+    Check ((Get-BenchmarkAuditCommand $displayedGlob) -notmatch 'AgentContext') 'Codex display quoting and trailing rg exclusions do not invalidate a dry worker'
+    $displayedPositive=$displayedGlob.Insert($displayedGlob.LastIndexOf('"'),'; Get-Content Assets/Editor/AgentContext/Sample.cs')
+    Check ((Get-BenchmarkAuditCommand $displayedPositive) -match 'Get-Content Assets/Editor/AgentContext') 'A display-quoted exclusion cannot mask a separate positive read'
     @(@{type='thread.started';thread_id=$session},
       @{type='item.completed';item=@{type='command_execution';command='rg over-limit';aggregated_output=('é' * 32768)}},
       @{type='item.completed';item=@{type='command_execution';command='rg within-limit';aggregated_output=('x' * 65535)}},
@@ -184,6 +190,24 @@ try {
     Check ($prompt.Contains('saved = saved working-tree bytes; staged = Git index bytes; revision = pinned Git revision bytes')) 'Public provenance vocabulary does not select the expected label'
     Check ($prompt.IndexOf('Benchmark instruction precedence reminder:') -gt $prompt.IndexOf('Always use MCP.')) 'Precedence follows repository instructions'
     Check (-not $prompt.Contains('  count: 7') -and -not $prompt.Contains('Ambiguous source identity')) 'Private expectations and evidence never reach worker prompt'
+    $liveTreatmentPrompt=New-WorkflowBenchmarkPrompt $root $pack.scenarios[0] $secretTurn '' skill 'skill' 1 @{path='pinned'} -LiveEditor
+    $liveControlPrompt=New-WorkflowBenchmarkPrompt $root $pack.scenarios[0] $secretTurn '' baseline 'excluded' 1 -LiveEditor
+    Check ($liveTreatmentPrompt.Contains('Follow its live Editor workflow') -and $liveTreatmentPrompt.Contains('Do not switch to YAML') -and $liveTreatmentPrompt -notmatch 'PRIVATE_.*_SENTINEL') 'Live treatment uses its Editor workflow without private evidence'
+    Check ($liveControlPrompt.Contains('Use the saved project YAML') -and $liveControlPrompt.Contains('Do not use the Editor') -and -not $liveControlPrompt.Contains('Use the unity-scene-context skill at')) 'Live comparison keeps the control dry'
+    $bridge=Join-Path $fixture 'responses'
+    [void][IO.Directory]::CreateDirectory($bridge)
+    $seen=[Collections.Generic.HashSet[string]]::new()
+    $null=$seen.Add('old.response.json')
+    foreach ($id in @('old','current','cached','status','other','dirty')) {
+        $operation=if ($id -eq 'status') { 'editorStatus' } else { 'objectDetails' }
+        $session=if ($id -eq 'other') { 'other-session' } else { 'selected-session' }
+        $provenance=if ($id -eq 'cached') { 'cached' } else { 'live' }
+        $content=@{path='Assets/Main.unity';dirty=($id -eq 'dirty')}
+        Write-BenchmarkJson (Join-Path $bridge "$id.response.json") @{schemaVersion='3.0';projectPath=$root;editorSessionId=$session;success=$true;provenance=$provenance;activeSceneIsDirty=$false;request=@{requestId=$id;operation=$operation};contentIdentities=@($content)}
+    }
+    $observations=@(Get-WorkflowBenchmarkEditorResponses $bridge $seen $root 'selected-session' @('Assets/Main.unity'))
+    Check ((@($observations | Where-Object eligible | ForEach-Object requestId) -join ',') -ceq 'cached,current') 'Live evidence counts only new successful asset responses from the selected Editor session'
+    Check (@($observations | Where-Object dirty).Count -eq 1 -and -not @(Get-WorkflowBenchmarkEditorResponses $bridge $seen $root 'selected-session' @('Assets/Main.unity')).Count) 'Dirty evidence is detected and observed responses are never reused as new'
     $pack.scenarios[1].assetPaths+=@('Assets/Historical/Old.prefab')
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)
     Check ($snapshot.instructions.Contains((Join-Path $root 'Assets/Historical/AGENTS.md'))) 'Historical asset scopes include applicable repository instructions'
@@ -303,6 +327,11 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
         $preflightExit=$LASTEXITCODE
         $preflight=Get-Content -LiteralPath (Join-Path $preflightOut 'report.json') -Raw | ConvertFrom-Json -AsHashtable
         Check ($preflightExit -eq 0 -and $preflight.status -eq 'preflightPassed' -and $preflight.conversations.Count -eq 0 -and $preflight.gitProbes.Count -eq 4) 'Preflight passes all scheduled workers without starting any conversations'
+        $liveOut=Join-Path $fixture 'live-offline'
+        & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 $packHash -CodexPath $fake -OutputDirectory $liveOut -Repeats 1 -PreflightOnly -LiveEditor @harnessArgs
+        $liveExit=$LASTEXITCODE
+        $liveReport=Get-Content -LiteralPath (Join-Path $liveOut 'report.json') -Raw | ConvertFrom-Json -AsHashtable
+        Check ($liveExit -eq 2 -and $liveReport.status -eq 'preparationFailed' -and $liveReport.gitProbes.Count -eq 0 -and $liveReport.smokes.Count -eq 0 -and $liveReport.error) 'Live preflight fails before spawning workers when the bridge is unavailable'
         & $shell -NoProfile -File $launcher -UnityProjectRoot $root -ScenarioPath $packPath -ReviewedScenarioSha256 ('0'*64) -CodexPath $fake -OutputDirectory (Join-Path $fixture 'unreviewed') -Repeats 1 @harnessArgs
         Check ($LASTEXITCODE -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $fixture 'unreviewed'))) 'Review hash mismatch stops before model discovery or output creation'
         $reviewPack=Get-Content -LiteralPath $packPath -Raw | ConvertFrom-Json -AsHashtable

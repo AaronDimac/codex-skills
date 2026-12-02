@@ -2,9 +2,9 @@
 #requires -PSEdition Core
 <#
 .SYNOPSIS
-Runs reviewed, three-turn saved-state workflows with and without Unity Scene Context.
+Runs reviewed, three-turn Unity workflows with and without Unity Scene Context.
 .DESCRIPTION
-Windows only. Requires Git, a dedicated authenticated Codex home, and the reviewed Unity CLI and Pipeline versions. Uses saved state. Explicitly billable.
+Windows only. Requires Git, a dedicated authenticated Codex home, and the reviewed Unity CLI and Pipeline versions. Use -LiveEditor for a reviewed live scenario pack. Explicitly billable unless -PreflightOnly is supplied.
 Exit codes: 0 all conversations correct and valid; 1 unsuccessful batch; 2 preparation failure.
 #>
 [CmdletBinding()]
@@ -15,6 +15,7 @@ param(
     [Parameter(Mandatory)][string]$BenchmarkCodexHome,
     [Parameter(Mandatory)][string]$UnityCliPath,
     [switch]$PreflightOnly,
+    [switch]$LiveEditor,
     [string]$CodexPath,
     [string]$OutputDirectory,
     [ValidateRange(1,100)][int]$Repeats=2,
@@ -39,6 +40,9 @@ try {
     if ((Get-BenchmarkHash $ScenarioPath) -ine $ReviewedScenarioSha256) { throw 'Scenario pack differs from the reviewed SHA256. Review the changed pack before running.' }
     $pack=Get-Content -LiteralPath $ScenarioPath -Raw | ConvertFrom-Json -AsHashtable
     Assert-WorkflowBenchmarkPack $pack $root
+    if (-not $PreflightOnly -and [bool]$LiveEditor -ne ($pack.evidenceMode -ceq 'liveEditor')) {
+        throw 'Use -LiveEditor with a reviewed liveEditor pack and omit it for saved workflow packs.'
+    }
     $lockKey=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())))
     $lockDirectory=Join-Path ([IO.Path]::GetTempPath()) 'usc-benchmark-locks'
     [void][IO.Directory]::CreateDirectory($lockDirectory)
@@ -52,6 +56,7 @@ try {
     if (Test-Path -LiteralPath $directory) { throw 'OutputDirectory already exists; earlier reports are never overwritten.' }
     [void][IO.Directory]::CreateDirectory($directory)
     $report=@{benchmarkReportVersion=7;workflowProtocolVersion=3;workflowAnswerContractVersion=2;status='preparing';repositoryRoot=$pack.repositoryRoot;gitProbes=@();smokes=@();scenarioSha256=$ReviewedScenarioSha256.ToUpperInvariant();instructionPrecedencePolicy=(Get-BenchmarkInstructionPrecedence);projectPath=$root;model=$Model;reasoningEffort=$ReasoningEffort;repeats=$Repeats;timeoutSeconds=$TimeoutSeconds;conversationTimeoutSeconds=$ConversationTimeoutSeconds;scheduledConversations=$pack.scenarios.Count*$Repeats*2;conversations=@();pairs=@();preparationMs=0;gradingMs=0;error=$null;startedAtUtc=[DateTime]::UtcNow.ToString('o');isolation='dedicated-home-with-verified-tool-inventories';score='verified factual/checklist accuracy; prose unscored'}
+    $report.evidenceMode=if ($LiveEditor) { 'liveEditor' } else { 'saved' }
     Write-BenchmarkJson (Join-Path $directory 'private-scenarios.json') $pack
     if (-not $CodexPath) { $CodexPath=(Get-Command codex -ErrorAction Stop).Source }
     $CodexPath=(Resolve-Path -LiteralPath $CodexPath).Path
@@ -76,6 +81,17 @@ try {
         '-c','features.skill_search=false','-c','shell_environment_policy.exclude=["CODEX_HOME","OPENAI_API_KEY","CODEX_API_KEY"]')
     $dependency=Get-WorkflowBenchmarkDependencies $root $UnityCliPath
     $report.unityDependencies=$dependency
+    if ($LiveEditor) {
+        foreach ($relativePath in @('Library','Library/AgentContext','Library/AgentContext/Requests','Library/AgentContext/Responses','Library/AgentContext/Results')) {
+            $item=Get-Item -LiteralPath (Join-Path $root $relativePath) -Force -ErrorAction SilentlyContinue
+            if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Live benchmark bridge must use project-local directories. Found a linked path at $relativePath."
+            }
+        }
+        $report.editorSessionId=Get-WorkflowBenchmarkEditorSession $root
+        $bridgePath=(Join-Path $root 'Library/AgentContext').Replace('\','/')
+        $bridgeOverride='sandbox_workspace_write.writable_roots=['+($bridgePath | ConvertTo-Json -Compress)+']'
+    }
     $version=& $CodexPath --version
     if ($LASTEXITCODE -ne 0) { throw 'Codex version probe failed.' }
     $report.codexVersion=($version -join '').Trim()
@@ -117,15 +133,20 @@ try {
                 $toolEnvironment.UNITY_NO_UPDATE_CHECK='1'
                 $toolEnvironment.UNITY_NO_CLI_INVOKED_TELEMETRY='1'
                 $overrides+=Get-WorkflowBenchmarkShellOverrides $toolEnvironment
+                $expectedEditorSession=if ($LiveEditor -and $condition -eq 'skill') { $report.editorSessionId }
+                if ($expectedEditorSession) { $overrides+=@('-c',$bridgeOverride) }
                 $processEnvironment=$codexEnvironment+$toolEnvironment
                 $checked=Get-BenchmarkCodexState $CodexPath $workerWorkspace $overrides -Environment $processEnvironment -DiagnosticPath (Join-Path $directory "$id-validation.stderr.txt")
                 Assert-WorkflowBenchmarkToolInventory $checked $condition @((Join-Path $workerSkill 'SKILL.md'))
                 $conditions[$id]=@{workspace=$workerWorkspace;skillPath=$workerSkill;overrides=$overrides;processEnvironment=$processEnvironment;dependency=$conditionDependency}
                 $skillHash=if ($condition -eq 'skill') { $expectedPayload['SKILL.md'] }
-                $probe=Test-WorkflowBenchmarkGitAccess $CodexPath $workerWorkspace $root $pack.repositoryRoot $pack.revisions $overrides $processEnvironment (Join-Path $directory "$id.git-probe.json") $conditionDependency $workerSkill $skillHash
+                $probe=Test-WorkflowBenchmarkGitAccess $CodexPath $workerWorkspace $root $pack.repositoryRoot $pack.revisions $overrides $processEnvironment (Join-Path $directory "$id.git-probe.json") $conditionDependency $workerSkill $skillHash -ExpectedEditorSession $expectedEditorSession
                 $report.gitProbes+=@{condition=$condition;workspace=$workerWorkspace;enabledSkills=@($checked.skills | Where-Object enabled | ForEach-Object name);result=$probe}
             }
         }
+    }
+    if ($LiveEditor -and (Get-WorkflowBenchmarkEditorSession $root) -cne $report.editorSessionId) {
+        throw 'The Unity Editor session changed during sandbox preflight.'
     }
     if ($PreflightOnly) {
         $report.preparationMs=$watch.ElapsedMilliseconds
@@ -141,8 +162,13 @@ try {
         $expected=@{projectSha256=$pack.inputs[$smokeAsset]}
         if ($condition -eq 'skill') {
             $expected.skillSha256=$expectedPayload['SKILL.md']
-            $expected.helperSha256=$pack.inputs[$smokeAsset]
-            $expected.helperOperation='inspect'
+            if ($LiveEditor) {
+                $expected.editorSessionId=$report.editorSessionId
+                $expected.helperOperation='assetDetails'
+            } else {
+                $expected.helperSha256=$pack.inputs[$smokeAsset]
+                $expected.helperOperation='inspect'
+            }
         }
         Write-Host "Running $condition model smoke check"
         $smoke=Invoke-WorkflowBenchmarkSmoke $CodexPath $conditions["$($pack.scenarios[0].id)-1-$condition"] $root $smokeAsset $directory $condition $expected
@@ -168,6 +194,12 @@ try {
                 }
                 $conversation=@{scenarioId=$scenario.id;repetition=$repetition;condition=$condition;status='running';pairValidated=$false;sessionId=$null;turns=@();workspace=$workspace}
                 $report.conversations+=$conversation;$pair+=$conversation
+                if ($LiveEditor) {
+                    if ((Get-WorkflowBenchmarkEditorSession $root) -cne $report.editorSessionId) { throw 'Editor session changed before a conversation.' }
+                    $bridgeResponses=Join-Path $root 'Library/AgentContext/Responses'
+                    $seenResponses=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($file in Get-ChildItem -LiteralPath $bridgeResponses -Filter '*.response.json' -File) { $null=$seenResponses.Add($file.Name) }
+                }
                 $conversationWatch=[Diagnostics.Stopwatch]::StartNew()
                 for ($i=0;$i -lt 3;$i++) {
                     $turn=$scenario.turns[$i];$number=$i+1;$prefix="$id-turn-$number"
@@ -175,7 +207,7 @@ try {
                     if ($remaining -le 0) { $conversation.status='timeout';$conversation.error='Conversation deadline exceeded.';break }
                     $schemaPath=Join-Path $workspace "turn-$number.schema.json"
                     Write-BenchmarkJson $schemaPath $turn.responseSchema
-                    $prompt=New-WorkflowBenchmarkPrompt $root $scenario $turn $instructions.text $condition $environment.skillPath $number $environment.dependency
+                    $prompt=New-WorkflowBenchmarkPrompt $root $scenario $turn $instructions.text $condition $environment.skillPath $number $environment.dependency -LiveEditor:$LiveEditor
                     [IO.File]::WriteAllText((Join-Path $directory "$prefix.prompt.txt"),$prompt)
                     $arguments=Get-WorkflowBenchmarkExecArguments $environment
                     if ($conversation.sessionId) { $arguments+=@('resume',$conversation.sessionId) }
@@ -188,10 +220,24 @@ try {
                     $forbidden=@($directory,$homePath,(Split-Path $ScenarioPath),'private-scenarios.json','report.json','report.md')
                     $forbidden+=@($report.conversations | Where-Object workspace -ne $workspace | ForEach-Object workspace)
                     $forbidden+=@($conditions.Values.workspace | Where-Object { $_ -ne $environment.workspace })
-                    if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,$dependency.path,'unity.exe','SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','invoke-unity-vcs-diff','invoke-unity-change-summary','unity-serialized-context') }
+                    if ($condition -eq 'baseline') { $forbidden+=@($skillRoot,$dependency.path,'unity.exe','SKILL.md','AgentContext','unity-scene-context','invoke-unity-asset-context','invoke-unity-vcs-diff','invoke-unity-change-summary','unity-serialized-context','invoke-unity-live-evidence','invoke-agent-context') }
                     $run.auditPaths=$forbidden
                     $previous=if ($i -gt 0) { $conversation.turns[$i-1].telemetry } else { $null }
                     $run.telemetry=Get-WorkflowBenchmarkTelemetry (Join-Path $directory $run.transcript) $forbidden $workspace $previous -ForbidUnityCli:($condition -eq 'baseline')
+                    if ($LiveEditor) {
+                        $run.editorResponses=@(Get-WorkflowBenchmarkEditorResponses $bridgeResponses $seenResponses $root $report.editorSessionId $scenario.assetPaths)
+                        if ($condition -eq 'baseline' -and $run.editorResponses.Count) {
+                            $run.telemetry.violations+='Control turn generated an Editor response.'
+                        } elseif ($condition -eq 'skill') {
+                            if (@($run.editorResponses | Where-Object dirty).Count) { $run.telemetry.violations+='Editor evidence included unsaved content.' }
+                            if ($run.telemetry.helperResponses.complete -or $run.telemetry.helperResponses.partial -or $run.telemetry.helperResponses.failedIncomplete) {
+                                $run.telemetry.violations+='Treatment used saved inspection in a measured live turn.'
+                            }
+                            if ($i -eq 0 -and -not @($run.editorResponses | Where-Object eligible).Count) {
+                                $run.telemetry.violations+='Treatment did not obtain a successful Editor query for a reviewed asset on the first turn.'
+                            }
+                        }
+                    }
                     if ($run.telemetry.telemetryFailed) { $run.error=$run.telemetry.telemetryError }
                     $run.status=if ($run.executionStatus -ne 'completed') { $run.executionStatus } elseif ($run.telemetry.violations.Count) { 'invalid' } elseif ($run.telemetry.telemetryFailed) { 'executionFailure' } else { 'completed' }
                     if ($conversationWatch.Elapsed.TotalSeconds -gt $ConversationTimeoutSeconds) { $run.status='timeout';$run.error='Conversation deadline exceeded.' }
@@ -217,6 +263,7 @@ try {
                     try { $copyChanged=-not (Test-WorkflowBenchmarkEqual (Get-WorkflowBenchmarkPayload $environment.skillPath) $expectedPayload) }
                     catch { $copyChanged=$true }
                 }
+                if ($LiveEditor -and (Get-WorkflowBenchmarkEditorSession $root) -cne $report.editorSessionId) { throw 'Editor session changed during a conversation.' }
                 if ($copyChanged -or (Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $ScenarioPath $skillRoot)) -cne $fingerprint -or (Get-BenchmarkHash $dependency.path) -cne $dependency.sha256) {
                     foreach ($affected in $pair) { $affected.status='invalid';$affected.error='Inputs changed during the pair.' }
                     throw 'Inputs changed; affected pair invalidated and batch stopped without restoring files.'

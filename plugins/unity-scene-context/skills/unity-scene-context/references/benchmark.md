@@ -97,7 +97,7 @@ Workflow reports through format 4 summed cumulative session counters as if they 
 
 Use a dedicated home outside the Unity checkout, scenario directory, and worker workspaces. Set `CODEX_HOME` to that directory when authenticating with `codex login`. Keep its configuration, custom rules, and plugins empty. The launcher verifies zero enabled skills in each control workspace and only the packaged Unity Scene Context skill in each treatment workspace. Both conditions disable MCP servers, plugins, apps, hooks, memory, web and browser tools, and delegation. The control has ordinary shell, Git, and file tools. Only treatment receives the verified Unity CLI path. The Windows workspace sandbox and transcript audit enforce the experiment's operational restrictions. Auditing does not provide an OS read boundary around every manually addressable file.
 
-Both conditions receive process-scoped `safe.directory` trust for the exact prepared repository root, including resumed workers. Existing Git environment settings are preserved and global Git configuration is untouched. Before any paid worker starts, a non-model sandbox probe runs from every scheduled worker workspace. It verifies repository identity and pinned commits, that the control cannot find Unity CLI on PATH, and that treatment finds only the pinned binary with the expected version and SHA-256. The report distinguishes configured dependencies from CLI versions observed in saved helper responses. Saved-state tasks exercise the skill and its CLI operations. Pipeline and the exporter are available on the project setup for Editor workflows outside this measurement.
+Both conditions receive process-scoped `safe.directory` trust for the exact prepared repository root, including resumed workers. Existing Git environment settings are preserved and global Git configuration is untouched. Before any paid worker starts, a non-model sandbox probe runs from every scheduled worker workspace. It verifies repository identity and pinned commits, that the control cannot find Unity CLI on PATH, and that treatment finds only the pinned binary with the expected version and SHA-256. The report distinguishes configured dependencies from CLI versions observed in saved helper responses. Live preflight also checks that treatment can reach the selected Editor session through its exporter.
 
 Provision the elevated Windows sandbox for the dedicated profile before running. Its setup may save a `config.toml` containing only the elevated Windows sandbox setting. The launcher passes that backend explicitly to standalone workers, with workspace-write permissions and shell network access disabled. Add `-PreflightOnly` to verify worker inventories and sandbox access without authenticating or starting model sessions. The report records `preflightPassed` on success. Unity Editor can stay closed.
 
@@ -106,6 +106,8 @@ Treatment workspaces have a regular copy of the skill. Preflight verifies the co
 Disclose changes in projects, questions, worker tools, and report versions when comparing batches. Performance improvements remain unproven until a reviewed pilot is run.
 
 Reports include total input, uncached input (total minus cached input), output tokens, and tool-output bytes for valid pairs. Each turn records command output of at least 64 KiB regardless of the command that produced it. This catches broad searches as well as recognizable whole-asset reads. Output bytes are diagnostic and do not estimate input tokens.
+
+Project fingerprints use a fixed key order across launcher processes. Older reports could serialize identical project inputs in a different key order. Retain the original reports when reconciling their fingerprints from the current file hashes and Git snapshot.
 
 Use `scripts/replay-unity-workflow-benchmark.ps1 -RunDirectory <original> -OutputDirectory <new>` to regrade an original completed format-6 or format-7 run offline. Replay uses the original private pack, transcripts, and answers. It retains execution failures and does not update the original artifacts. Format 7 recognizes the literal `rg` exclusion for the exporter directory, reports command counts and tool-output bytes, and marks large unbounded `Get-Content` reads of serialized assets when visible in transcripts. These read markers are diagnostics and cover recognizable direct commands.
 
@@ -117,6 +119,7 @@ Keep project-specific definitions and answer keys outside the repository and Uni
 | --- | --- |
 | `workflowProtocolVersion` | `3`; regenerate older workflow packs before preparation or execution |
 | `workflowAnswerContractVersion` | `2` |
+| `evidenceMode` | `liveEditor` for comparable current-content questions with hashed Unity assets and no historical revisions. Omit or use `saved` for saved and historical workflows. |
 | `inputPaths` | Project-relative files to hash, including selected scenes and evidence dependencies |
 | `revisions` | Full immutable Git commit hashes used by historical evidence; otherwise an empty array |
 | `scenarios` | Objects with unique safe `id`, `assetPaths`, `brief`, and exactly three `turns` |
@@ -148,6 +151,10 @@ Only prompts, briefs, and response schemas go to workers. Expected facts, check 
 
 ### Run the reviewed pilot explicitly
 
+For a live batch, use a reviewed `liveEditor` pack and add `-LiveEditor`. Open the disposable checkout in an idle Editor and leave the relevant scenes and assets unchanged. The dry control reads saved YAML and the treatment queries the same clean project through the exporter. Only treatment receives a writable bridge directory under `Library/AgentContext`. Use equivalent answer fields both routes can establish independently, such as a callback method and receiver or the immediate prefab source.
+
+Add `-PreflightOnly` to check both worker configurations and the live bridge without starting any model sessions. Measured live runs verify the same Editor session before and after each conversation. The treatment’s first turn needs a new successful Editor response for a reviewed asset and later turns may reuse that evidence. Dirty Editor responses and observed saved-helper fallbacks invalidate a live attempt. Reports list response operations and distinguish freshly computed results from same-session exporter cache reuse.
+
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-workflow-benchmark.ps1' `
   -UnityProjectRoot 'C:/Projects/MyGame' `
@@ -159,7 +166,7 @@ pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-workflow-benchmark
 
 Defaults are `-Model gpt-6-luna -ReasoningEffort high -Repeats 2 -TimeoutSeconds 300 -ConversationTimeoutSeconds 600`. Five scenarios schedule 20 conversations and up to 60 model turns. Allow up to 200 minutes of worker-conversation deadlines plus preparation and input checks. Supply `-CodexPath` or a new `-OutputDirectory` when needed. Other models can be selected explicitly, but keep them identical across conditions. Normal Codex usage applies; no dollar conversion is estimated.
 
-Keep the source project idle. The launcher shares the existing per-project benchmark lock, hashes authored project files, records Git state, relevant repository instructions, the reviewed pack and skill payload, and checks them around each conversation. New instruction files are detected too. Persistent changes invalidate the affected pair and stop the batch without restoring files. Changes made and reverted between checkpoints are not detected. Workers use scratch space and saved helpers; live/bridge queries are excluded. Commit-summary tasks must derive wording from the changes, without reading the selected commit's original message.
+Keep the source project idle. The launcher shares the existing per-project benchmark lock, hashes authored project files, records Git state, relevant repository instructions, the reviewed pack and skill payload, and checks them around each conversation. New instruction files are detected too. Persistent changes invalidate the affected pair and stop the batch without restoring files. Changes made and reverted between checkpoints are not detected. Saved runs use scratch space and saved helpers. Commit-summary tasks derive wording from the changes without reading the selected commit's original message.
 
 ### Interpret workflow results
 

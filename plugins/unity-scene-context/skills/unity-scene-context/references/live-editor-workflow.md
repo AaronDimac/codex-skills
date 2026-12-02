@@ -20,6 +20,8 @@ Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity 
 
 ## Query workflows
 
+Use `invoke-unity-live-evidence.ps1` for callback wiring or the immediate prefab source of a named object. It returns compact Editor evidence with the callback identities or the source path and GUID. The GUID is read from the source asset in the same Editor session. Add `-LocalFileIds` when a caller asks for signed fileIDs. The helper checks the container GUID and leaves IDs null for inherited instances, external targets, and identities with insufficient evidence. A fresh `-StatusToken` is optional under the same rules as the underlying helper. When a name matches several objects, use identity discovery and a focused query with the exact indexed path or global ID. [Unity GlobalObjectId reference](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/GlobalObjectId.html)
+
 After an idle-period connection failure, run `scripts/get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
 
 ## Setup and diagnostics

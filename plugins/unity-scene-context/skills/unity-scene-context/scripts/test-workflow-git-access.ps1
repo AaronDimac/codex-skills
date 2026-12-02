@@ -29,4 +29,8 @@ if ($inputData.unityCli) {
 } elseif ($discoverable.Count) {
     throw 'Unity CLI is discoverable on the control PATH.'
 }
+if ($inputData.expectedEditorSession) {
+    Import-Module (Join-Path (Split-Path $inputData.skillPath) 'scripts/unity-workflow-benchmark.psm1') -DisableNameChecking
+    $result.editorSessionId=Get-WorkflowBenchmarkEditorSession $inputData.project
+}
 $result | ConvertTo-Json -Compress

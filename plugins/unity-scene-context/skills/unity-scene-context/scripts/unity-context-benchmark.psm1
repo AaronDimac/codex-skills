@@ -97,7 +97,7 @@ function Get-BenchmarkProjectState($Root) {
     if ($LASTEXITCODE -ne 0) { throw 'Benchmark requires a Git repository with an existing HEAD.' }
     $dirty = @(& git -C $Root status --porcelain=v1 --untracked-files=all -- . ':(exclude)Library' ':(exclude)Temp' ':(exclude)Logs' ':(exclude)obj')
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read Git status.' }
-    return @{head=($head -join '').Trim();dirty=$dirty;files=$files}
+    return [ordered]@{head=($head -join '').Trim();dirty=$dirty;files=$files}
 }
 
 function Get-BenchmarkStateFingerprint($State) {
@@ -242,6 +242,12 @@ function Invoke-BenchmarkWorker($Executable, [string[]]$Arguments, $Directory, $
 
 function Get-BenchmarkAuditCommand([string]$Command) {
     if ($Command -match '(?is)\A"[^"]*[/\\]pwsh\.exe"\s+-Command\s+''(?<script>[^'']*)''\s*\z') { $Command=$Matches.script }
+    elseif ($Command -match '(?is)\A"[^"]*[/\\]pwsh\.exe"\s+-Command\s+"(?<script>.*)"\s*\z') {
+        # Codex renders nested shell quotes in the transcript. Decode only its literal exporter exclusion.
+        $displayQuote=[string][char]39+[char]34+[char]39
+        $exclusion='!Assets/Editor/AgentContext/**'
+        $Command=$Matches.script.Replace('\"','"').Replace($displayQuote+$exclusion+$displayQuote,"'$exclusion'")
+    }
     $errorsFound=$null
     $ast=[Management.Automation.Language.Parser]::ParseInput($Command,[ref]$null,[ref]$errorsFound)
     if ($errorsFound) { return $Command }
@@ -253,6 +259,7 @@ function Get-BenchmarkAuditCommand([string]$Command) {
         for ($i=1; $i -lt $elements.Count; $i++) {
             $flag=$elements[$i].Extent.Text
             if ($flag -cin @('-n','--line-number','--hidden','--files','-l','-i','-F','--no-heading','--no-ignore','-S')) { continue }
+            if (-not $flag.StartsWith('-') -and $elements[$i] -is [Management.Automation.Language.StringConstantExpressionAst]) { continue }
             if ($flag -cnotin @('--glob','-g') -or $i+1 -ge $elements.Count) { break }
             $argument=$elements[++$i]
             if ($argument -isnot [Management.Automation.Language.StringConstantExpressionAst]) { break }

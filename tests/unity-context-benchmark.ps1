@@ -42,6 +42,7 @@ MonoBehaviour:
     & git -C $fixture -c user.name=Fixture -c user.email=fixture@invalid add .
     & git -C $fixture -c user.name=Fixture -c user.email=fixture@invalid commit -qm base
     $before=Get-BenchmarkProjectState $fixture
+    Check ($before -is [Collections.Specialized.OrderedDictionary] -and ($before.Keys -join ',') -ceq 'head,dirty,files') 'Project fingerprints use a fixed field order across PowerShell processes'
     $manifest=New-BenchmarkManifest $fixture 9
     Check ($manifest.tasks.Count -eq 3) 'All three categories selected'
     Assert-BenchmarkManifest $manifest $fixture
