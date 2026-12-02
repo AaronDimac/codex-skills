@@ -97,8 +97,8 @@ These are the paths implemented by the repository installer. `~` means the curre
 
 | Client (`-Provider`) | `-Scope User` | `-Scope Workspace`, relative to `RepoRoot` |
 | --- | --- | --- |
-| [Codex](https://developers.openai.com/codex/) (`Codex`) | `~/.agents/skills/` | `.agents/skills/` |
-| [Claude Code](https://code.claude.com/docs/) (`Claude`) | `~/.claude/skills/` | `.claude/skills/` |
+| [Codex](https://learn.chatgpt.com/docs/codex/cli) (`Codex`) | `~/.agents/skills/` | `.agents/skills/` |
+| [Claude Code](https://code.claude.com/docs/en/overview) (`Claude`) | `~/.claude/skills/` | `.claude/skills/` |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`Gemini`) | `~/.gemini/skills/` | `.gemini/skills/` |
 | [GitHub Copilot](https://docs.github.com/en/copilot) (`Copilot`) | `~/.copilot/skills/` | `.github/skills/` |
 | [Cursor](https://cursor.com/) (`Cursor`) | `~/.cursor/skills/` | `.cursor/skills/` |

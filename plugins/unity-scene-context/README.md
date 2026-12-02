@@ -2,12 +2,12 @@
 
 Unity Scene Context provides read-only Unity inspection with compact semantic JSON, so agents can answer questions about objects, components, and references without loading entire scenes or prefabs into their context.
 
-- Query the live Inspector through a local Editor exporter.
+- Query the live Inspector through a local Editor exporter, including a named object's callback wiring and immediate prefab source.
 - Inspect saved, staged, and historical `.unity`, `.prefab`, and text-serialized `.asset` files under `Assets/`.
 - Compare assets and summarize project-scoped commit candidates; automatic selection prefers staged changes.
 - Explain three-way conflicts without applying resolutions.
 
-Local processes parse and aggregate the data. Default output is bounded to 16 KiB and includes provenance, coverage, and omissions. See the [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md) for details.
+Saved analysis runs locally and reports provenance, coverage, and omissions. Its default output budget is 16 KiB for general queries and 4 KiB for focused callback and prefab-source queries. See the [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md).
 
 Jump to [requirements](#requirements), [installation](#installation), [verification and usage](#verify-and-use), [updates and removal](#update-customization-and-removal), or the [complete parameter reference](#parameter-reference).
 
@@ -164,18 +164,18 @@ Keep Unity open and focus its window after setup. The exporter writes schema-3 `
 
 Pipeline provides readiness and bounded console diagnostics. The exporter remains the authority for live freshness. Identified blocking dialogs stop readiness waits and bridge retries; resolve the dialog, then make a fresh request through the exporter status barrier. See [troubleshooting](skills/unity-scene-context/references/troubleshooting.md).
 
-Ask your agent to inspect scene wiring, compare prefabs, summarize staged changes, or explain a conflicted asset. The skill's `scripts/` contains these saved-workflow entry points:
+For current Editor state, ask your agent to inspect a named object's callbacks or trace its immediate prefab source. The [live Editor workflow](skills/unity-scene-context/references/live-editor-workflow.md#query-workflows) shows how to run the compact helper. For saved, staged, or historical evidence, use these entry points in the skill's `scripts/` directory.
 
 | Script | Purpose |
 | --- | --- |
-| `invoke-unity-asset-context.ps1` | Compact saved asset discovery |
+| `invoke-unity-asset-context.ps1` | Saved asset discovery, focused callbacks and prefab sources, and optional reference resolution |
 | `invoke-unity-vcs-diff.ps1` | Focused asset diffs |
 | `invoke-unity-change-summary.ps1` | Commit facts; Auto prefers staged changes |
 | `invoke-unity-conflict-context.ps1` | Conflict inventory and Git-stage analysis |
 
 Runtime parameters and examples live in the [skill instructions](skills/unity-scene-context/SKILL.md), [request contract](skills/unity-scene-context/references/request-contract.md), [examples](skills/unity-scene-context/references/examples.md), and [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md).
 
-To measure agent token usage and elapsed time with and without the skill, use the explicitly invoked Windows [benchmark launcher](skills/unity-scene-context/references/benchmark.md). It selects saved-state questions from an existing project and runs fresh Codex workers sequentially, retaining correctness grades and actual usage. Unity must be open with the exporter activated. The default batch uses up to 18 worker sessions and consumes normal Codex usage.
+The Windows [benchmark guide](skills/unity-scene-context/references/benchmark.md) covers a three-turn comparison using reviewed saved or live Editor scenarios and a single-question benchmark using automatically selected saved facts. Measured runs consume normal Codex usage. The [published results](../../docs/benchmarks/README.md) cover live Editor comparisons on XR-Apiary and Bruce Power.
 
 ## Update, customization, and removal
 

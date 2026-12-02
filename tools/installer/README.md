@@ -1,6 +1,6 @@
 # Agent Skills Installer
 
-A Windows desktop wizard for installing and updating this repository's skills, with optional Unity project setup. Built with C# / WPF and .NET 10. Windows 11 x64 is the supported first-release target.
+A Windows desktop wizard for installing and updating this repository's skills, with optional Unity project setup. Built with C# / WPF and .NET 10. The wizard targets Windows 11 x64.
 
 For provider destinations and the lifecycle of portable skills, see the [shared installation guide](../../docs/installation.md). Maintainers can start with [CONTRIBUTING.md](../../CONTRIBUTING.md); capability authors should follow [Add a plugin or skill](../../docs/adding-plugins.md). This page covers wizard-specific operation, building, and release acceptance.
 
@@ -125,13 +125,13 @@ See GitHub's [manual release instructions](https://docs.github.com/en/repositori
 
 ## Structured installer interface
 
-`scripts/invoke-skill-installer.ps1 -Action inspect|plan|apply|verify -RequestPath <json>` emits version-1 newline-delimited JSON. Records have `schemaVersion`, `type` (`progress`, `log`, or final `result`), and `data`. The final result reports failures even when earlier operations completed; exit code is nonzero for failure. This adapter invokes the existing installers in child processes. Their script arguments and readable output remain supported.
+`scripts/invoke-skill-installer.ps1 -Action inspect|discover|plan|apply|verify -RequestPath <json>` emits version-1 newline-delimited JSON. Records have `schemaVersion`, `type` (`progress`, `log`, or final `result`), and `data`. The final result reports failures even when earlier operations completed; exit code is nonzero for failure. This adapter invokes the existing installers in child processes. Their script arguments and readable output remain supported.
 
 The desktop wizard sends `schemaVersion: 2`. `inspect` advertises `supportedRequestVersions`; incompatible sources produce an actionable error before setup. Version-1 requests and terminal flags retain their existing explicit-install/replacement semantics.
 
 Version-2 requests retain `skills`, `providers`, `scope`, `repoRoot`, and `codexRoute`. Unity intent is expressed through `setupMode` (`recommended` or `advanced`), `setupProject`, `unityProjectRoot`, `manageUnityCli`, and `manageUnityPipeline`. Recommended mode enables all three Unity components. Advanced Pipeline requires CLI diagnostics and live project setup. `unityCliPath` resolves detection ambiguity; `repairUnityCli` requests repair only for an identified user-global CLI that reports a supported version but fails command checks, with explicit review approval; `useReviewedPipeline` explicitly requests the reviewed target for a newer/custom dependency. There are no normal manual version or replacement controls.
 
-`discover` accepts `repoRoot` and an optional `cancelPath`, returning `candidates`, `complete`, and `issues`. `plan` returns component actions, health observations, file states, warnings, and a `planId`. `apply` requires that ID, optional `replaceFiles`, `replaceMarketplace`, and an `approveDependencies` list of operation kinds requiring replacement approval. Plans are revalidated under the installation lock, with component and package hashes rechecked before their operation. Keep operations verify without invoking installers. Version-2 aggregate results distinguish `completed`, `activationPending`, `partial`, `cancelled`, and `failed`; `verify` never installs.
+`discover` accepts `repoRoot` and an optional `cancelPath`, returning `candidates`, `complete`, and `issues`. `plan` returns component actions, health observations, file states, warnings, and a `planId`. `apply` requires that ID, optional `replaceFiles`, `replaceMarketplace`, and an `approveDependencies` list of operation kinds requiring replacement approval. Plans are revalidated under the installation lock, with component and package hashes rechecked before their operation. Keep operations verify without invoking installers. Version-2 apply results distinguish `completed`, `activationPending`, `partial`, `cancelled`, and `failed`. The `verify` action only checks current state and returns per-operation verification in a `verified` result.
 
 Run `tests/unity-wizard-setup.ps1` for isolated discovery, policy, installation, no-op repetition and stale-plan checks. For live package qualification in a disposable project, run `tests/unity-wizard-live.ps1 -EditorPath <installed-Editor> -EditorVersion <version>`. The latter downloads the exact Pipeline target and launches its own hidden Editor, leaving existing projects untouched. It retains its temporary logs for diagnosis.
 

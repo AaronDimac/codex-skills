@@ -99,7 +99,7 @@ Use a dedicated home outside the Unity checkout, scenario directory, and worker 
 
 Both conditions receive process-scoped `safe.directory` trust for the exact prepared repository root, including resumed workers. Existing Git environment settings are preserved and global Git configuration is untouched. Before any paid worker starts, a non-model sandbox probe runs from every scheduled worker workspace. It verifies repository identity and pinned commits, that the control cannot find Unity CLI on PATH, and that treatment finds only the pinned binary with the expected version and SHA-256. The report distinguishes configured dependencies from CLI versions observed in saved helper responses. Live preflight also checks that treatment can reach the selected Editor session through its exporter.
 
-Provision the elevated Windows sandbox for the dedicated profile before running. Its setup may save a `config.toml` containing only the elevated Windows sandbox setting. The launcher passes that backend explicitly to standalone workers, with workspace-write permissions and shell network access disabled. Add `-PreflightOnly` to verify worker inventories and sandbox access without authenticating or starting model sessions. The report records `preflightPassed` on success. Live preflight requires a running Editor. Saved-state preflight can run with the Editor closed.
+Provision the elevated Windows sandbox for the dedicated profile before running. Its setup may save a `config.toml` containing only the elevated Windows sandbox setting. The launcher passes that backend explicitly to standalone workers, with workspace-write permissions and shell network access disabled. Add `-PreflightOnly` to verify worker inventories and sandbox access without starting model sessions. This skips the account and model checks for a measured run. The report records `preflightPassed` on success. Live preflight requires a running Editor. Saved-state preflight can run with the Editor closed.
 
 Treatment workspaces have a regular copy of the skill. Preflight verifies the copied entry point from inside each worker sandbox. A measured launch first runs one unscored model turn per condition using the actual worker execution settings. Each smoke reads a hashed project asset. Treatment also checks the saved helper for a saved-state run or sends an `assetDetails` request for a live run. A smoke failure stops the launch before measurement. The report preserves smoke usage separately, and measured conversations start in fresh sessions. Copy hashes are checked before and after each treatment conversation.
 
@@ -161,8 +161,11 @@ pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-workflow-benchmark
   -ScenarioPath 'C:/Benchmarks/private/review-01/scenarios.json' `
   -ReviewedScenarioSha256 '<SHA256-from-reviewed-pack>' `
   -BenchmarkCodexHome 'C:/Benchmarks/codex-home' `
-  -UnityCliPath 'C:/Benchmarks/tools/unity.exe'
+  -UnityCliPath 'C:/Benchmarks/tools/unity.exe' `
+  -LiveEditor
 ```
+
+For a saved-state batch, use a reviewed `saved` pack and omit `-LiveEditor`. Use the same mode when running preflight for that batch.
 
 Defaults are `-Model gpt-6-luna -ReasoningEffort high -Repeats 2 -TimeoutSeconds 300 -ConversationTimeoutSeconds 600`. Five scenarios schedule 20 conversations and up to 60 model turns. Allow up to 200 minutes of worker-conversation deadlines plus preparation and input checks. Supply `-CodexPath` or a new `-OutputDirectory` when needed. Other models can be selected explicitly, but keep them identical across conditions. Normal Codex usage applies; no dollar conversion is estimated.
 

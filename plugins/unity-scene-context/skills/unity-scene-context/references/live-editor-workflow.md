@@ -20,7 +20,13 @@ Use `-QueryJsonPath` for nested JSON and `-TargetJson` when passing an identity 
 
 ## Query workflows
 
-Use `invoke-unity-live-evidence.ps1` for callback wiring or the immediate prefab source of a named object. It returns compact Editor evidence with the callback identities or the source path and GUID. The GUID is read from the source asset in the same Editor session. Add `-LocalFileIds` when a caller asks for signed fileIDs. The helper checks the container GUID and leaves IDs null for inherited instances, external targets, and identities with insufficient evidence. A fresh `-StatusToken` is optional under the same rules as the underlying helper. When a name matches several objects, use identity discovery and a focused query with the exact indexed path or global ID. [Unity GlobalObjectId reference](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/GlobalObjectId.html)
+```powershell
+pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-live-evidence.ps1' `
+  -UnityProjectRoot '<absolute-project-path>' -AssetPath 'Assets/Menu.prefab' `
+  -ObjectName 'Start Button' -View Callback
+```
+
+Use `invoke-unity-live-evidence.ps1` for callback wiring or the immediate prefab source of a named object. It returns compact Editor evidence with the callback identities or the source path and GUID. The GUID is read from the source asset in the same Editor session. Use `-View Callback` for listeners or `-View PrefabSource` for the source asset. With `-View Callback`, add `-LocalFileIds` to request signed fileIDs. The helper checks the container GUID and leaves IDs null for inherited instances, external targets, and identities with insufficient evidence. A fresh `-StatusToken` is optional under the same rules as the underlying helper. When a name matches several objects, use identity discovery and a focused query with the exact indexed path or global ID. [Unity GlobalObjectId reference](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/GlobalObjectId.html)
 
 After an idle-period connection failure, run `scripts/get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
 
@@ -55,7 +61,7 @@ editorStatus → findObjects → batchObjectDetails or sceneWiringSummary → op
 
 The wrapper accepts a bounded JSON array of entries with `operation`, `query` or `queryFile`, `target` or `targetFile`, `limits` or `limitsFile`, and optional `timeoutSeconds`. It performs at most one bounded status refresh/retry when a token expires. Do not retry malformed queries, unsupported operations, or missing exporter installations.
 
-Search compact indexes under `Library/AgentContext/Results` first, then submit the smallest focused operation. Read the response and only the exact absolute `outputPaths` it names. Never open large JSONL files wholesale or inspect Unity YAML unless explicitly requested.
+Submit the smallest focused operation. Read the response and only the exact absolute `outputPaths` it names. Search large JSONL results with a bounded filter. If the Editor is unavailable, use the [saved helpers](serialized-analysis-contract.md) and label the source in your answer.
 
 For wiring, use two steps: `findObjects` is identity-only; pass its `globalObjectId` or `indexedPath` to `objectDetails` with `events`, `references`, or projections. For several known targets, use `batchObjectDetails`; for a bounded component-driven wiring report, use `sceneWiringSummary`.
 

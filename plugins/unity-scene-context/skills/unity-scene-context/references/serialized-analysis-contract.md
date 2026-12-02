@@ -26,11 +26,11 @@ Focused results have `operation`, `matches`, `totalMatches`, `omissions.matches`
 Add `-ResolveReferences` if an answer needs asset paths. It resolves only GUIDs in selected evidence. The same-source metadata checks and offline fallback apply. If the lookup is ambiguous or unavailable, keep the raw ID and GUID and report the gap. An authored edge is not evidence of effective prefab inheritance.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
-pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-vcs-diff.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
-pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
-pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-change-summary.ps1 -UnityProjectRoot C:/src/Game -Source Revision -FromRef main -ToRef HEAD -BranchReview -IncludeAffected
-pwsh -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/invoke-unity-conflict-context.ps1 -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<skill>/scripts/invoke-unity-asset-context.ps1' -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.unity -Source Index -QueryJson '{"identities":["114001"],"projections":["events","references"]}'
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<skill>/scripts/invoke-unity-vcs-diff.ps1' -UnityProjectRoot C:/src/Game -AssetPath Assets/Settings.asset -Source Revision -FromRef HEAD~1 -ToRef HEAD
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<skill>/scripts/invoke-unity-change-summary.ps1' -UnityProjectRoot C:/src/Game -Source Index -MaxFiles 20
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<skill>/scripts/invoke-unity-change-summary.ps1' -UnityProjectRoot C:/src/Game -Source Revision -FromRef main -ToRef HEAD -BranchReview -IncludeAffected
+pwsh -NoProfile -ExecutionPolicy Bypass -File '<skill>/scripts/invoke-unity-conflict-context.ps1' -UnityProjectRoot C:/src/Game -AssetPath Assets/Main.prefab
 ```
 
 For a known component ID, put the query in a scratch file to avoid shell quoting problems. This synthetic example selects component `3` in `Assets/Test.unity`; substitute an ID returned by discovery in your project. A GameObject ID selects that record, not all of its components.

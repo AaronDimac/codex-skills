@@ -124,6 +124,6 @@ pwsh -NoProfile -File ./scripts/uninstall-agent-skill.ps1 `
   -Name review-notes -Provider Agents -Scope Workspace -RepoRoot $fixtureRoot
 ```
 
-Confirm unchanged recorded files, installation metadata, and installer-added exclusions were removed while customized files and unknown local additions were preserved. Remove the disposable workspace when finished. Before publishing installer changes, also test refusal to overwrite a differing file, explicit replacement, repeated installation, and preservation of unknown files. Run the [checks appropriate to the changed components](../CONTRIBUTING.md#verification).
+Confirm that uninstall removed the recorded files and installation metadata. To check preservation, repeat the fixture with a customized managed file and an extra local file in the installed skill directory. Both should survive uninstall. Use a Git fixture to verify removal of installer-added exclusions. Remove the disposable workspace when finished. Before publishing installer changes, also test refusal to overwrite a differing file, explicit replacement, and repeated installation. Run the [checks appropriate to the changed components](../CONTRIBUTING.md#verification).
 
 The wizard's **Select local checkout…** route should list the new skill after catalog registration. Existing release bundles remain unchanged; publish a new bundle to distribute it through downloads. Follow the [release guide](../tools/installer/README.md#verify-and-publish-a-release-manually) when ready to ship.

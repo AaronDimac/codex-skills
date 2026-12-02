@@ -41,7 +41,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-un
     -Source Revision -FromRef 'HEAD~1' -ToRef HEAD
 ```
 
-Use the Editor examples below only when the question depends on live Editor state. That path requires an open Editor and the exporter, but not Unity CLI or Pipeline.
+The Editor examples require an open local Editor with the exporter activated. For a named object's callbacks or immediate prefab source, start with the compact helper in the [live Editor workflow](live-editor-workflow.md#query-workflows).
 
 Fresh capability/status barrier:
 
@@ -98,7 +98,7 @@ Assignable descendant/interface search (inactive objects and disabled components
 Custom adapter projection (only when advertised by `editorStatus`):
 
 ```json
-{"schemaVersion":"3.0","requestId":"xri-01","operation":"objectDetails","query":{"assetPath":"Assets/Game/Prefabs/Grab.prefab","indexedPath":"0","include":["hierarchy","components","xri.interactable"]},"limits":{}}
+{"schemaVersion":"3.0","requestId":"xri-01","operation":"prefabDetails","query":{"assetPath":"Assets/Game/Prefabs/Grab.prefab","indexedPath":"0","include":["hierarchy","components","xri.interactable"]},"limits":{}}
 ```
 
 Explicit dry-run prune with locked defaults:
@@ -119,19 +119,23 @@ try {
 '@ | Set-Content -LiteralPath $queryPath -Encoding UTF8
 
     pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
-        -Operation editorStatus -UnityProjectRoot $unityProjectRoot
-    # Copy statusToken from that result; it is valid for 30 seconds by default.
-    $statusToken = '<statusToken-from-editorStatus-result>'
-    pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
-        -Operation findObjects -UnityProjectRoot $unityProjectRoot -QueryJsonPath $queryPath -StatusToken $statusToken -MaxResults 100
-    # Select one identity record, save it as find-record.json, then request details:
-    pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
-        -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>' -StatusToken $statusToken
+        -Operation findObjects -UnityProjectRoot $unityProjectRoot -QueryJsonPath $queryPath -MaxResults 100
 }
 finally {
     Remove-Item -LiteralPath $queryPath -Force -ErrorAction SilentlyContinue
 }
+```
 
+Open the returned `outputPaths` entry, select one JSONL identity record, and save that record to a temporary JSON file. Pass its path to the next query, which checks Editor status again.
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
+    -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>'
+```
+
+For explicit artifact maintenance, preview pruning with a dry run.
+
+```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
     -Operation maintainArtifacts -UnityProjectRoot $unityProjectRoot -PruneArtifacts -PruneDryRun
 ```
@@ -189,14 +193,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-ag
 
 Each `queryFile`, `targetFile`, and `limitsFile` contains only its operation-specific JSON object. The session wrapper returns one object with `status`, `queries`, aggregate `timings`, `provenance`, and `errors`. Its default maximum is 12 operations; use `-MaxOperations` to choose a smaller bound.
 
-Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot/Library/AgentContext/Requests\`; do not add `schemaVersion` or `requestId` to the query file.
-
-For a copied identity record, pass it directly instead of retyping a long `globalObjectId`:
-
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context.ps1" `
-    -Operation objectDetails -UnityProjectRoot $unityProjectRoot -TargetJsonPath '<find-record.json>' -StatusToken $statusToken -MaxSerializedNodes 1200
-```
+Use `QueryJsonPath` for focused scene-wiring requests. Native argument forwarding can strip JSON quotes when a nested PowerShell command passes `-QueryJson`; a UTF-8 file preserves spaces, quotes, arrays, and nested objects. The helper adds the request envelope and writes it under `$unityProjectRoot/Library/AgentContext/Requests/`; do not add `schemaVersion` or `requestId` to the query file.
 
 To disambiguate nested wrapper repositories before querying:
 
@@ -211,4 +208,4 @@ rg -n -m 20 'NarrationCue|AudioSource' 'Library/AgentContext/Results/<request>.s
 ```
 ## More saved context workflows
 
-Use `invoke-unity-change-summary.ps1 -UnityProjectRoot <root>` for a commit candidate and `invoke-unity-conflict-context.ps1 -UnityProjectRoot <root>` for a conflict inventory. Both require Git but no Unity Editor, exporter, CLI, or Pipeline. Read [serialized-analysis-contract.md](serialized-analysis-contract.md) for historical sources, compact projections, and focused examples. Editor requests below use schema 3.0.
+Use `invoke-unity-change-summary.ps1 -UnityProjectRoot <root>` for a commit candidate and `invoke-unity-conflict-context.ps1 -UnityProjectRoot <root>` for a conflict inventory. Both require Git but no Unity Editor, exporter, CLI, or Pipeline. Read [serialized-analysis-contract.md](serialized-analysis-contract.md) for historical sources, compact projections, and focused examples.

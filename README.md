@@ -15,7 +15,7 @@ The portable installer provides destinations for Codex, Claude Code, Gemini CLI,
 | --- | --- | --- | --- |
 | [Documentation](plugins/documentation/README.md) | Write, review, audit, and maintain software documentation grounded in repository evidence. | User (across projects) | [Installation and first use](plugins/documentation/README.md#installation) |
 | [Unity Scene Context](plugins/unity-scene-context/README.md) | Read-only live Inspector queries, saved Unity asset inspection, diffs, commit summaries, and conflict analysis. | Workspace (one repository) | [Installation and requirements](plugins/unity-scene-context/README.md#installation) |
-| [Windows Wizard UX](plugins/windows-wizard-ux/README.md) | Design, implement, and review Windows 11 setup and provisioning wizards in C# and WPF. | Workspace (one repository) | [Installation and first use](plugins/windows-wizard-ux/README.md#first-use) |
+| [Windows Wizard UX](plugins/windows-wizard-ux/README.md) | Design, implement, and review Windows 11 setup and provisioning wizards in C# and WPF. | Workspace (one repository) | [Installation and first use](plugins/windows-wizard-ux/README.md#installation) |
 
 ## Install skills
 
