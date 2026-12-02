@@ -28,7 +28,7 @@ try {
     Reject { Assert-AgentPathWithinRoot $root (Join-Path $fixture 'project-other/file') } 'Sibling prefixes cannot escape containment'
     Reject { Assert-AgentPathWithinRoot $root (Join-Path $root '../outside') } 'Parent traversal cannot escape containment'
     $result = Join-Path $root 'Library/AgentContext/Results/result.json'
-    Check ((Get-AgentContextSafeResultPath $result $root) -eq $result) 'Result validation accepts a contained path'
+    Check ((Get-AgentContextSafeResultPath $result $root) -ceq (ConvertTo-AgentFullPath $result)) 'Result validation canonicalizes a contained path'
     Reject { Get-AgentContextSafeResultPath (Join-Path $root 'Library/AgentContext/Results-other/result.json') $root } 'Result validation rejects sibling directories'
     $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
     $alias = Join-Path $fixture 'root-alias'

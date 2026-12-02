@@ -2,6 +2,7 @@
 #requires -PSEdition Core
 $ErrorActionPreference='Stop'
 $helpers=Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts'
+Import-Module (Join-Path $helpers 'agent-platform.psm1') -DisableNameChecking
 Import-Module (Join-Path $helpers 'unity-context-benchmark.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $helpers 'unity-workflow-benchmark.psm1') -Force -DisableNameChecking
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('usc-workflow-tests-'+[guid]::NewGuid().ToString('N'))
@@ -211,7 +212,8 @@ try {
     $pack.scenarios[1].assetPaths+=@('Assets/Historical/Old.prefab')
     $snapshot=Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)
     Check ($snapshot.instructions.Contains((Join-Path $root 'Assets/Historical/AGENTS.md'))) 'Historical asset scopes include applicable repository instructions'
-    Check (@($snapshot.instructions.Keys | Where-Object { -not $_.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) 'Repository instructions stop at Git root, normalizing Windows separators'
+    $repositoryPrefix = (ConvertTo-AgentFullPath $root) + [IO.Path]::DirectorySeparatorChar
+    Check (@($snapshot.instructions.Keys | Where-Object { -not $_.StartsWith($repositoryPrefix,(Get-AgentPathComparison)) }).Count -eq 0) 'Repository instructions stop at the canonical Git root'
     [IO.File]::WriteAllText((Join-Path $root 'Assets/AGENTS.md'),'New instructions')
     Check ((Get-BenchmarkStateFingerprint $snapshot) -cne (Get-BenchmarkStateFingerprint (Get-WorkflowBenchmarkSnapshot $root $pack $packPath (Split-Path $helpers)))) 'New instruction files invalidate snapshot'
     Remove-Item -LiteralPath (Join-Path $root 'Assets/AGENTS.md')

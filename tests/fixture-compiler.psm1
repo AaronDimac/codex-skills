@@ -7,7 +7,7 @@ function New-FixtureExecutable {
     param(
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$OutputPath,
-        [string]$CompilerPath = (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source
+        [string]$CompilerPath = (Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source)
     )
     $ErrorActionPreference = 'Stop'
     if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) {
