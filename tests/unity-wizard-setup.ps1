@@ -61,7 +61,7 @@ try {
     $env:AGENT_SKILLS_INSTALLER_DATA_ROOT=Join-Path $fixture 'data'
     $env:LOCALAPPDATA=Join-Path $fixture 'local'
     $env:WIZARD_CALLS=Join-Path $fixture 'calls.txt'
-    $env:WIZARD_VERSION='1.1.0'
+    $env:WIZARD_VERSION='1.2.0'
     $cliFolder=Join-Path $env:LOCALAPPDATA 'Unity/bin';New-Item -ItemType Directory -Path $cliFolder -Force | Out-Null
     $cli=Join-Path $cliFolder 'unity.exe'
     $source=@'
@@ -72,7 +72,10 @@ class FakeCli {
  static int Main(string[] args) {
   File.AppendAllText(Environment.GetEnvironmentVariable("WIZARD_CALLS"),string.Join("|",args)+"\n");
   if(Environment.GetEnvironmentVariable("WIZARD_MODE")=="fail")return 9;
-  if(args.Length==1 && args[0]=="--version"){Console.Write(Environment.GetEnvironmentVariable("WIZARD_VERSION"));return 0;}
+  if(args.Length==1 && args[0]=="--version"){
+   string versionFile=Path.Combine(AppContext.BaseDirectory,"fixture-version.txt");
+   Console.Write(File.Exists(versionFile)?File.ReadAllText(versionFile):Environment.GetEnvironmentVariable("WIZARD_VERSION"));return 0;
+  }
   if(Array.IndexOf(args,"--help")>=0){
    if(Environment.GetEnvironmentVariable("WIZARD_MODE")=="badHelp"){Console.Write("incomplete help");return 0;}
    string command= args[0]=="vcs" ? "vcs diff" : args[0]=="pipeline" ? "pipeline install" : args[0];
@@ -96,7 +99,7 @@ class FakeCli {
     $env:WIZARD_VERSION='2.0.0';Check ((Get-SceneSetupCli -UnityCliPath $cli).action -eq 'keep') 'Retain newer CLI under existing runtime policy.'
     $env:WIZARD_VERSION='invalid';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'incompatible') 'Malformed versions are incompatible, not missing.'
     $env:WIZARD_MODE='fail';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'undetectable') 'Failed probes must not be missing.'
-    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.1.0'
+    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.2.0'
     Check ((Get-SceneSetupCli -UnityCliPath "$fixture/not-an-executable").state -eq 'undetectable') 'Invalid explicit executable is not missing.'
     $pathBefore=$env:PATH;$localBefore=$env:LOCALAPPDATA
     try {
@@ -113,15 +116,20 @@ class FakeCli {
         Check ($state.state -eq $case[1] -and $state.action -eq $case[2]) "Pipeline policy: $($case[0])"
     }
     New-Project $repo -Version '2022.3.1f1';Check ((Get-SceneSetupPipeline $repo).state -eq 'incompatible') 'Older Unity needs core setup.'
-    New-Project $repo
+    New-Project $repo -Dependency '0.8.0-exp.1'
     $request=@{schemaVersion=2;skills=@('unity-scene-context');providers=@('Agents');scope='Workspace';repoRoot=$repo;unityProjectRoot=$repo;codexRoute='portable';setupMode='recommended';unityCliPath=$cli}
+    $env:WIZARD_VERSION='1.0.0-beta.13'
+    $plan=Backend plan $request
+    $cliPlan=@($plan.operations | Where-Object kind -eq unityCli)[0]
+    Check ($cliPlan.action -eq 'update' -and $cliPlan.installedVersion -eq '1.0.0-beta.13' -and $cliPlan.version -eq '1.2.0') 'Recommended Setup plans a stable CLI upgrade from beta.13.'
+    $env:WIZARD_VERSION='1.2.0'
     $plan=Backend plan $request
     Check ($plan.schemaVersion -eq 2 -and @($plan.operations | Where-Object kind -eq unityCli).action -eq 'keep') "Plan current CLI: $($plan.message)"
     $request.planId=$plan.planId
     $result=Backend apply $request
     Check ($result.status -eq 'activationPending') "Closed Editor should be pending, not complete: $($result.message)"
     $manifest=Get-Content -Raw "$repo/Packages/manifest.json" | ConvertFrom-Json -AsHashtable
-    Check ($manifest.dependencies['com.unity.pipeline'] -eq $target) 'Recommended Setup installs the exact target.'
+    Check ($manifest.dependencies['com.unity.pipeline'] -eq $target) 'Recommended Setup upgrades experimental Pipeline to the exact stable target.'
     $paths=@("$repo/Packages/manifest.json","$repo/Library/AgentContext/.agent-project-installation.json","$repo/.agents/skills/unity-scene-context/.agent-skill-installation.json","$repo/Assets/Editor/AgentContext/AgentSceneSnapshotExporter.cs")
     $before=@($paths | ForEach-Object {@{hash=(Get-FileHash $_).Hash;time=(Get-Item $_).LastWriteTimeUtc}})
     $plan=Backend plan $request;Check (@($plan.operations | Where-Object action -ne keep).Count -eq 0) 'Repeated setup must plan no installations.'
@@ -166,11 +174,13 @@ class FakeCli {
 
     # Simulate vendor output without downloading or changing any real installation.
     $env:WIZARD_VENDOR_FIXTURE=Join-Path $fixture 'vendor.ps1'
+    $env:WIZARD_VERSION='1.0.0-beta.13'
     $env:UNITY_CLI_CHANNEL='beta'
     $env:UNITY_CLI_SKIP_SETUP='0'
     @'
 param([string]$Target, [ValidateSet('', 'alpha', 'beta')][string]$Channel = $env:UNITY_CLI_CHANNEL)
-if ($Target -cne '1.1.0' -or $Channel -cne '' -or $env:UNITY_CLI_SKIP_SETUP -cne '1') { exit 8 }
+if ($Target -cne '1.2.0' -or $Channel -cne '' -or $env:UNITY_CLI_SKIP_SETUP -cne '1') { exit 8 }
+[IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'Unity/bin/fixture-version.txt'), $Target)
 Write-Output 'vendor progress'
 '@ | Set-Content $env:WIZARD_VENDOR_FIXTURE
     $module=Get-Module unity-setup
@@ -180,8 +190,10 @@ Write-Output 'vendor progress'
         $script:fixtureContract.officialInstallerSha256 = (Get-FileHash -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Algorithm SHA256).Hash
         function script:Get-SceneCliContract { $script:fixtureContract }
     }
+    Check ((Get-SceneSetupCli -UnityCliPath $cli).version -eq '1.0.0-beta.13') 'The vendor fixture starts with an installed beta.'
     $installed=@(Install-SceneSetupCli)
     Check ($installed.Count -eq 1 -and $installed[0] -eq $cli) 'Vendor stdout must not contaminate the returned executable path.'
+    Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).version -eq '1.2.0') 'Verify the stable CLI after the vendor fixture upgrades the beta.'
     Check ($env:UNITY_CLI_CHANNEL -ceq 'beta' -and $env:UNITY_CLI_SKIP_SETUP -ceq '0') 'Stable selection and skipped skill setup apply only to the vendor child.'
     Add-Content -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Value 'exit 99'
     try {

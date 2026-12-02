@@ -144,7 +144,7 @@ The Windows wizard enables both dependencies in Recommended Setup and exposes op
 
 Automatic setup checks the downloaded Unity PowerShell installer against the SHA-256 in the [CLI dependency contract](skills/unity-scene-context/references/unity-cli-dependency.json) before executing it. If Unity updates the installer and the check fails, [install the CLI manually](https://docs.unity.com/en-us/unity-cli/use-unity-cli) and retry with the installed executable. Maintainers should review the new script before updating the pin.
 
-Stable Unity CLI `1.1.0` is the install target. Tested beta releases remain eligible, and untested releases newer than beta.13 are probed per supported operation. Opt-in saved review features can resolve external reference paths, prioritize a branch review, or report static impact while preserving exact snapshot evidence. See [optional review evidence](skills/unity-scene-context/references/serialized-analysis-contract.md#optional-review-evidence) and [CLI compatibility](skills/unity-scene-context/references/cli-compatibility.md).
+Stable Unity CLI `1.2.0` is the install target. Tested beta releases remain eligible, and untested releases newer than beta.13 are probed per supported operation. Opt-in saved review features can resolve external reference paths, prioritize a branch review, or report static impact while preserving exact snapshot evidence. See [optional review evidence](skills/unity-scene-context/references/serialized-analysis-contract.md#optional-review-evidence) and [CLI compatibility](skills/unity-scene-context/references/cli-compatibility.md).
 
 For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to the combined setup command or run the canonical project installer:
 

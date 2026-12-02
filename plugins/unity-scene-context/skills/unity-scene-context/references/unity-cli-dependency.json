@@ -1,6 +1,6 @@
 {
-  "contractVersion": "6",
-  "requiredVersion": "1.1.0",
+  "contractVersion": "7",
+  "requiredVersion": "1.2.0",
   "probeAfterVersion": "1.0.0-beta.13",
   "versionPolicy": "tested-or-newer-with-operation-validation",
   "requiredChannel": "",
@@ -14,7 +14,8 @@
     "1.0.0-beta.11",
     "1.0.0-beta.12",
     "1.0.0-beta.13",
-    "1.1.0"
+    "1.1.0",
+    "1.2.0"
   ],
   "optionalCommands": [
     "commands",

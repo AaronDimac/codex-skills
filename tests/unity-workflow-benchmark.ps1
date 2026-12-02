@@ -235,7 +235,7 @@ try {
         [void][IO.Directory]::CreateDirectory($codexHome)
         [IO.File]::WriteAllLines((Join-Path $codexHome 'config.toml'),@('[windows]','sandbox = "elevated"'))
         $fakeUnity=Join-Path $fixture 'unity.exe'
-        New-FixtureExecutable -Source 'System.Console.WriteLine("1.1.0");' -OutputPath $fakeUnity
+        New-FixtureExecutable -Source 'System.Console.WriteLine("1.2.0");' -OutputPath $fakeUnity
         Write-BenchmarkJson (Join-Path $root 'Packages/manifest.json') @{dependencies=@{'com.unity.pipeline'='1.0.1'}}
         Write-BenchmarkJson (Join-Path $root 'Packages/packages-lock.json') @{dependencies=@{'com.unity.pipeline'=@{version='1.0.1';depth=0;source='registry'}}}
         $harnessArgs=@('-BenchmarkCodexHome',$codexHome,'-UnityCliPath',$fakeUnity)
