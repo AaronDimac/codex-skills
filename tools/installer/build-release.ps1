@@ -30,8 +30,8 @@ try{
         try{$sourceStream.CopyTo($target)}finally{$sourceStream.Dispose();$target.Dispose()}
     }}finally{$zip.Dispose()}
 }finally{$stream.Dispose()}
-$plugins=@($marketplace.plugins|ForEach-Object {
-    $pluginRoot=Join-Path $root "plugins/$($_.name)"
+$plugins=@(foreach($plugin in $marketplace.plugins){
+    $pluginRoot=Join-Path $root "plugins/$($plugin.name)"
     $manifest=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot '.codex-plugin/plugin.json')|ConvertFrom-Json
     $descriptor=$null;if("plugins/$($plugin.name)/installation.json" -in $paths){$descriptor=Get-Content -Raw -LiteralPath (Join-Path $pluginRoot 'installation.json')|ConvertFrom-Json}
     $skillsDirectory=$manifest.skills -replace '^\./|/$',''

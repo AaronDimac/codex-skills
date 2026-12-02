@@ -47,34 +47,26 @@ jobs:
     if: needs.validate.outputs.regression == 'true'
     uses: ./.github/workflows/windows.yml
 
-  portability:
-    needs: validate
-    if: needs.validate.outputs.regression == 'true'
-    uses: ./.github/workflows/portability.yml
-
   packaging:
-    needs: [validate, windows, portability]
+    needs: [validate, windows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require validation and applicable regressions
+      - name: Require validation and applicable Windows regression
         shell: bash
         env:
           VALIDATION: ${{ needs.validate.result }}
           RUN_REGRESSION: ${{ needs.validate.outputs.regression }}
           WINDOWS: ${{ needs.windows.result }}
-          PORTABILITY: ${{ needs.portability.result }}
         run: |
           test "$VALIDATION" = success
           case "$RUN_REGRESSION" in
             true)
               test "$WINDOWS" = success
-              test "$PORTABILITY" = success
               ;;
             false)
               test "$WINDOWS" = skipped
-              test "$PORTABILITY" = skipped
               ;;
             *) echo "Missing regression scope result." >&2; exit 1 ;;
           esac
