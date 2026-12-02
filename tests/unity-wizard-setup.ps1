@@ -140,7 +140,7 @@ class FakeCli {
     $result=Backend apply $request
     Check ($result.status -eq 'failed' -and $result.message -match 'approval') 'Custom package replacement requires specific approval.'
     $request.approveDependencies=@('project');$result=Backend apply $request
-    Check ($result.status -eq 'activationPending') 'Approved replacement uses the existing exact-version installation path.'
+    Check ($result.status -eq 'activationPending') "Approved replacement uses the existing exact-version installation path: $($result.status) $($result.message)"
     $manifest=Get-Content -Raw "$repo/Packages/manifest.json" | ConvertFrom-Json -AsHashtable
     Check ($manifest.dependencies['com.unity.pipeline'] -eq $target) 'Replace custom source only with the reviewed target.'
     $request.Remove('approveDependencies');$request.Remove('useReviewedPipeline')
@@ -175,9 +175,21 @@ Write-Output 'vendor progress'
 '@ | Set-Content $env:WIZARD_VENDOR_FIXTURE
     $module=Get-Module unity-setup
     & $module { function script:Invoke-WebRequest { param($Uri,$OutFile) Copy-Item -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Destination $OutFile } }
+    & $module {
+        $script:fixtureContract = Get-SceneCliContract
+        $script:fixtureContract.officialInstallerSha256 = (Get-FileHash -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Algorithm SHA256).Hash
+        function script:Get-SceneCliContract { $script:fixtureContract }
+    }
     $installed=@(Install-SceneSetupCli)
     Check ($installed.Count -eq 1 -and $installed[0] -eq $cli) 'Vendor stdout must not contaminate the returned executable path.'
     Check ($env:UNITY_CLI_CHANNEL -ceq 'beta' -and $env:UNITY_CLI_SKIP_SETUP -ceq '0') 'Stable selection and skipped skill setup apply only to the vendor child.'
+    Add-Content -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Value 'exit 99'
+    try {
+        Install-SceneSetupCli | Out-Null
+        throw 'Unexpected success after the vendor script changed.'
+    } catch {
+        Check ($_.Exception.Message -match 'SHA-256 verification failed') 'Reject a changed vendor script before launching it.'
+    }
     Write-Host "Wizard setup tests passed ($assertions assertions)."
 } finally {
     foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key])}

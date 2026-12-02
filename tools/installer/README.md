@@ -6,7 +6,7 @@ For provider destinations and the lifecycle of portable skills, see the [shared 
 
 ## Download and use
 
-From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release and download **AgentSkillsInstaller-win-x64.exe** from its **Assets**. Double-click it in File Explorer. Published executables include a matching skill bundle and the .NET runtime; no clone or .NET installation is needed. GitHub's automatic **Source code** archives are source snapshots, not the built wizard.
+From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), choose the newest stable `installer-vX.Y.Z` release and download **AgentSkillsInstaller-win-x64.exe** from its **Assets**. [Verify the download](#verify-release-downloads), then open it in File Explorer. The executable includes a matching skill bundle and the .NET runtime.
 
 If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
@@ -40,7 +40,17 @@ Settings, remembered workspaces/projects, request files, logs, backups, and a pr
 
 Stopping installation takes effect between operations. A running installer or package operation is allowed to finish. A failed operation can leave completed steps installed; results and backup logs identify completed work. Retry always generates a fresh plan. External dependency installation and Unity package resolution are not automatically rolled back. Unity setup requires exclusive access to the selected project; finish other agents' Editor operations first.
 
-For removal and its known limitations, use the [shared removal guide](../../docs/installation.md#remove-portable-skills). Application signing is not configured in the repository; release notes should identify unsigned builds.
+For removal and its known limitations, use the [shared removal guide](../../docs/installation.md#remove-portable-skills).
+
+## Verify release downloads
+
+For releases produced by **Draft installer release**, use the GitHub CLI to verify the download against the workflow on `main` before running the EXE. Run this from the download folder:
+
+```powershell
+gh attestation verify ./AgentSkillsInstaller-win-x64.exe --repo AaronDimac/codex-skills --signer-workflow AaronDimac/codex-skills/.github/workflows/installer-release.yml --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
+The workflow also attests `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Substitute each filename to verify it. If verification fails, stop before running or installing that download. The EXE is unsigned in Windows, and releases published before this workflow may have no attestation. The wizard checks the catalog and bundle against their published SHA-256 digests when it downloads updates.
 
 ## Build and run from source
 
@@ -67,7 +77,11 @@ To build a standalone EXE with an embedded skill bundle, also install Python 3 f
 pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 ```
 
-The script validates plugins, creates the skill bundle, and runs `dotnet publish` locally. Double-click `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Build output is gitignored under `tools/installer/artifacts/`.
+The script validates plugins, packages Git-tracked release inputs, and runs `dotnet publish` locally. Use a Git checkout. The build rejects tracked release inputs that match the repository's ignore rules. Open `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Build output goes under `tools/installer/artifacts/`.
+
+## Draft a release
+
+After the change is on `main`, run **Draft installer release** from that branch and enter a new installer version such as `0.2.1`. The workflow builds and attests the four release assets and writes the EXE SHA-256 into the draft notes. Review the draft and verify its downloads before publishing. GitHub locks the assets of new releases when they are published.
 
 ## Verify a packaged build
 

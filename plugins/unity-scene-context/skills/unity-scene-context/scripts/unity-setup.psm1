@@ -51,6 +51,10 @@ function Install-SceneSetupCli {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('unity-cli-installer-' + [guid]::NewGuid().ToString('N') + '.ps1')
     try {
         Invoke-WebRequest -Uri $contract.officialInstallerUrl -OutFile $temporary
+        $expectedHash = $contract.officialInstallerSha256
+        if ($expectedHash -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'Unity CLI installer SHA-256 verification failed. Install Unity CLI manually from https://docs.unity.com/en-us/unity-cli/use-unity-cli, then retry setup.'
+        }
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $temporary, '-Target', $contract.requiredVersion, '-Channel', $contract.requiredChannel)
         $run = Invoke-SceneCliProcess (Get-AgentPowerShellPath) $arguments (Get-Location).Path -TimeoutMilliseconds 600000 -Environment @{ UNITY_CLI_SKIP_SETUP = '1' }
         foreach ($output in @($run.Text, $run.Error)) { if ($output) { Write-Host $output.TrimEnd() } }
