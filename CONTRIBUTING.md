@@ -29,7 +29,6 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
 | [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
 | [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` |
-| [`.github/workflows/windows.yml`](.github/workflows/windows.yml) | Windows regressions, desktop installer build, and core tests |
 | [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
 | [`.agents/skills/unity-cli-release-review/`](.agents/skills/unity-cli-release-review/SKILL.md) | Maintainer-only CLI review workflow; excluded from published skills |
 
@@ -61,11 +60,11 @@ The shared runner uses the exact pinned PowerShell version and launches each sui
 pwsh -NoProfile -File ./tests/run-regression.ps1
 ```
 
-The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub regression workflows download the pinned PowerShell archive and verify its published SHA-256 checksum. Toolchain updates must change the pin and pass the runner locally and in CI.
+The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub portability workflow downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. For toolchain updates, change the pin, run the regression suite locally on Windows, and dispatch the portability workflow.
 
-GitHub validates plugin packaging on pull requests and pushes to `main`. Pull requests that change installer or Unity Scene Context code, shared scripts or tests, the marketplace catalog, ignore rules, or workflows also run the Windows regression. The required `packaging` check reports the combined result.
+The required `packaging` check validates plugin packaging on pull requests and pushes to `main`.
 
-Run the full regressions locally with the command above. Maintainers can dispatch [Windows regression](.github/workflows/windows.yml) or [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check. Run the portability workflow when a change needs Linux or macOS coverage.
+Run Windows regressions locally on Windows x64 with the command above. For desktop installer changes, also run the [Release build and installer tests](tools/installer/README.md#build-and-run-from-source). For Linux or macOS coverage, maintainers can dispatch [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check.
 
 ### Skill validation
 
