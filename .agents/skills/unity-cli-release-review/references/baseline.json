@@ -1,7 +1,12 @@
 {
-  "reviewedRelease": "1.1.0",
-  "reviewDate": "2026-11-30",
+  "reviewedRelease": "1.2.0",
+  "reviewDate": "2026-12-02",
   "officialSources": [
+    {
+      "url": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.2.0/latest.json",
+      "revision": "Stable Windows x64 SHA-256 6c4e06d1ccdf34e348c888fedbbab70baf296cdb1b99c4bbcab1dc5580adf7bf. Release notes read with the verified binary's changelog command.",
+      "retrieved": "2026-12-02"
+    },
     {
       "url": "https://docs.unity.com/en-us/unity-cli/release-notes/2026/october",
       "revision": "beta.14 (2026-10-21) and beta.15 (2026-10-29)",
@@ -33,8 +38,9 @@
       "retrieved": "2026-11-30"
     }
   ],
-  "integrationDisposition": "Unity Scene Context 4.5.0, dependency contract 5, Editor schema 3.0. Stable CLI 1.1.0 and Pipeline 1.0.1 remain the reviewed installer targets. The CLI probe floor remains beta.13.",
+  "integrationDisposition": "Unity Scene Context 4.5.2, dependency contract 7, Editor schema 3.0. Stable CLI 1.2.0 and Pipeline 1.0.1 are the reviewed installer targets. The CLI probe floor remains beta.13.",
   "reviewedFeatures": [
+    "CLI 1.2.0 adds a schema version to command discovery and deprecates legacy flat Editor command names. The saved-workflow checks exercise real CLI discovery and response handling. Existing grouped console commands remain the preferred route. Cloud build and automation changes are outside this integration.",
     "Observed breaking changes: CLI 1.1.0 does not resolve snapshot commits through the old alternate object location. Diff now runs in a standalone disposable Git repository. Grouped Editor commands omit legacy invocation labels and return direct JSON. The adapter normalizes only the two explicitly allowed console reads.",
     "Observed installer changes: exact Pipeline pins use --version in 1.1.0 and --package-version in older versions. Setup uses --no-skill when advertised. The vendor's separate all-client skill setup is suppressed for CLI installation. The package install refusal for Unity 6000.5.0 through 6000.5.2 has an actionable Editor upgrade message.",
     "Existing per-operation probes, exact-data fallback, output bounds, read-only diagnostics, exact project and PID readiness, and optional package setup carry forward.",
@@ -42,6 +48,8 @@
     "Other VCS commands, editor mutation and dialog answers, setup integrations, build and cloud commands, and persistent transport remain outside the integration."
   ],
   "verifiedOperations": [
+    "The hash-verified Windows x64 CLI 1.2.0 passed the 164-assertion serialized workflow suite and exposed exact Pipeline installation with --version and --no-skill.",
+    "A disposable Windows profile began with the hash-verified CLI beta.13 and a Unity 6000.0.67f1 project declaring Pipeline 0.8.0-exp.1. The wizard selected both stable targets. The vendor bootstrap, with user PATH registration disabled for isolation, installed a hash-verified CLI 1.2.0. The wizard applied Pipeline 1.0.1 to the manifest and the next plan was a no-op. The Editor stayed closed, so live activation was not checked.",
     "Hash-verified Windows x64 CLI 1.1.0 passed all eight help and flag probes, real command discovery and search, and real plugin-backed diff, conflicts and explain in disposable Git fixtures. The serialized workflow suite passed 124 assertions each with CLI 1.1.0 and the hash-verified beta.13.",
     "Verified Pipeline 1.0.1 exact installation, unchanged manifest on repetition, and resolved lockfile in a disposable Unity 6000.0.67f1 project copy. CLI 1.1.0 honored the project-scoped install with --no-skill.",
     "Observed start and ready states, exact-project and PID readiness wait, completed compilation, fresh exporter status, grouped console status and bounded console error reads. Oversized console output was explicitly truncated.",
@@ -52,7 +60,7 @@
   "unverifiedLiveScenarios": [
     "Blocked-dialog responses and recovery across an actual dialog resolution with CLI 1.1.0",
     "Live package installation and console diagnostics on other Editor versions, macOS and Linux",
-    "The official installer replacing a real user-global CLI. The installer invocation was verified with a vendor-script fixture."
+    "The unmodified official installer replacing a real user-global CLI and registering its User PATH entry. A fixture checked the wizard's invocation without changing the real profile."
   ],
   "liveValidationLimit": "Unity 6000.0.67f1 was launched only on a disposable XR-Apiary copy. Original Assets, Packages and ProjectSettings matched their pre-check hashes. The copied project logged Meta XR Audio errors during import. The final Editor reported compilationFailed false and the exporter answered its status request."
 }

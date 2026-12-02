@@ -91,7 +91,7 @@ public class SceneCliFixture {
 '@
  $exe=Join-Path $fixture 'unity.exe';New-FixtureExecutable -Source $source -OutputPath $exe
  $env:SCENE_CLI_ROOT=$fixture;$env:SCENE_CLI_LOG=Join-Path $fixture 'calls.log';$env:SCENE_CLI_MODE=''
- foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13','1.1.0')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
+ foreach($version in @('1.0.0-beta.9','1.0.0-beta.11','1.0.0-beta.12','1.0.0-beta.13','1.1.0','1.2.0')){Check ((Get-SceneCliVersionClass $version) -eq 'tested') 'Tested release eligible'}
  foreach($version in @('1.0.0-beta.14','1.0.0','1.0.1','2.0.0','2.0.0-beta.1')){Check ((Get-SceneCliVersionClass $version) -eq 'newerUntested') 'Intervening and future releases remain eligible'}
  foreach($version in @('garbage','v1.0.0','01.0.0','1.0.0-beta.01','1.0.0-beta.8','1.0.0-beta.10')){Check ((Get-SceneCliVersionClass $version) -eq 'unsupported') 'Invalid or untested older release rejected'}
  Check ((Compare-SceneCliVersion '1.0.0-beta.12' '1.0.0-beta.9') -gt 0) 'Numeric prerelease ordering'
