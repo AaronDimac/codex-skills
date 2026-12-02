@@ -93,8 +93,10 @@ try {
                 foreach ($directory in @('Assets', 'Packages', 'ProjectSettings')) { New-Item -ItemType Directory -Path (Join-Path $caseRoot "$name/$directory") -Force | Out-Null }
             }
             Check (@(Get-ChildItem -LiteralPath $caseRoot -Directory).Count -eq 2) 'The configured filesystem is case-sensitive'
-            $found = & (Get-AgentPowerShellPath) -NoProfile -File (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot 2>&1
-            Check ($LASTEXITCODE -ne 0 -and ($found | Out-String) -match 'Multiple Unity projects') 'Case-distinct projects remain ambiguous'
+            $resolutionError = $null
+            try { & (Join-Path $scripts 'resolve-unity-project-root.ps1') -StartPath $caseRoot | Out-Null }
+            catch { $resolutionError = $_.Exception.Message }
+            Check ($resolutionError -like 'Multiple Unity projects*') "Case-distinct projects remain ambiguous: $resolutionError"
             $game = Join-Path $caseRoot 'Game'
             git -C $game init -q
             git -C $game config user.name Test
