@@ -21,7 +21,7 @@ function Get-SceneProjectCandidate {
 
 function Find-SceneRepositoryProjects {
     param([Parameter(Mandatory)][string]$RepositoryRoot,
-        [ValidateRange(0,12)][int]$SearchDepth=6,
+        [ValidateRange(0,2147483647)][int]$SearchDepth=[int]::MaxValue,
         [ValidateRange(1,100000)][int]$DirectoryBudget=10000,
         [string]$CancelPath)
     $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepositoryRoot).Path)
@@ -33,7 +33,7 @@ function Find-SceneRepositoryProjects {
     $issues = [Collections.Generic.List[string]]::new()
     $queue = [Collections.Generic.Queue[object]]::new()
     $queue.Enqueue(@{path=$root;depth=0})
-    $skip = @('Assets','Packages','ProjectSettings','Library','Temp','.utmp','Logs','Obj','bin','Build','Builds','.git','.vs','node_modules')
+    $skip = @('Assets','Packages','ProjectSettings','Library','Temp','.utmp','Logs','Obj','bin','Build','Builds','.git','.vs','node_modules','.venv')
     $visited = 0
     $complete = $true
     while ($queue.Count) {
@@ -51,6 +51,7 @@ function Find-SceneRepositoryProjects {
             foreach ($path in [IO.Directory]::EnumerateDirectories($item.path)) {
                 if ([IO.Path]::GetFileName($path) -in $skip) { continue }
                 if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { $complete=$false; $issues.Add("Linked directory skipped: $path"); continue }
+                if ([IO.File]::Exists((Join-Path $path 'pyvenv.cfg'))) { continue }
                 if ($item.depth -ge $SearchDepth) { $complete=$false; $issues.Add("Depth limit reached at $($item.path)."); break }
                 if ($visited + $queue.Count -ge $DirectoryBudget) { $complete=$false; $issues.Add('Directory search limit reached. Choose a project explicitly.'); break }
                 $queue.Enqueue(@{path=$path;depth=$item.depth+1})

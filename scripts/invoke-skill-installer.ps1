@@ -43,15 +43,24 @@ function Invoke-Child([string]$Path, $Parameters, [string[]]$Arguments, [int]$Ti
         } finally { $p.Dispose() }
     } finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
 }
-function Get-CodexState {
-    $cmd = @(Get-Command codex.cmd,codex.exe -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if (-not $cmd.Count) { return @{available=$false;message='Codex CLI was not found. Choose portable installation or install Codex CLI.'} }
-    try {
-        $marketplaces = Invoke-Child $cmd[0].Source $null @('plugin','marketplace','list','--json') 30
-        $plugins = Invoke-Child $cmd[0].Source $null @('plugin','list','--json') 30
-        if ($marketplaces.exitCode -or $plugins.exitCode) { throw 'The installed CLI does not support marketplace JSON commands.' }
-        @{available=$true;path=$cmd[0].Source;marketplaces=($marketplaces.output | ConvertFrom-Json).marketplaces;installed=($plugins.output | ConvertFrom-Json).installed}
-    } catch { @{available=$false;message=$_.Exception.Message} }
+function Get-CodexState([string]$Path) {
+    $paths = if ($Path) { @($Path) } else {
+        @(Get-Command codex.exe,codex.cmd -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
+    }
+    $reason = 'Codex CLI was not found.'
+    foreach ($candidate in $paths) {
+        try {
+            $marketplaces = Invoke-Child $candidate $null @('plugin','marketplace','list','--json') 10
+            if ($marketplaces.exitCode) { throw 'Codex could not list marketplaces.' }
+            $marketplaceState = $marketplaces.output | ConvertFrom-Json -AsHashtable
+            $plugins = Invoke-Child $candidate $null @('plugin','list','--json') 10
+            if ($plugins.exitCode) { throw 'Codex could not list installed plugins.' }
+            $pluginState = $plugins.output | ConvertFrom-Json -AsHashtable
+            if ($null -eq $marketplaceState.marketplaces -or $null -eq $pluginState.installed) { throw 'Codex did not return marketplace and plugin data.' }
+            return @{available=$true;path=$candidate;marketplaces=$marketplaceState.marketplaces;installed=$pluginState.installed}
+        } catch { $reason = $_.Exception.Message }
+    }
+    @{available=$false;message="Could not check the Codex marketplace. To install in this repository, expand Advanced client installation, choose Workspace, then review again. For a user-wide install, choose Portable skill copy or fix the Codex CLI and retry. Details: $reason"}
 }
 function Get-Catalog {
     $marketplace = Get-Content -Raw -LiteralPath (Join-Path $root '.agents/plugins/marketplace.json') | ConvertFrom-Json
@@ -254,7 +263,7 @@ function Get-Verification($Operation) {
         return @{status='ready';message=$state.message;details=$state}
     }
     if($Operation.kind -eq 'marketplace'){
-        $state=Get-CodexState
+        $state=Get-CodexState $Operation.codex
         $installed=@($state.installed | Where-Object { $_.name -eq $Operation.plugin -and $_.marketplaceName -eq $Operation.marketplace -and $_.version -eq $Operation.version -and $_.enabled })
         if(-not $state.available -or $installed.Count -ne 1){return @{status='warning';message='Codex did not report the expected enabled plugin version. Inspect the diagnostic log and retry.'}}
     }
