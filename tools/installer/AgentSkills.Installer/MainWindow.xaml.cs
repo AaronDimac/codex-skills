@@ -176,7 +176,7 @@ public partial class MainWindow : Window
             ["manageUnityCli"] = unity && (recommended || (LiveInspection.IsChecked == true && InstallCli.IsChecked == true)),
             ["manageUnityPipeline"] = unity && (recommended || (LiveInspection.IsChecked == true && InstallCli.IsChecked == true && InstallPipeline.IsChecked == true)),
             ["repairUnityCli"] = !recommended && RepairCli.IsChecked == true,
-            ["unityCliPath"] = CliPath.Text.Trim(), ["useReviewedPipeline"] = !recommended && UseReviewedPipeline.IsChecked == true
+            ["unityCliPath"] = CliPath.Text.Trim()
         };
     }
 
@@ -191,7 +191,9 @@ public partial class MainWindow : Window
         ApproveConflicts.IsChecked = ApproveMarketplace.IsChecked = ApproveDependencies.IsChecked = false;
         var operations = plan["operations"]!.AsArray();
         RepairCli.Visibility = operations.Any(op => op!["repairAvailable"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
-        ApproveConflicts.Visibility = operations.Any(op => op!["files"]!.AsArray().Any(f => f!["state"]?.ToString() == "conflict")) ? Visibility.Visible : Visibility.Collapsed;
+        int conflictCount = operations.Sum(op => op!["files"]!.AsArray().Count(file => file!["state"]?.ToString() == "conflict"));
+        ConflictNotice.Visibility = conflictCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ConflictSummary.Text = $"Existing files differ from the installer copy ({conflictCount}). Check File changes and technical details, then approve their replacement or go Back and choose a different destination.";
         ApproveMarketplace.Visibility = operations.Any(op => op!["collision"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
         ApproveDependencies.Visibility = operations.Any(op => op!["requiresApproval"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
         applyBlocked = operations.Any(op => op!["action"]?.ToString() == "resolve" || op["blocker"] is not null || op["files"]!.AsArray().Any(f => f!["state"]?.ToString() == "blocked"));
@@ -207,7 +209,6 @@ public partial class MainWindow : Window
             {
                 summary.AppendLine($"Pipeline: {pipeline["action"]} · {pipeline["version"]?.ToString() ?? "Missing"} → {pipeline["target"]}\n  {pipeline["message"]}");
                 CoreSetupButton.Visibility = pipeline["state"]?.ToString() == "incompatible" ? Visibility.Visible : Visibility.Collapsed;
-                UseReviewedPipeline.Visibility = pipeline["state"]?.ToString() is "newer" or "custom" ? Visibility.Visible : Visibility.Collapsed;
             }
             if (op["blocker"] is not null) summary.AppendLine("  " + op["blocker"]);
         }
@@ -217,8 +218,10 @@ public partial class MainWindow : Window
         if (operations.Any(op => op!["kind"]?.ToString() == "project" && op["action"]?.ToString() != "keep")) effects.Add("Project changes may trigger imports and compilation. Finish other operations on this project first.");
         if (operations.Any(op => op!["installPipeline"]?.GetValue<bool>() == true)) effects.Add("Pipeline changes the package manifest and may update its lockfile. Unity CLI may update the unity-pipeline skill in agent clients if it lacks the option to skip that step.");
         if (effects.Count > 0) effects.Add("External dependency changes are not automatically undone.");
-        ReviewWarning.Text = (applyBlocked ? "Go Back to correct the dependency or use Advanced Setup.\n" : "") +
-            string.Join("\n", effects);
+        var blockedFile = operations.SelectMany(op => op!["files"]!.AsArray()).FirstOrDefault(file => file!["state"]?.ToString() == "blocked");
+        if (blockedFile is not null) effects.Insert(0, $"A folder occupies an installer file destination: {blockedFile["path"]}. Move the folder if safe, or choose another destination, then refresh the plan.");
+        else if (applyBlocked) effects.Insert(0, "Go Back to correct the setup issues shown above.");
+        ReviewWarning.Text = string.Join("\n", effects);
         ReviewWarning.Visibility = ReviewWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var text = new StringBuilder();
         foreach (var warning in plan["warnings"]!.AsArray()) text.AppendLine("NOTICE: " + warning!.GetValue<string>()).AppendLine();
@@ -240,11 +243,12 @@ public partial class MainWindow : Window
     private async Task Apply()
     {
         if (plan is null || reviewedRequest != Request().ToJsonString()) { await CreatePlan(); Status.Text = "Selections changed. Review this fresh plan before installing."; return; }
-        if (applyBlocked) throw new InvalidOperationException("Resolve the setup issues before installation.");
+        if (applyBlocked) throw new InvalidOperationException("Resolve the setup issues shown in Review before installing.");
         var request = Request(); request["planId"] = plan["planId"]!.DeepClone();
+        if (ApproveDependencies.Visibility == Visibility.Visible && ApproveDependencies.IsChecked != true) throw new InvalidOperationException("Select Approve the dependency replacements listed above to continue with the versions shown in Review.");
         request["approveDependencies"] = new JsonArray((ApproveDependencies.IsChecked == true ? plan["operations"]!.AsArray().Where(op => op!["requiresApproval"]?.GetValue<bool>() == true).Select(op => JsonValue.Create(op!["kind"]!.ToString())) : []).ToArray());
         var conflicts = plan["operations"]!.AsArray().SelectMany(op => op!["files"]!.AsArray()).Where(f => f!["state"]!.GetValue<string>() == "conflict").Select(f => f!["path"]!.GetValue<string>()).ToArray();
-        if (conflicts.Length > 0 && ApproveConflicts.IsChecked != true) throw new InvalidOperationException("Customized files are blocked. Review and explicitly approve replacement, or keep your existing files.");
+        if (conflicts.Length > 0 && ApproveConflicts.IsChecked != true) throw new InvalidOperationException($"An existing file differs from the installer copy: {conflicts[0]}. No changes were made. In Review, select Back up and replace existing files to approve replacement, or choose another destination.");
         request["replaceFiles"] = new JsonArray((ApproveConflicts.IsChecked == true ? conflicts : []).Select(s => JsonValue.Create(s)).ToArray());
         request["replaceMarketplace"] = ApproveMarketplace.IsChecked == true;
         cancelPath = Path.Combine(InstallerPaths.DirectoryFor("requests"), Guid.NewGuid().ToString("N") + ".cancel");
@@ -449,7 +453,7 @@ public partial class MainWindow : Window
         if (!IsLoaded || loadingSettings) return;
         CoreSetupButton.Visibility = Visibility.Collapsed;
         ProjectPath.Clear(); ProjectCandidates.ItemsSource = null; ProjectCandidates.Visibility = Visibility.Collapsed;
-        UseReviewedPipeline.IsChecked = RepairCli.IsChecked = false; UseReviewedPipeline.Visibility = RepairCli.Visibility = Visibility.Collapsed;
+        RepairCli.IsChecked = false; RepairCli.Visibility = Visibility.Collapsed;
         plan = null; DiscoveryStatus.Text = "Repository changed. Checking for Unity projects…";
         discoveryTimer.Stop(); discoveryTimer.Start();
     }

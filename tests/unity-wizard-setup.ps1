@@ -96,7 +96,7 @@ class FakeCli {
     New-FixtureExecutable -Source $source -OutputPath $cli
     Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).state -eq 'current') 'Current CLI requires successful command probes.'
     $env:WIZARD_VERSION='1.0.0-beta.9';Check ((Get-SceneSetupCli -UnityCliPath $cli).action -eq 'update') 'Older tested CLI should update in the wizard.'
-    $env:WIZARD_VERSION='2.0.0';Check ((Get-SceneSetupCli -UnityCliPath $cli).action -eq 'keep') 'Retain newer CLI under existing runtime policy.'
+    $env:WIZARD_VERSION='2.0.0-beta.1';Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).action -eq 'replace') 'Switch newer prerelease CLI to the reviewed stable target.'
     $env:WIZARD_VERSION='invalid';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'incompatible') 'Malformed versions are incompatible, not missing.'
     $env:WIZARD_MODE='fail';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'undetectable') 'Failed probes must not be missing.'
     $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.2.0'
@@ -110,14 +110,41 @@ class FakeCli {
         Check ((Get-SceneSetupCli).state -eq 'undetectable') 'Multiple executables require selection, not installation.'
     } finally { $env:PATH=$pathBefore;$env:LOCALAPPDATA=$localBefore }
     $target='1.0.1'
-    foreach($case in @(@('','missing','install'),@('0.7.0','outdated','update'),@($target,'current','keep'),@('9.0.0','newer','keep'),@('file:../custom','custom','keep'))) {
+    foreach($case in @(@('','missing','install'),@('0.7.0','outdated','update'),@($target,'current','keep'),@('1.1.0-exp.1','newer','replace'),@('9.0.0','newer','replace'),@('file:../custom','custom','replace'))) {
         New-Project $repo -Dependency $case[0]
         $state=Get-SceneSetupPipeline $repo
         Check ($state.state -eq $case[1] -and $state.action -eq $case[2]) "Pipeline policy: $($case[0])"
     }
     New-Project $repo -Version '2022.3.1f1';Check ((Get-SceneSetupPipeline $repo).state -eq 'incompatible') 'Older Unity needs core setup.'
-    New-Project $repo -Dependency '0.8.0-exp.1'
     $request=@{schemaVersion=2;skills=@('unity-scene-context');providers=@('Agents');scope='Workspace';repoRoot=$repo;unityProjectRoot=$repo;codexRoute='portable';setupMode='recommended';unityCliPath=$cli}
+    $request.setupProject=$request.manageUnityCli=$request.manageUnityPipeline=$true
+    New-Project $repo -Dependency '1.1.0-exp.1'
+    $env:WIZARD_VERSION='2.0.0-beta.1'
+    foreach($mode in @('recommended','advanced')){
+        $request.setupMode=$mode
+        $plan=Backend plan $request
+        $cliPlan=$plan.operations | Where-Object kind -eq unityCli
+        $projectPlan=$plan.operations | Where-Object kind -eq project
+        Check ($cliPlan.action -eq 'replace' -and $cliPlan.requiresApproval -and $cliPlan.version -eq '1.2.0') "$mode plans an approved switch from a newer CLI beta."
+        Check ($projectPlan.pipeline.action -eq 'replace' -and $projectPlan.requiresApproval -and $projectPlan.replacePipeline -and $projectPlan.pipelineVersion -eq $target) "$mode plans an approved switch from a newer experimental package."
+    }
+    $request.planId=$plan.planId
+    $result=Backend apply $request
+    Check ($result.status -eq 'failed' -and $result.message -match 'approval' -and $result.completed.Count -eq 0) "Replacement approval is required before any operation. $($result.message)"
+    New-Project $repo
+    $request.Remove('unityCliPath')
+    try {
+        $env:LOCALAPPDATA=Join-Path $fixture 'empty-local'
+        $env:PATH=$fixture
+        $plan=Backend plan $request
+        $cliPlan=$plan.operations | Where-Object kind -eq unityCli
+        $projectPlan=$plan.operations | Where-Object kind -eq project
+        Check ($cliPlan.action -eq 'install' -and $cliPlan.version -eq '1.2.0') "Advanced fresh CLI installation uses the stable pin. $($plan.message) $($cliPlan.message)"
+        Check ($projectPlan.pipeline.action -eq 'install' -and $projectPlan.pipelineVersion -eq $target) 'Advanced fresh Pipeline installation uses the stable pin.'
+    } finally { $env:LOCALAPPDATA=$localBefore;$env:PATH=$pathBefore }
+    $request.unityCliPath=$cli
+    $request.setupMode='recommended'
+    New-Project $repo -Dependency '0.8.0-exp.1'
     $env:WIZARD_VERSION='1.0.0-beta.13'
     $plan=Backend plan $request
     $cliPlan=@($plan.operations | Where-Object kind -eq unityCli)[0]
@@ -140,18 +167,27 @@ class FakeCli {
     '{}' | Set-Content "$repo/Packages/packages-lock.json"
     $result=Backend apply $request;Check ($result.status -eq 'failed' -and $result.message -match 'changed') 'Reject lockfile changes after review.'
     Remove-Item -LiteralPath "$repo/Packages/packages-lock.json"
+    $exporter=[IO.Path]::GetFullPath($paths[3])
+    $originalExporter=[IO.File]::ReadAllBytes($exporter)
+    Add-Content -LiteralPath $exporter -Value '// Local customization'
+    $customHash=(Get-FileHash -LiteralPath $exporter).Hash
+    $plan=Backend plan $request;$request.planId=$plan.planId
+    $result=Backend apply $request
+    Check ($result.status -eq 'failed' -and $result.message -match 'Back up and replace existing files' -and $result.message.Contains($exporter)) "A file conflict reports its path and the approval needed. $($result.message)"
+    Check ((Get-FileHash -LiteralPath $exporter).Hash -eq $customHash) 'Declining overwrite approval preserves the local file.'
+    [IO.File]::WriteAllBytes($exporter,$originalExporter)
     New-Project $repo -Dependency 'file:../custom'
     $request.setupMode='advanced';$request.setupProject=$true;$request.manageUnityCli=$true;$request.manageUnityPipeline=$true
     $plan=Backend plan $request
-    Check (@($plan.operations | Where-Object kind -eq project).pipeline.action -eq 'keep') 'Preserve custom sources by default.'
-    $request.useReviewedPipeline=$true;$plan=Backend plan $request;$request.planId=$plan.planId
+    Check (@($plan.operations | Where-Object kind -eq project).pipeline.action -eq 'replace') 'A managed custom source can switch to stable with review approval.'
+    $request.planId=$plan.planId
     $result=Backend apply $request
     Check ($result.status -eq 'failed' -and $result.message -match 'approval') 'Custom package replacement requires specific approval.'
     $request.approveDependencies=@('project');$result=Backend apply $request
     Check ($result.status -eq 'activationPending') "Approved replacement uses the existing exact-version installation path: $($result.status) $($result.message)"
     $manifest=Get-Content -Raw "$repo/Packages/manifest.json" | ConvertFrom-Json -AsHashtable
     Check ($manifest.dependencies['com.unity.pipeline'] -eq $target) 'Replace custom source only with the reviewed target.'
-    $request.Remove('approveDependencies');$request.Remove('useReviewedPipeline')
+    $request.Remove('approveDependencies')
     $env:WIZARD_MODE='badHelp';$request.repairUnityCli=$true
     $plan=Backend plan $request
     $cliPlan=@($plan.operations | Where-Object kind -eq unityCli)[0]

@@ -69,7 +69,7 @@
           <StackPanel x:Name="UnitySettings" Margin="0,16,0,0">
             <Label Content="Unity Scene Context _setup" Target="{Binding ElementName=SetupMode}" FontSize="20" FontWeight="SemiBold"/>
             <ComboBox x:Name="SetupMode" SelectedIndex="0" SelectionChanged="SetupChanged" AutomationProperties.Name="Setup mode"><ComboBoxItem Content="Recommended Setup"/><ComboBoxItem Content="Advanced Setup"/></ComboBox>
-            <TextBlock Text="Recommended: live Unity inspection with Unity CLI diagnostics and Pipeline integration. Current components are kept; older supported installations are updated." Margin="0,8"/>
+            <TextBlock Text="Recommended Setup enables live inspection, the Unity CLI, and Unity Pipeline. Both setup modes install or update selected dependencies to the latest stable versions supported by this installer. Review shows the exact versions and any replacements that need approval." TextWrapping="Wrap" Margin="0,8"/>
             <Button x:Name="CoreSetupButton" Visibility="Collapsed" Content="Use core setup for an older Unity project" Click="UseCoreSetup" HorizontalAlignment="Left"/>
             <StackPanel x:Name="AdvancedSettings" Visibility="Collapsed" Margin="12,0,0,0">
               <CheckBox x:Name="LiveInspection" IsChecked="True" Content="Live Unity inspection — install the project exporter" Checked="SetupChanged" Unchecked="SetupChanged"/>
@@ -79,7 +79,6 @@
                 <TextBlock Text="Locate a CLI if automatic detection is ambiguous or fails."/>
                 <DockPanel><Button Content="Locate CLI…" DockPanel.Dock="Right" Click="SelectCli"/><TextBox x:Name="CliPath" AutomationProperties.Name="Existing Unity CLI executable"/></DockPanel>
                 <CheckBox x:Name="RepairCli" Content="Repair the identified user-global CLI with the reviewed version" Visibility="Collapsed"/>
-                <CheckBox x:Name="UseReviewedPipeline" Content="Use the reviewed registry package instead of a newer or custom Pipeline dependency" Visibility="Collapsed"/>
               </StackPanel></Expander>
             </StackPanel>
           </StackPanel>
@@ -101,9 +100,14 @@
             <TextBlock Text="Review setup" FontSize="20" FontWeight="SemiBold"/>
             <TextBlock x:Name="ReviewSkills" Margin="0,8,0,0" TextWrapping="Wrap"/>
             <TextBlock x:Name="ReviewLocations" Margin="0,8" TextWrapping="Wrap"/>
+            <Border x:Name="ConflictNotice" Visibility="Collapsed" BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}" BorderThickness="1" Padding="12" Margin="0,8">
+              <StackPanel>
+                <TextBlock x:Name="ConflictSummary" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <CheckBox x:Name="ApproveConflicts" Content="_Back up and replace existing files" FontWeight="SemiBold"/>
+              </StackPanel>
+            </Border>
             <TextBlock x:Name="ReviewSummary" Margin="0,8" TextWrapping="Wrap" AutomationProperties.Name="Planned component actions"/>
             <TextBlock x:Name="ReviewWarning" Margin="0,8" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-            <CheckBox x:Name="ApproveConflicts" Content="Replace the customized files listed in details; back them up first" Visibility="Collapsed"/>
             <CheckBox x:Name="ApproveMarketplace" Content="Replace the marketplace registration shown in details" Visibility="Collapsed"/>
             <CheckBox x:Name="ApproveDependencies" Content="Approve the dependency replacements listed above" Visibility="Collapsed"/>
             <WrapPanel><Button Content="Refresh plan" Click="Review"/><Button Content="Open source folder" Click="OpenSource"/></WrapPanel>

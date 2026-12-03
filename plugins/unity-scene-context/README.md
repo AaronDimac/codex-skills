@@ -11,6 +11,16 @@ Saved analysis runs locally and reports provenance, coverage, and omissions. Its
 
 Jump to [requirements](#requirements), [installation](#installation), [verification and usage](#verify-and-use), [updates and removal](#update-customization-and-removal), or the [complete parameter reference](#parameter-reference).
 
+## How Unity Scene Context works
+
+The skill gives an agent two ways to inspect a project. For saved assets, PowerShell helpers read Unity's text serialization and return focused facts about objects, components, and references. Git supplies staged or historical content when requested. For live questions, the project exporter reads the open Editor and writes compact responses under `Library/AgentContext/`. That route can see Inspector state that has yet to be saved to disk.
+
+**Unity CLI** supplements those paths. Its version-control commands can add evidence to a saved review, such as resolving an external asset reference. For live queries, the skill can use the CLI to diagnose an Editor that is compiling, updating, or slow to respond. The exporter remains the source of live scene and Inspector facts.
+
+**Unity Pipeline** (`com.unity.pipeline`) runs inside the Unity project and lets the CLI query the Editor's readiness and console on the local machine. Pipeline is installed per project and requires Unity 6 or later. The CLI installation is shared across projects for the current Windows user.
+
+**Recommended Setup** enables the exporter, CLI, and Pipeline together so live inspection has readiness and console diagnostics available when needed. Both setup modes use the latest stable dependency versions supported by the installer for the components they manage. Choose **Advanced Setup** for saved-asset workflows, exporter-only inspection, or a project where you want to omit Pipeline. See the [installer setup and review instructions](../../tools/installer/README.md#download-and-use) and [CLI compatibility and recovery](skills/unity-scene-context/references/cli-compatibility.md).
+
 ## Requirements
 
 Installation and runtime helpers require **PowerShell 7.6+ (Core edition)**. Install PowerShell separately on macOS/Linux and invoke commands with `pwsh`. Windows PowerShell 5.1 is unsupported; reinstall older portable copies to obtain current helpers.

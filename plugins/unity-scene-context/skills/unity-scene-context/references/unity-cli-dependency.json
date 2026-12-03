@@ -1,5 +1,5 @@
 {
-  "contractVersion": "7",
+  "contractVersion": "8",
   "requiredVersion": "1.2.0",
   "probeAfterVersion": "1.0.0-beta.13",
   "versionPolicy": "tested-or-newer-with-operation-validation",
@@ -34,7 +34,7 @@
     "versionFlags": ["--version", "--package-version"],
     "defaultTarget": "latest",
     "recommendedVersion": "1.0.1",
-    "versionPolicy": "reviewed-target-preserve-newer-and-custom",
+    "versionPolicy": "reviewed-stable-target",
     "testedVersions": ["0.8.0-exp.1", "1.0.1"],
     "retainExistingUnlessReplaced": true,
     "timeoutMilliseconds": 120000,
