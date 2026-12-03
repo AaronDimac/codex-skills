@@ -74,7 +74,13 @@ try{
     Check ($invalid.status -eq 'failed' -and $invalid.message -match 'escapes') 'Reject traversal in managed metadata.'
     # Mock the public Codex CLI rather than touching a real user's marketplace registration.
     $mock="$fixture/mock";New-Item -ItemType Directory -Path $mock|Out-Null
-    $env:PATH="$mock;$previousPath"
+    $broken=Join-Path $fixture 'broken-shim'
+    New-Item -ItemType Directory -Path $broken | Out-Null
+    '@exit /b 4' | Set-Content -LiteralPath (Join-Path $broken 'codex.cmd')
+    $isolatedPath=$previousPath -split ';' | Where-Object {
+        $_ -and -not (Test-Path -LiteralPath (Join-Path $_.Trim('"') 'codex.exe')) -and -not (Test-Path -LiteralPath (Join-Path $_.Trim('"') 'codex.cmd'))
+    }
+    $env:PATH=(@($broken,$mock)+$isolatedPath) -join ';'
     $env:WIZARD_CODEX_STATE="$fixture/codex-state.json"
     @'
 param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)
@@ -86,13 +92,15 @@ if($Rest[1] -eq 'marketplace'){
         add { $state.root=$Rest[3]; '{}' }
     }
 }elseif($Rest[1] -eq 'list'){
-    @{installed=if($state.installed){@(@{name='sample';marketplaceName='fixture';version='1.0.0';enabled=$true})}else{@()}}|ConvertTo-Json -Depth 5
+    @{installed=@(if($state.installed){@{name='sample';marketplaceName='fixture';version='1.0.0';enabled=$true}})}|ConvertTo-Json -Depth 5
 }elseif($Rest[1] -eq 'add'){$state.installed=$true;'{}'}
 $state|ConvertTo-Json|Set-Content $env:WIZARD_CODEX_STATE
 '@|Set-Content "$mock/fake-codex.ps1"
     "@echo off`r`n`"$(Join-Path $PSHOME 'pwsh.exe')`" -NoProfile -File `"$mock/fake-codex.ps1`" %*"|Set-Content "$mock/codex.cmd"
     $marketRequest=@{schemaVersion=1;skills=@('sample');providers=@('Codex');codexRoute='marketplace';scope='User';setupProject=$false}
     $marketPlan=Call-Backend plan $marketRequest
+    Check ($marketPlan.status -ne 'failed') "Marketplace plan failed: $($marketPlan.message)"
+    Check ([IO.Path]::GetFullPath($marketPlan.operations[0].codex) -eq [IO.Path]::GetFullPath((Join-Path $mock 'codex.cmd'))) 'Skip the failing Codex shim and use the working candidate.'
     Check ($marketPlan.operations[0].collision) 'Detect marketplace registration collision.'
     $marketRequest.planId=$marketPlan.planId
     $blocked=Call-Backend apply $marketRequest

@@ -149,7 +149,7 @@ public partial class MainWindow : Window
             CollectionViewSource.GetDefaultView(choices).Refresh();
         }
         var codex = inspect["codex"]!;
-        CodexStatus.Text = codex["available"]!.GetValue<bool>() ? "Codex marketplace commands are available." : $"{codex["message"]} Choose portable installation if needed.";
+        CodexStatus.Text = codex["available"]!.GetValue<bool>() ? "Codex marketplace commands are available." : codex["message"]?.ToString();
         UpdateSetupControls();
         UpdateSkillResults();
         plan = null; SaveSettings(); Status.Text = "Choose which skills to install or update.";
@@ -170,7 +170,7 @@ public partial class MainWindow : Window
             ["skills"] = new JsonArray(skills.Select(s => JsonValue.Create(s)).ToArray()),
             ["providers"] = new JsonArray(clients.Select(s => JsonValue.Create(s)).ToArray()),
             ["scope"] = Scope.SelectedIndex == 0 ? "User" : "Workspace", ["repoRoot"] = WorkspacePath.Text.Trim(),
-            ["codexRoute"] = CodexRoute.SelectedIndex == 0 ? "marketplace" : "portable",
+            ["codexRoute"] = Scope.SelectedIndex == 0 && CodexRoute.SelectedIndex == 0 ? "marketplace" : "portable",
             ["setupMode"] = recommended ? "recommended" : "advanced",
             ["setupProject"] = unity && (recommended || LiveInspection.IsChecked == true), ["unityProjectRoot"] = ProjectPath.Text.Trim(),
             ["manageUnityCli"] = unity && (recommended || (LiveInspection.IsChecked == true && InstallCli.IsChecked == true)),
@@ -184,7 +184,7 @@ public partial class MainWindow : Window
     {
         if (WorkspacePath.Text.Trim() != lastDiscovery && Directory.Exists(WorkspacePath.Text)) await DiscoverProjects();
         var request = Request();
-        if (request["setupProject"]!.GetValue<bool>() && string.IsNullOrEmpty(ProjectPath.Text)) throw new InvalidOperationException("Choose a Unity project inside the repository. " + DiscoveryStatus.Text);
+        if (request["setupProject"]!.GetValue<bool>() && string.IsNullOrEmpty(ProjectPath.Text)) throw new InvalidOperationException("Under Unity project, choose the project folder inside the selected repository.");
         var requestText = request.ToJsonString();
         plan = await Backend().InvokeAsync("plan", request);
         CheckResult(plan); reviewedRequest = requestText; logPath = plan["logPath"]?.GetValue<string>();
@@ -364,7 +364,13 @@ public partial class MainWindow : Window
     private void OpenLog(object sender, RoutedEventArgs e) { if (logPath is not null && File.Exists(logPath)) Open(logPath); else Status.Text = "No diagnostic log is available yet."; }
     private async void AppUpdates(object sender, RoutedEventArgs e) => await Work(async () => { var release = await releases.LatestAsync(); Status.Text = $"Latest stable installer: {release.Tag}. Download the EXE to update the app; installed skills are updated separately."; Open(release.Page); });
     private void SetupLinks(object sender, RoutedEventArgs e) => Open("https://github.com/AaronDimac/codex-skills/blob/main/tools/installer/README.md#client-prerequisites");
-    private void ScopeChanged(object sender, SelectionChangedEventArgs e) { if (CodexRoute is not null && Scope.SelectedIndex == 1) CodexRoute.SelectedIndex = 1; }
+    private void ScopeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CodexRoute is null) return;
+        bool workspace = Scope.SelectedIndex == 1;
+        if (workspace) CodexRoute.SelectedIndex = 1;
+        CodexRoute.IsEnabled = !workspace;
+    }
     private void StepChanged(object sender, SelectionChangedEventArgs e) { if (ReferenceEquals(e.Source, Steps)) UpdateButtons(); }
     private void GoTo(int step) { ((TabItem)Steps.Items[step]).IsEnabled = true; Steps.SelectedIndex = step; if (busy) foreach (TabItem tab in Steps.Items) tab.IsEnabled = Steps.SelectedItem == tab; }
     private void UpdateButtons()
@@ -453,6 +459,7 @@ public partial class MainWindow : Window
         if (!IsLoaded || loadingSettings) return;
         CoreSetupButton.Visibility = Visibility.Collapsed;
         ProjectPath.Clear(); ProjectCandidates.ItemsSource = null; ProjectCandidates.Visibility = Visibility.Collapsed;
+        DiscoveryDetails.Visibility = Visibility.Collapsed;
         RepairCli.IsChecked = false; RepairCli.Visibility = Visibility.Collapsed;
         plan = null; DiscoveryStatus.Text = "Repository changed. Checking for Unity projects…";
         discoveryTimer.Stop(); discoveryTimer.Start();
@@ -464,6 +471,8 @@ public partial class MainWindow : Window
         var repository = WorkspacePath.Text.Trim(); lastDiscovery = repository;
         CoreSetupButton.Visibility = Visibility.Collapsed;
         ProjectPath.Clear(); ProjectCandidates.ItemsSource = null; ProjectCandidates.Visibility = Visibility.Collapsed;
+        DiscoveryDetails.Visibility = Visibility.Collapsed;
+        DiscoveryDetails.IsExpanded = false;
         cancelPath = Path.Combine(InstallerPaths.DirectoryFor("requests"), Guid.NewGuid().ToString("N") + ".cancel");
         CancelButton.Visibility = Visibility.Visible; CancelButton.IsEnabled = true;
         Announce("Looking for Unity projects inside the repository…");
@@ -477,8 +486,12 @@ public partial class MainWindow : Window
             ProjectRecovery.IsExpanded = !(complete && candidates.Length == 1);
             if (complete && candidates.Length == 1) { ProjectPath.Text = candidates[0].Path; ShowCoreSetup(candidates[0].EditorVersion); }
             else if (candidates.Length > 0) { ProjectCandidates.ItemsSource = candidates; ProjectCandidates.Visibility = Visibility.Visible; }
-            DiscoveryStatus.Text = (complete && candidates.Length == 1 ? "Unity project found." : candidates.Length > 0 ? "Choose the Unity project to configure." : "No valid Unity project found. Choose another repository or a project folder inside it.") +
-                (complete ? "" : " Search was incomplete; select a project explicitly.") + "\n" + string.Join("\n", result["issues"]!.AsArray().Take(5).Select(i => i!.ToString()));
+            DiscoveryStatus.Text = complete && candidates.Length == 1 ? "Unity project found."
+                : candidates.Length > 0 ? "Choose a Unity project from the list."
+                : complete ? "No Unity project found. Choose a project folder inside the repository."
+                : "The scan could not finish. Choose a project folder inside the repository.";
+            DiscoveryIssues.Text = string.Join("\n", result["issues"]!.AsArray().Take(5).Select(i => i!.ToString()));
+            DiscoveryDetails.Visibility = DiscoveryIssues.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             Announce(DiscoveryStatus.Text);
         }
         catch { ProjectRecovery.IsExpanded = true; DiscoveryStatus.Text = "Discovery failed. Check the repository path and access permissions, then scan again."; throw; }

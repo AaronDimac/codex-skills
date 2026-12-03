@@ -48,6 +48,14 @@ try {
     New-Project "$container/.utmp/generated/ignored"
     $scan=Find-SceneRepositoryProjects $container
     Check ($scan.complete -and $scan.candidates.Count -eq 2) 'Skip Library and .utmp outside confirmed projects too.'
+    $nestedRepo=Join-Path $fixture 'nested-repo'
+    $nestedProject=Join-Path $nestedRepo 'a/b/c/d/e/f/g/game'
+    New-Project $nestedProject
+    $venv=Join-Path $nestedRepo 'scripts/voice-environment'
+    New-Project "$venv/Lib/site-packages/ignored-project"
+    Set-Content -LiteralPath (Join-Path $venv 'pyvenv.cfg') -Value 'version = 3.12'
+    $scan=Find-SceneRepositoryProjects $nestedRepo -DirectoryBudget 10
+    Check ($scan.complete -and $scan.candidates.Count -eq 1 -and $scan.candidates[0].path -eq [IO.Path]::GetFullPath($nestedProject)) 'Find a deep project within the budget without following Python virtual environments.'
     Check (-not (Find-SceneRepositoryProjects $container -SearchDepth 0).complete) 'Depth limits must not imply uniqueness.'
     Check (-not (Find-SceneRepositoryProjects $container -DirectoryBudget 1).complete) 'Directory budget must not imply uniqueness.'
     $stop=Join-Path $fixture 'cancel';[IO.File]::WriteAllText($stop,'stop')

@@ -58,13 +58,14 @@
           <WrapPanel x:Name="ClientChoices"/>
           <Label Content="_Repository folder" Target="{Binding ElementName=WorkspacePath}"/>
           <DockPanel><Button Content="_Browse…" DockPanel.Dock="Right" Click="SelectWorkspace"/><TextBox x:Name="WorkspacePath" AutomationProperties.Name="Repository folder" TextChanged="RepositoryChanged"/></DockPanel>
-          <TextBlock x:Name="DiscoveryStatus" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="DiscoveryStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <ComboBox x:Name="ProjectCandidates" Visibility="Collapsed" DisplayMemberPath="Label" SelectionChanged="ProjectSelected" AutomationProperties.Name="Choose Unity project"/>
           <TextBlock Text="Unity project"/>
           <TextBox x:Name="ProjectPath" IsReadOnly="True" AutomationProperties.Name="Discovered Unity project"/>
           <Expander x:Name="ProjectRecovery" Header="Choose a project or scan again"><StackPanel>          <WrapPanel><Button Content="Scan repository" Click="ScanRepository"/><Button Content="Choose project folder…" Click="SelectProject"/></WrapPanel>
           <TextBlock x:Name="HistoryStatus" FontSize="12"/>
           <Button Content="Previously selected repository…" Click="SelectHistory" HorizontalAlignment="Left"/>
+          <Expander x:Name="DiscoveryDetails" Header="Scan details" Visibility="Collapsed"><TextBlock x:Name="DiscoveryIssues" TextWrapping="Wrap"/></Expander>
 </StackPanel></Expander>
           <StackPanel x:Name="UnitySettings" Margin="0,16,0,0">
             <Label Content="Unity Scene Context _setup" Target="{Binding ElementName=SetupMode}" FontSize="20" FontWeight="SemiBold"/>
@@ -88,7 +89,7 @@
 
             <Label Content="Codex installation _route" Target="{Binding ElementName=CodexRoute}"/>
             <ComboBox x:Name="CodexRoute" SelectedIndex="0" AutomationProperties.Name="Codex installation route"><ComboBoxItem Content="Marketplace plugin (recommended for user scope)"/><ComboBoxItem Content="Portable skill copy"/></ComboBox>
-            <TextBlock x:Name="CodexStatus"/>
+            <TextBlock x:Name="CodexStatus" TextWrapping="Wrap"/>
           </StackPanel></Expander>
           <TextBlock x:Name="PrerequisiteStatus" AutomationProperties.LiveSetting="Polite"/>
           <WrapPanel><Button x:Name="PowerShellButton" Content="Install PowerShell for this user" Click="InstallPowerShell"/><Button Content="Recheck prerequisites" Click="Recheck"/><Button Content="Client setup links" Click="SetupLinks"/></WrapPanel>
