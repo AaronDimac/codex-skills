@@ -117,6 +117,10 @@ public class SceneCliFixture {
  $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
  $log=Get-Content -Raw $env:SCENE_CLI_LOG
  Check ($d.operationStates.console_status -eq 'validated' -and $d.operationStates.console -eq 'validated' -and $log -match 'console get -- --tail 20 --level error' -and $log -notmatch 'console clear') 'Grouped console commands preserve bounded results and the exact allowlist'
+ Clear-Content $env:SCENE_CLI_LOG
+ $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadinessOnly -TimeoutSeconds 5 -ExpectedEditorProcessId 123
+ $log=Get-Content -Raw $env:SCENE_CLI_LOG
+ Check ($d.ready -and $d.editor.pid -eq 123 -and $null -eq $d.console -and $log -notmatch '(?m)^command\b') 'Installer readiness checks exact Editor status without sending console commands'
  $env:SCENE_CLI_MODE='groupedUnsafe'
  $d=Invoke-SceneCliDiagnostics $fixture $exe -ReadConsoleErrors -TimeoutSeconds 5
  Check ($d.operationStates.console_status -eq 'validated' -and -not $d.console.console) 'A grouped read must be advertised as read-only'
