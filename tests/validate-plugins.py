@@ -40,7 +40,9 @@ for directory in (root / 'plugins').iterdir():
             pipeline = contract.get('pipelineInstallation', {})
             if 'recommendedVersion' in pipeline:
                 assert pipeline['recommendedVersion'] in pipeline['testedVersions']
-                assert pipeline['versionPolicy'] == 'reviewed-target-preserve-newer-and-custom'
+                assert pipeline['versionPolicy'] == 'reviewed-stable-target'
+                assert re.fullmatch(r'\d+\.\d+\.\d+', pipeline['recommendedVersion'])
+                assert re.fullmatch(r'\d+\.\d+\.\d+', contract['requiredVersion'])
             assert (directory / 'skills' / setup['skill'] / 'SKILL.md').is_file()
     skills = directory / manifest['skills']
     assert skills.is_dir()

@@ -28,16 +28,16 @@ function Get-SceneSetupCli {
             return [pscustomobject]$state
         }
         $comparison = Compare-SceneCliVersion $state.version $contract.requiredVersion
-        # An older release may lack flags supplied by the planned update.
-        if ($CheckCommands -and $comparison -ge 0) {
+        # Probe the target version when keeping it or verifying a completed installation.
+        if ($CheckCommands -and $comparison -eq 0) {
             $cli = [pscustomobject]@{Path=$state.path;Version=$state.version;Operations=@{};OperationStates=@{};Warnings=@();ManifestPaths=$null}
             foreach ($operation in @('diff','status','commands')) {
                 if (-not (Test-SceneCliOperation $cli $operation $Project)) { throw ($cli.Warnings -join ' ') }
             }
         }
         $state.state=if ($comparison -lt 0) {'outdated'} elseif ($comparison -eq 0) {'current'} else {'newer'}
-        $state.action=if ($comparison -lt 0) {'update'} else {'keep'}
-        $state.message=if ($comparison -gt 0) {'Newer CLI retained; actual operation responses remain subject to runtime validation.'} else {'CLI version and requested checks succeeded.'}
+        $state.action=if ($comparison -lt 0) {'update'} elseif ($comparison -gt 0) {'replace'} else {'keep'}
+        $state.message=if ($comparison -gt 0) {"Switch to supported stable Unity CLI $($contract.requiredVersion) with your approval."} elseif ($comparison -lt 0) {"Update to supported stable Unity CLI $($contract.requiredVersion)."} else {'The supported Unity CLI version is installed.'}
     } catch { $state.state='undetectable'; $state.action='resolve'; $state.message=$_.Exception.Message }
     [pscustomobject]$state
 }
@@ -82,11 +82,11 @@ function Get-SceneSetupPipeline {
             if ($dependency -isnot [string] -or [string]::IsNullOrWhiteSpace($dependency)) { throw 'Invalid Pipeline dependency; correct the package manifest and retry.' }
             $result.version=$dependency
             try { $comparison=Compare-SceneCliVersion $dependency $spec.recommendedVersion } catch {
-                $result.state='custom';$result.action='keep';$result.message='Custom Pipeline source preserved; compatibility is unverified.';return [pscustomobject]$result
+                $result.state='custom';$result.action='replace';$result.message="Switch the custom Pipeline source to supported stable Unity Pipeline $($result.target) with your approval.";return [pscustomobject]$result
             }
             $result.state=if ($comparison -lt 0) {'outdated'} elseif ($comparison -eq 0) {'current'} else {'newer'}
-            $result.action=if ($comparison -lt 0) {'update'} else {'keep'}
-            $result.message=if ($comparison -gt 0) {'Newer Pipeline preserved; compatibility is unverified.'} else {'Package declaration found; Editor activation must be verified separately.'}
+            $result.action=if ($comparison -lt 0) {'update'} elseif ($comparison -gt 0) {'replace'} else {'keep'}
+            $result.message=if ($comparison -gt 0) {"Switch to supported stable Unity Pipeline $($result.target) with your approval."} elseif ($comparison -lt 0) {"Update to supported stable Unity Pipeline $($result.target)."} else {'Package declaration found; Editor activation must be verified separately.'}
         }
     } catch { $result.state='undetectable';$result.action='resolve';$result.message=$_.Exception.Message }
     [pscustomobject]$result

@@ -156,10 +156,10 @@ function New-Plan($Request, $Catalog) {
                 if ($Request.installUnityCli) {
                     $cliState=Get-SceneSetupCli -UnityCliPath $Request.unityCliPath -Project $project -CheckCommands -IncludeStandardInstallation
                     $standard=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'))
-                    if ($cliState.action -eq 'update' -and $cliState.path -ne $standard) {
-                        $cliState.action='resolve';$cliState.message='The CLI is outside the user-global installation. Update it externally, then recheck, or locate a supported CLI.'
+                    if ($cliState.action -in @('update','replace') -and $cliState.path -ne $standard) {
+                        $cliState.action='resolve';$cliState.message="The CLI is outside the user-global installation. Install Unity CLI $((Get-SceneCliContract).requiredVersion) through its original installer, then recheck or locate the exact version in Advanced Setup."
                     }
-                    $requiresApproval=$cliState.state -eq 'incompatible' -and $cliState.path -eq $standard
+                    $requiresApproval=$cliState.action -eq 'replace' -or ($cliState.state -eq 'incompatible' -and $cliState.path -eq $standard)
                     $repairAvailable=$cliState.state -eq 'undetectable' -and $cliState.path -eq $standard -and $cliState.classification -in @('tested','newerUntested')
                     if($repairAvailable -and $Request.repairUnityCli){$requiresApproval=$true}
                     $ops.Add([ordered]@{kind='unityCli';name=$name;destination=if($cliState.path){$cliState.path}else{'User-global Unity CLI'};path=$cliState.path;installedVersion=$cliState.version;version=(Get-SceneCliContract).requiredVersion;contract=$contract;replace=($cliState.action -eq 'update' -or $requiresApproval);requiresApproval=$requiresApproval;state=$cliState.state;action=if($requiresApproval){'replace'}else{$cliState.action};message=$cliState.message;observation=$cliState;files=@()})
@@ -167,13 +167,9 @@ function New-Plan($Request, $Catalog) {
                 }
                 if ($Request.installUnityPipeline) {
                     $pipelineState=Get-SceneSetupPipeline $project
-                    $Request.installUnityPipeline=$pipelineState.action -in @('install','update')
-                    $Request.replaceUnityPipeline=$pipelineState.action -eq 'update'
+                    $Request.installUnityPipeline=$pipelineState.action -in @('install','update','replace')
+                    $Request.replaceUnityPipeline=$pipelineState.action -in @('update','replace')
                     $Request.unityPipelineVersion=$pipelineState.target
-                    if ($Request.useReviewedPipeline -and $pipelineState.state -in @('newer','custom')) {
-                        $Request.installUnityPipeline=$true;$Request.replaceUnityPipeline=$true
-                        $pipelineState.action='replace'
-                    }
                     if (-not $Request.installUnityPipeline) { $Request.Remove('unityPipelineVersion') }
                 }
             } elseif ($Request.installUnityCli) {
@@ -254,7 +250,7 @@ function Get-Verification($Operation) {
         Import-Module (Join-Path (Split-Path (Split-Path $Operation.contract)) 'scripts/unity-setup.psm1') -Force -DisableNameChecking
         $path=if($request.unityCliPath){$request.unityCliPath}elseif($Operation.path){$Operation.path}else{Join-Path $env:LOCALAPPDATA 'Unity/bin/unity.exe'}
         $state=Get-SceneSetupCli -UnityCliPath $path -CheckCommands -IncludeStandardInstallation
-        if($state.state -notin @('current','newer','outdated')){return @{status='warning';message=$state.message;details=$state}}
+        if($state.state -ne 'current'){return @{status='warning';message=$state.message;details=$state}}
         return @{status='ready';message=$state.message;details=$state}
     }
     if($Operation.kind -eq 'marketplace'){
@@ -332,8 +328,8 @@ try {
         if($op.action -eq 'resolve' -or $op.blocker){throw "Setup needs attention: $($op.message) $($op.blocker)"}
         if($op.requiresApproval -and $op.kind -notin @($request.approveDependencies)){throw "Explicit approval is required to replace $($op.kind)."}
         foreach($file in $op.files){
-            if($file.state -eq 'blocked'){throw "Destination is a directory: $($file.path)"}
-            if($file.state -eq 'conflict' -and $file.path -notin $approvedPaths){throw "Customized file requires explicit replacement approval: $($file.path)"}
+            if($file.state -eq 'blocked'){throw "A folder occupies the destination for an installer file: $($file.path). Move the folder if safe, or choose another destination, then review setup again."}
+            if($file.state -eq 'conflict' -and $file.path -notin $approvedPaths){throw "Replacement approval is required for an existing file that differs from the installer copy: $($file.path). No changes were made. In Review, select Back up and replace existing files, or choose another destination."}
         }
         if($op.kind -eq 'marketplace' -and $op.collision -and -not $request.replaceMarketplace){throw "Marketplace '$($op.marketplace)' already points to $($op.previousRoot). Explicit replacement approval is required."}
     }
