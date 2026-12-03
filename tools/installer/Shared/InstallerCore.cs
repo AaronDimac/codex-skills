@@ -65,6 +65,7 @@ public static class BundleFiles
 
     public static void VerifyExtracted(byte[] bytes, string destination, params string[] permittedExtras)
     {
+        destination = Path.GetFullPath(destination);
         using var archive = new ZipArchive(new MemoryStream(bytes));
         var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in archive.Entries.Where(e => !e.FullName.EndsWith('/') && !e.FullName.EndsWith('\\')))

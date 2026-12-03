@@ -9,7 +9,7 @@ void Reject(Action action){count++;try{action();}catch(InvalidDataException){ret
 byte[] Zip(params (string Name,string Text)[] files){using var memory=new MemoryStream();using(var zip=new ZipArchive(memory,ZipArchiveMode.Create,true))foreach(var file in files){using var writer=new StreamWriter(zip.CreateEntry(file.Name).Open());writer.Write(file.Text);}return memory.ToArray();}
 var fixture=Path.Combine(Path.GetTempPath(),"wizard-core-"+Guid.NewGuid().ToString("N"));
 var previousData=Environment.GetEnvironmentVariable("AGENT_SKILLS_INSTALLER_DATA_ROOT");
-Environment.SetEnvironmentVariable("AGENT_SKILLS_INSTALLER_DATA_ROOT",Path.Combine(fixture,"data"));
+Environment.SetEnvironmentVariable("AGENT_SKILLS_INSTALLER_DATA_ROOT",Path.Combine(fixture,"data")+"/isolated");
 try{
     var bytes=Encoding.UTF8.GetBytes("payload");var hash=BundleFiles.Hash(bytes);
     Check(BundleFiles.VerifyChecksum($"{hash}  sample.zip\n","sample.zip",bytes)==hash,"Valid checksum rejected.");
