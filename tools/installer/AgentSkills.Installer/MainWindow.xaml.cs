@@ -237,7 +237,7 @@ public partial class MainWindow : Window
         }
         text.AppendLine("Existing files that change will be backed up under the installer's user data folder. Unknown files are preserved. No AI client or Unity Editor is installed by this operation.");
         ReviewText.Text = text.ToString(); GoTo(1);
-        Status.Text = "Review the destinations and changes, then select Install / update.";
+        Status.Text = "Review the destinations and planned actions.";
     }
 
     private async Task Apply()
@@ -253,8 +253,9 @@ public partial class MainWindow : Window
         request["replaceMarketplace"] = ApproveMarketplace.IsChecked == true;
         cancelPath = Path.Combine(InstallerPaths.DirectoryFor("requests"), Guid.NewGuid().ToString("N") + ".cancel");
         request["cancelPath"] = cancelPath;
-        GoTo(2); ResultText.Clear(); OutcomeSummary.Text = "Installing…"; CancelButton.IsEnabled = true; CancelButton.Visibility = Visibility.Visible;
-        Status.Text = "Installing. Stop requests take effect after the current operation settles.";
+        bool verificationOnly = IsVerificationOnly;
+        GoTo(2); ResultText.Clear(); OutcomeSummary.Text = verificationOnly ? "Verifying setup…" : "Installing…"; CancelButton.IsEnabled = true; CancelButton.Visibility = Visibility.Visible;
+        Status.Text = verificationOnly ? "Checking the existing setup." : "Installing. Stop requests take effect after the current operation settles.";
         try
         {
             var result = await Backend().InvokeAsync("apply", request, record => Dispatcher.Invoke(() =>
@@ -271,7 +272,8 @@ public partial class MainWindow : Window
                 "failed" => $"Installation needs attention: {result["message"]}",
                 "cancelled" => "Installation stopped between operations. Completed steps remain installed; retry begins with a fresh review.",
                 "partial" => "Partially complete. Review the component results and correct or retry remaining setup.",
-                "activationPending" => "Installed — activation pending. Open and focus Unity, then verify setup.",
+                "activationPending" => "Activation pending. Open and focus Unity, then verify setup.",
+                "completed" when verificationOnly => "Verification finished. Review the component results.",
                 _ => "Installation finished. Review individual results; restart your AI client or start a new session to load skills."
             };
             OutcomeSummary.Text = string.Join("\n", result["completed"]?.AsArray().Select(op => $"{ComponentName(op!["kind"]?.ToString())}: {op["verification"]?["message"]}") ?? []);
@@ -372,13 +374,15 @@ public partial class MainWindow : Window
         CodexRoute.IsEnabled = !workspace;
     }
     private void StepChanged(object sender, SelectionChangedEventArgs e) { if (ReferenceEquals(e.Source, Steps)) UpdateButtons(); }
+    private bool IsVerificationOnly => plan?["operations"]?.AsArray().All(op => op!["action"]?.ToString() == "keep") == true;
+
     private void GoTo(int step) { ((TabItem)Steps.Items[step]).IsEnabled = true; Steps.SelectedIndex = step; if (busy) foreach (TabItem tab in Steps.Items) tab.IsEnabled = Steps.SelectedItem == tab; }
     private void UpdateButtons()
     {
         if (NextButton is null) return;
         NextButton.IsEnabled = !busy && !(Steps.SelectedIndex == 1 && applyBlocked);
         BackButton.IsEnabled = !busy && Steps.SelectedIndex > 0;
-        NextButton.Content = Steps.SelectedIndex switch { 0 => "Review changes", 1 => plan?["operations"]?.AsArray().All(op => op!["action"]?.ToString() == "keep") == true ? "Finish" : "Install / update", _ => "Close" };
+        NextButton.Content = Steps.SelectedIndex switch { 0 => "Review changes", 1 => IsVerificationOnly ? "Finish" : "Install / update", _ => "Close" };
     }
     private static string ComponentName(string? kind) => kind switch { "project" => "Live inspection", "unityCli" => "Unity CLI", "portable" => "Skill", "marketplace" => "Codex plugin", _ => kind ?? "Setup" };
     private void Announce(string message)
@@ -596,6 +600,13 @@ public partial class MainWindow : Window
             if (!File.Exists(Path.Combine(workspace, ".agents", "skills", selectedSkill.Name, "SKILL.md"))) throw new InvalidOperationException("Desktop installation did not create the selected portable skill.");
             Width = defaultWidth; Height = defaultHeight;
             await Capture("step-3");
+            GoTo(0);
+            await Work(CreatePlan);
+            if (!Equals(NextButton.Content, "Finish"))
+                throw new InvalidOperationException("A current installation did not offer verification.");
+            await Work(Apply);
+            if (Status.Text != "Verification finished. Review the component results.")
+                throw new InvalidOperationException("Verification did not report completion: " + Status.Text);
             GoTo(0); Width = MinWidth; Height = MinHeight;
             SkillSearch.Clear();
             await Capture("setup-small");

@@ -272,9 +272,8 @@ function Get-Verification($Operation) {
             if($file.source -and (Get-AgentHash $file.path) -ne $file.sourceHash){return @{status='warning';message='Exporter files are missing or modified. Review setup to repair them.'}}
         }
         $client=Join-Path (Split-Path $Operation.script) 'invoke-agent-context.ps1'
-        $parameters=@{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=5}
-        if($Operation.pipeline){$parameters.DisableCliRecovery=$true}
-        $run=Invoke-Child $client $parameters @() 15
+        $parameters=@{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=15;DisableCliRecovery=$true}
+        $run=Invoke-Child $client $parameters @() 30
         $core=if($run.exitCode -eq 0){@{status='ready';message='Unity exporter status verified.'}}else{@{status='activationPending';message='Exporter installed; activation pending. Open and focus Unity, resolve dialogs, then verify.';details=$run.output+$run.error}}
         if($Operation.pipeline) {
             Import-Module (Join-Path (Split-Path $Operation.script) 'unity-cli-support.psm1') -DisableNameChecking
@@ -288,10 +287,15 @@ function Get-Verification($Operation) {
                 $lock=Get-Content -Raw -LiteralPath $lockPath | ConvertFrom-Json -AsHashtable
                 if($lock.dependencies['com.unity.pipeline'].version -ne $pipeline.version){return $pending}
             } catch {return @{status='warning';message=$core.message+' Cannot inspect the package lockfile. Check Unity Package Manager before retrying.';exporter=$core}}
+            $pending.message=$core.message+" Pipeline $($pipeline.version) is resolved. Live readiness still needs verification."
             if($core.status -ne 'ready'){return $pending}
             $ready=Get-Content -Raw -LiteralPath (Join-Path $Operation.project 'Library/AgentContext/exporter-ready.json') | ConvertFrom-Json
-            $diagnostics=Invoke-SceneCliDiagnostics -Root $Operation.project -UnityCliPath $request.unityCliPath -TimeoutSeconds 5 -ExpectedEditorProcessId ([int]$ready.editorProcessId)
-            if(-not $diagnostics.pipelineVisible -or -not $diagnostics.ready){$pending.details=$diagnostics;return $pending}
+            $diagnostics=Invoke-SceneCliDiagnostics -Root $Operation.project -UnityCliPath $request.unityCliPath -TimeoutSeconds 15 -ExpectedEditorProcessId ([int]$ready.editorProcessId) -ReadinessOnly -WaitUntilReady
+            if(-not $diagnostics.pipelineVisible -or -not $diagnostics.ready){
+                $pending.message=$core.message+" Pipeline $($pipeline.version) is resolved, but the CLI could not confirm that the same Editor is ready. Focus Unity, close any blocking dialogs, then verify again."
+                $pending.details=$diagnostics
+                return $pending
+            }
             return @{status='ready';message='Unity exporter and Pipeline readiness verified.';exporter=$core;pipeline=$pipeline}
         }
         return $core

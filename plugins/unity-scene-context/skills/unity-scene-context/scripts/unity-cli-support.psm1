@@ -198,7 +198,7 @@ function Find-SceneCliCommands {
     @(Walk $d.commands '' | Select-Object -First 50)
 }
 function Invoke-SceneCliDiagnostics {
-    param([string]$Root,[string]$UnityCliPath,[int]$TimeoutSeconds=30,[switch]$WaitUntilReady,[switch]$ReadConsoleErrors,[string]$CommandSearch,[int]$ExpectedEditorProcessId=0)
+    param([string]$Root,[string]$UnityCliPath,[int]$TimeoutSeconds=30,[switch]$WaitUntilReady,[switch]$ReadConsoleErrors,[string]$CommandSearch,[int]$ExpectedEditorProcessId=0,[switch]$ReadinessOnly)
     $watch=[Diagnostics.Stopwatch]::StartNew()
     function Budget { $remaining=$TimeoutSeconds*1000-[int]$watch.ElapsedMilliseconds;if($remaining -le 0){throw 'CLI recovery budget exhausted'};return $remaining }
     $r=[ordered]@{version=$null;classification='unavailable';operationStates=@{};pipelineVisible=$false;editor=$null;ready=$false;blockedBy=$null;errorCategory=$null;statusErrors=@();console=$null;commands=@();errors=@();warnings=@();notifications=@();durationMs=0;truncated=$false}
@@ -270,7 +270,7 @@ function Invoke-SceneCliDiagnostics {
         }
         $r.ready=-not $statusFailed -and $editor.state -eq 'ready'
         if($matching -and $editor.state -eq 'ready'){$r.ready=$true}
-        if($r.ready -and (Test-SceneCliOperation $cli 'editorCommands' $Root (Budget))){
+        if($r.ready -and -not $ReadinessOnly -and (Test-SceneCliOperation $cli 'editorCommands' $Root (Budget))){
             $base=@('command','--project-path',$Root,'--format','json','--non-interactive')
             $activeOperation='editorCommands'
             $run=Invoke-SceneCliProcess $cli.Path ($base+@('--detail','full','--query','console','--limit','20')) $Root (Budget)

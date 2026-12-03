@@ -16,6 +16,8 @@ If no installer release is published yet, or you prefer your own build, use the 
 4. Review component actions and destinations, approve any specific replacements, then select **Install / update**. Healthy current components are kept. If all components are current, select **Finish** to verify without installation.
 5. Read the results and start a new agent session. If Unity activation is pending, open and focus the intended Editor and select **Verify setup**. **Retry remaining setup** detects the current state and opens a fresh review.
 
+Verification waits up to 15 seconds for the live exporter. For Pipeline, it checks the resolved package version and asks the CLI for readiness of the same Editor process. The verification result reports each component's readiness separately.
+
 Discovery checks `Assets`, `Packages`, `ProjectSettings`, `ProjectSettings/ProjectVersion.txt`, and a valid `Packages/manifest.json`. It checks shallower folders before deeper ones within a 10,000-directory budget. It skips generated folders, Python virtual environments, and directory links. The scan stops descending once it confirms a Unity project and still checks its siblings. If the scan is incomplete, choose a result from the list or use **Choose project folder…**. Keep **Repository folder** set to the workspace root so workspace-scoped skills stay there. A Git checkout is optional.
 
 If the Codex marketplace check fails, expand **Advanced client installation**. For an existing repository-scoped Codex skill, select **Workspace** and review again. The workspace route uses the portable copy at the repository root. For a user-scoped install, select **Portable skill copy** to proceed without the marketplace.
