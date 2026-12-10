@@ -30,6 +30,8 @@ Use `invoke-unity-live-evidence.ps1` for callback wiring or the immediate prefab
 
 After an idle-period connection failure, run `scripts/get-agent-context-diagnostics.ps1 -UnityProjectRoot "<project-root>" -Probe` once before suggesting a restart. It reports readiness, process visibility, heartbeat timestamps, and a bounded fresh status probe. A failed process lookup does not prove Unity is closed; preserve its underlying error. If the exporter is unresponsive, use Unity's **Tools > Agent Context v3 > Repair Bridge**, then rerun one fresh status request. Do not repeatedly submit queries to an unresponsive bridge or reuse tokens from a previous task.
 
+Sandbox process visibility can differ from file access. A recent heartbeat alone does not establish responsiveness; use the fresh status probe and its matching session identity.
+
 ## Setup and diagnostics
 
 The Windows wizard defaults to Recommended Setup with the exporter, CLI and reviewed Pipeline target; Advanced Setup can omit optional components. It updates older vendor/registry installations, keeps healthy current versions, preserves newer/custom dependencies, and requires correction after failed detection. Terminal install/replace flags keep their explicit semantics.

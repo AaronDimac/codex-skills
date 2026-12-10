@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="AgentSkills.Installer/AgentSkills.Installer.csproj" />
+  <Project Path="AgentSkills.Installer.Tests/AgentSkills.Installer.Tests.csproj" />
+</Solution>

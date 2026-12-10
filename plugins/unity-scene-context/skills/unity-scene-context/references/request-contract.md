@@ -16,7 +16,7 @@ The exporter refreshes `exporter-ready.json` every five seconds of Editor update
 
 The Repair Bridge menu command reattaches polling, resets polling/health scheduling, and attempts a readiness write. It never clears in-flight requests or saves authored content. It requires a responsive Unity menu; it cannot repair a blocked Editor main thread.
 
-Client diagnostics distinguish readable/missing/malformed readiness, project/schema agreement, recorded-process visibility and lookup errors, visible Unity process IDs (not project identity), and heartbeat age/state. `editor_process_check_failed` preserves lookup errors rather than asserting the Editor is closed. Timeout exceptions retain category `response_timeout` and include bridge diagnostics. The diagnostic helper's optional `-Probe` uses the normal status barrier and reports response success independently of heartbeat health.
+Client diagnostics distinguish readable/missing/malformed readiness, project/schema agreement, recorded-process visibility and lookup errors, visible Unity process IDs (not project identity), and heartbeat age/state. An inaccessible PID does not prevent a fresh status request: the response, status details, and token must match the recorded session and process. Timeout exceptions retain category `response_timeout` and include bridge diagnostics. The diagnostic helper's optional `-Probe` uses the normal status barrier and reports response success independently of heartbeat health.
 
 - Object identities: prefer `globalObjectId`; otherwise use `indexedPath`. `objectPath` and `objectName` must resolve uniquely.
 - Asset discovery: `assetRoots`, `assetFilters`, `pathContains`, and `typeContains`.
@@ -53,10 +53,12 @@ Limits use positive values or defaults. `maxResults` bounds returned collections
 
 Fingerprints use `SHA256`, algorithm version `2`, over a property-order-independent canonical request (excluding `requestId`, applying defaults, sorting set-like projections/types/filters/roots, and including limits), normalized project identity, Unity/exporter/schema versions, Editor session, and operation content identities. Saved assets/scenes use Unity dependency hashes; dirty loaded scenes use a canonical live-object hash. Inputs are echoed for diagnosis.
 
+`contentIdentities[].live` means the identity uses a live-scene hash; it does not say whether a scene was loaded when queried. A clean loaded scene uses an asset dependency hash. `runtimeFresh` describes status-barrier verification, while `provenance` identifies newly computed or reused output. `sharedFromRequestId` identifies the earlier request when the exporter reused an artifact; a runtime-fresh result can still have cached provenance.
+
 Provenance is exactly:
 
-- `live`: newly exported from verified Editor state.
-- `cached`: exact fingerprint reused within the verified live Editor session.
+- `live`: newly computed by the Editor exporter.
+- `cached`: exact fingerprint reused within the same Editor session.
 - `staleCached`: client-side offline fallback; never runtime-fresh.
 
 Responses include `requestedProjections`, `completedProjections`, `partialProjections`, and structured `projectionWarnings`. Provider failures affect only that adapter projection.

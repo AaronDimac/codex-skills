@@ -25,18 +25,35 @@ public sealed class SkillChoice
     public required string Version { get; init; }
     public required string Description { get; init; }
     public required string? Installed { get; init; }
-    public string Identity => $" · {Name} · v{Version}";
+    public string Identity => $" · v{Version}";
     public string AccessibleDetails => $"{Name}, version {Version}. {Description} {Installed}".TrimEnd();
 }
 
 public sealed record ProjectCandidate(string Path, string Label, string EditorVersion);
 
+public sealed record ReviewComponent
+{
+    public required string Name { get; init; }
+    public required string Action { get; init; }
+    public required string Details { get; init; }
+}
+
+public sealed record ReviewDependencyApproval(string Kind, string Label, string Details)
+{
+    public bool Approved { get; set; }
+}
+
 public partial class MainWindow : Window
 {
+    private enum ResultsAction { Close, Verify, Retry }
+
     private readonly ObservableCollection<SkillChoice> choices = [];
     private readonly ReleaseService releases = new();
     private readonly string statePath = Path.Combine(InstallerPaths.Root, "settings.json");
     private string? powerShell;
+    private bool catalogReady;
+    private TextBlock? setupError;
+    private FrameworkElement? setupErrorFocus;
     private string sourceMode = "release";
     private JsonObject? plan;
     private string? reviewedRequest;
@@ -45,6 +62,8 @@ public partial class MainWindow : Window
     private bool busy;
     private bool loadingSettings;
     private bool applyBlocked;
+    private ResultsAction resultsAction;
+    private ReviewDependencyApproval[] dependencyApprovals = [];
     private string lastDiscovery = "";
     private readonly DispatcherTimer discoveryTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private readonly List<string> knownWorkspaces = [];
@@ -55,6 +74,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        if (DesignerProperties.GetIsInDesignMode(this)) return;
+
         Skills.ItemsSource = choices;
         var skillView = CollectionViewSource.GetDefaultView(choices);
         skillView.SortDescriptions.Add(new SortDescription(nameof(SkillChoice.Title), ListSortDirection.Ascending));
@@ -73,9 +94,20 @@ public partial class MainWindow : Window
         {
             if (busy) return;
             discoveryTimer.Stop();
-            if (!string.IsNullOrWhiteSpace(WorkspacePath.Text) && powerShell is not null && choices.Count > 0) await Work(DiscoverProjects);
+            if (NeedsUnityProject && powerShell is not null && WorkspacePath.Text.Trim() != lastDiscovery)
+                await Work(DiscoverProjects);
         };
-        foreach (var name in Providers) ClientChoices.Children.Add(new CheckBox { Content = name, Tag = name });
+        foreach (var name in Providers)
+        {
+            var client = new CheckBox { Content = name, Tag = name, MinWidth = 0, Margin = new Thickness(0, 4, 12, 4) };
+            client.Checked += (_, _) => ClearSetupError(ClientError);
+            if (name == "Codex")
+            {
+                client.Checked += (_, _) => UpdateCodexRoute();
+                client.Unchecked += (_, _) => UpdateCodexRoute();
+            }
+            ClientChoices.Children.Add(client);
+        }
         Loaded += async (_, _) =>
         {
             try
@@ -87,10 +119,13 @@ public partial class MainWindow : Window
                     await CheckPowerShell();
                     if (sourceMode == "release" || string.IsNullOrEmpty(SourcePath.Text)) SourcePath.Text = await Task.Run(ReleaseService.EmbeddedBundle) ?? SourcePath.Text;
                     if (powerShell is not null && Directory.Exists(SourcePath.Text)) await LoadCatalog();
-                    else Status.Text = "Select a source and check prerequisites to begin.";
+                    else
+                    {
+                        SetupSupport.IsExpanded = true;
+                        Status.Text = powerShell is null ? "Set up PowerShell to continue." : "Choose a skill source to continue.";
+                    }
                     UpdateButtons();
                     UpdateSetupControls();
-                    if (Directory.Exists(WorkspacePath.Text) && powerShell is not null && choices.Count > 0) await DiscoverProjects();
                 });
             }
             finally { initialized.TrySetResult(); }
@@ -106,16 +141,28 @@ public partial class MainWindow : Window
         // Disable navigation and settings during any operation; cancellation remains available during apply.
         foreach (TabItem tab in Steps.Items) tab.IsEnabled = Steps.SelectedItem == tab;
         foreach (TabItem tab in Steps.Items) if (tab.Content is UIElement content) content.IsEnabled = Steps.Items.IndexOf(tab) == 2;
-        RetryButton.IsEnabled = VerifyButton.IsEnabled = false;
         try { await action(); }
-        catch (Exception ex) { Announce(ex.Message); ResultText.AppendText(ex.Message + Environment.NewLine); if (Steps.SelectedIndex == 2) OutcomeSummary.Text = "Setup needs attention. " + ex.Message; }
+        catch (Exception ex) { Announce(ex.Message); ResultText.AppendText(ex.Message + Environment.NewLine); }
         finally
         {
             busy = false; Progress.Visibility = Visibility.Collapsed; CancelButton.IsEnabled = false; CancelButton.Visibility = Visibility.Collapsed;
-            RetryButton.IsEnabled = VerifyButton.IsEnabled = true;
             foreach (TabItem tab in Steps.Items) tab.IsEnabled = true;
             foreach (TabItem tab in Steps.Items) if (tab.Content is UIElement content) content.IsEnabled = true;
             UpdateButtons();
+            if (setupErrorFocus is FrameworkElement target)
+            {
+                setupErrorFocus = null;
+                var error = setupError;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    target.BringIntoView();
+                    error?.BringIntoView();
+                    Keyboard.Focus(target);
+                }, DispatcherPriority.Background);
+                // Announce after the enabled control and visible error have re-entered the automation tree.
+                if (error is not null)
+                    await Dispatcher.InvokeAsync(() => RaiseLiveRegionChanged(error), DispatcherPriority.ContextIdle);
+            }
         }
     }
 
@@ -123,11 +170,14 @@ public partial class MainWindow : Window
     {
         powerShell = await Prerequisites.FindPowerShellAsync();
         PowerShellButton.Visibility = powerShell is null ? Visibility.Visible : Visibility.Collapsed;
+        if (powerShell is null) SetupSupport.IsExpanded = true;
+        else ClearSetupError(PrerequisiteError);
         PrerequisiteStatus.Text = powerShell is null ? "PowerShell 7.6+ is missing or an older version takes precedence on PATH." : $"PowerShell ready: {powerShell}";
     }
 
     private async Task LoadCatalog()
     {
+        catalogReady = false;
         ReleaseService.ValidateSource(SourcePath.Text);
         var inspect = await Backend().InvokeAsync("inspect", new JsonObject());
         CheckResult(inspect);
@@ -152,79 +202,204 @@ public partial class MainWindow : Window
         CodexStatus.Text = codex["available"]!.GetValue<bool>() ? "Codex marketplace commands are available." : codex["message"]?.ToString();
         UpdateSetupControls();
         UpdateSkillResults();
+        catalogReady = true;
+        ClearSetupError(SourceError);
         plan = null; SaveSettings(); Status.Text = "Choose which skills to install or update.";
+    }
+
+    private bool ShowSetupError(TextBlock label, FrameworkElement target, string message)
+    {
+        if (Steps.SelectedIndex != 0) GoTo(0);
+        setupError = label;
+        setupErrorFocus = target;
+        label.Text = message;
+        return false;
+    }
+
+    private void ClearSetupError(TextBlock? label = null)
+    {
+        if (setupError is null || (label is not null && setupError != label)) return;
+        setupError.Text = "";
+        setupError = null;
+    }
+
+    private bool ValidateSetup()
+    {
+        ClearSetupError();
+        if (powerShell is null)
+        {
+            SetupSupport.IsExpanded = true;
+            return ShowSetupError(PrerequisiteError, PowerShellButton, "Install PowerShell 7.6 or later to continue.");
+        }
+        if (!Directory.Exists(SourcePath.Text) || !catalogReady)
+        {
+            SetupSupport.IsExpanded = true;
+            return Directory.Exists(SourcePath.Text)
+                ? ShowSetupError(SourceError, ReloadSourceButton, "Reload this source or choose a compatible checkout.")
+                : ShowSetupError(SourceError, SelectSourceButton, "Select a trusted checkout or download the latest release.");
+        }
+        if (!choices.Any(c => c.Selected))
+            return ShowSetupError(SkillError, SkillSearch, "Choose at least one skill.");
+        var clients = ClientChoices.Children.OfType<CheckBox>().ToArray();
+        if (!clients.Any(c => c.IsChecked == true))
+            return ShowSetupError(ClientError, clients[0], "Choose at least one client application.");
+        if (NeedsRepository && !Directory.Exists(WorkspacePath.Text.Trim()))
+            return ShowSetupError(RepositoryError, WorkspacePath, "Choose an existing repository folder.");
+        return true;
+    }
+
+    private bool ValidateProject(JsonObject request)
+    {
+        if (!NeedsUnityProject) return true;
+        var project = ProjectPath.Text.Trim();
+        if (project.Length == 0)
+        {
+            FrameworkElement target = ProjectCandidates.Visibility == Visibility.Visible ? ProjectCandidates : ChooseProjectButton;
+            return ShowSetupError(ProjectError, target, "Choose a Unity project to use live inspection.");
+        }
+        if (!Directory.Exists(project) || !Directory.Exists(Path.Combine(project, "Assets")) ||
+            !File.Exists(Path.Combine(project, "ProjectSettings", "ProjectVersion.txt")) ||
+            !File.Exists(Path.Combine(project, "Packages", "manifest.json")))
+            return ShowSetupError(ProjectError, ChooseProjectButton, "Choose the Unity project folder containing Assets, Packages, and ProjectSettings.");
+        if (request["unityCliPath"]?.GetValue<string>() is string cliPath && !File.Exists(cliPath))
+        {
+            CliRecovery.IsExpanded = true;
+            return ShowSetupError(CliError, CliPath, "Select an existing Unity CLI executable or clear the path to use automatic detection.");
+        }
+        return true;
     }
 
     private JsonObject Request()
     {
         var skills = choices.Where(c => c.Selected).Select(c => c.Name).ToArray();
         var clients = ClientChoices.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
-        if (skills.Length == 0) throw new InvalidOperationException("Choose at least one skill.");
-        if (clients.Length == 0) throw new InvalidOperationException("Choose at least one client.");
-        if (Scope.SelectedIndex == 1 && !Directory.Exists(WorkspacePath.Text)) throw new InvalidOperationException("Select an existing workspace folder.");
-        bool unity = skills.Contains("unity-scene-context");
+        var repository = NeedsRepository ? WorkspacePath.Text.Trim() : "";
         bool recommended = SetupMode.SelectedIndex == 0;
-        return new JsonObject
+        bool setupProject = NeedsUnityProject;
+        bool manageUnityCli = setupProject && (recommended || InstallCli.IsChecked == true);
+        var request = new JsonObject
         {
             ["schemaVersion"] = 2,
             ["skills"] = new JsonArray(skills.Select(s => JsonValue.Create(s)).ToArray()),
             ["providers"] = new JsonArray(clients.Select(s => JsonValue.Create(s)).ToArray()),
-            ["scope"] = Scope.SelectedIndex == 0 ? "User" : "Workspace", ["repoRoot"] = WorkspacePath.Text.Trim(),
-            ["codexRoute"] = Scope.SelectedIndex == 0 && CodexRoute.SelectedIndex == 0 ? "marketplace" : "portable",
+            ["scope"] = Scope.SelectedIndex == 0 ? "User" : "Workspace", ["repoRoot"] = repository,
+            ["codexRoute"] = clients.Contains("Codex") && Scope.SelectedIndex == 0 && CodexRoute.SelectedIndex == 0 ? "marketplace" : "portable",
             ["setupMode"] = recommended ? "recommended" : "advanced",
-            ["setupProject"] = unity && (recommended || LiveInspection.IsChecked == true), ["unityProjectRoot"] = ProjectPath.Text.Trim(),
-            ["manageUnityCli"] = unity && (recommended || (LiveInspection.IsChecked == true && InstallCli.IsChecked == true)),
-            ["manageUnityPipeline"] = unity && (recommended || (LiveInspection.IsChecked == true && InstallCli.IsChecked == true && InstallPipeline.IsChecked == true)),
-            ["repairUnityCli"] = !recommended && RepairCli.IsChecked == true,
-            ["unityCliPath"] = CliPath.Text.Trim()
+            ["setupProject"] = setupProject, ["unityProjectRoot"] = setupProject ? ProjectPath.Text.Trim() : "",
+            ["manageUnityCli"] = manageUnityCli,
+            ["manageUnityPipeline"] = manageUnityCli && (recommended || InstallPipeline.IsChecked == true)
         };
+        if (manageUnityCli && !recommended)
+        {
+            if (!string.IsNullOrWhiteSpace(CliPath.Text)) request["unityCliPath"] = CliPath.Text.Trim();
+            // Review hides the Setup page, so use the repair option's availability rather than effective visibility.
+            if (RepairCli.Visibility == Visibility.Visible && RepairCli.IsChecked == true) request["repairUnityCli"] = true;
+        }
+        return request;
     }
 
     private async Task CreatePlan()
     {
-        if (WorkspacePath.Text.Trim() != lastDiscovery && Directory.Exists(WorkspacePath.Text)) await DiscoverProjects();
+        if (!ValidateSetup()) return;
+        if (NeedsUnityProject && powerShell is not null && WorkspacePath.Text.Trim() != lastDiscovery &&
+            Directory.Exists(WorkspacePath.Text.Trim()))
+            await DiscoverProjects();
         var request = Request();
-        if (request["setupProject"]!.GetValue<bool>() && string.IsNullOrEmpty(ProjectPath.Text)) throw new InvalidOperationException("Under Unity project, choose the project folder inside the selected repository.");
-        var requestText = request.ToJsonString();
-        plan = await Backend().InvokeAsync("plan", request);
-        CheckResult(plan); reviewedRequest = requestText; logPath = plan["logPath"]?.GetValue<string>();
-        ApproveConflicts.IsChecked = ApproveMarketplace.IsChecked = ApproveDependencies.IsChecked = false;
-        var operations = plan["operations"]!.AsArray();
-        RepairCli.Visibility = operations.Any(op => op!["repairAvailable"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
-        int conflictCount = operations.Sum(op => op!["files"]!.AsArray().Count(file => file!["state"]?.ToString() == "conflict"));
-        ConflictNotice.Visibility = conflictCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ConflictSummary.Text = $"Existing files differ from the installer copy ({conflictCount}). Check File changes and technical details, then approve their replacement or go Back and choose a different destination.";
-        ApproveMarketplace.Visibility = operations.Any(op => op!["collision"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
-        ApproveDependencies.Visibility = operations.Any(op => op!["requiresApproval"]?.GetValue<bool>() == true) ? Visibility.Visible : Visibility.Collapsed;
-        applyBlocked = operations.Any(op => op!["action"]?.ToString() == "resolve" || op["blocker"] is not null || op["files"]!.AsArray().Any(f => f!["state"]?.ToString() == "blocked"));
+        if (!ValidateProject(request)) return;
+        var planned = await Backend().InvokeAsync("plan", request);
+        CheckResult(planned);
+        logPath = planned["logPath"]?.GetValue<string>();
+        RenderReview(planned, request);
+    }
+
+    private void RenderReview(JsonObject planned, JsonObject request)
+    {
+        plan = planned;
+        reviewedRequest = request.ToJsonString();
+        ApproveConflicts.IsChecked = ApproveMarketplace.IsChecked = false;
+        var operations = planned["operations"]!.AsArray();
+        var cliOperation = operations.FirstOrDefault(op => op?["kind"]?.ToString() == "unityCli");
+        bool repairAvailable = cliOperation?["repairAvailable"]?.GetValue<bool>() == true;
+        bool cliNeedsResolution = cliOperation?["action"]?.ToString() == "resolve";
+        RepairCli.Visibility = repairAvailable ? Visibility.Visible : Visibility.Collapsed;
+        if (!repairAvailable) RepairCli.IsChecked = false;
+        if (repairAvailable || cliNeedsResolution) CliRecovery.IsExpanded = true;
+        var conflicts = ChangedPaths(operations, "conflict");
+        ConflictNotice.Visibility = conflicts.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ConflictSummary.Text = conflicts.Length == 1 ? "One existing file differs from the installer copy."
+            : $"{conflicts.Length} existing files differ from the installer copy.";
+        ConflictPaths.Text = string.Join("\n", conflicts);
+        var marketplace = operations.FirstOrDefault(op => op?["collision"]?.GetValue<bool>() == true);
+        MarketplaceNotice.Visibility = marketplace is null ? Visibility.Collapsed : Visibility.Visible;
+        MarketplaceSummary.Text = $"Codex marketplace '{marketplace?["marketplace"]}' already points to a different source.";
+        MarketplaceLocations.Text = $"Current source: {marketplace?["previousRoot"]}\nNew source: {marketplace?["destination"]}";
+        var blockers = new List<string>();
+        var approvals = new List<ReviewDependencyApproval>();
         ReviewSkills.Text = "Selected skills: " + string.Join(", ", choices.Where(skill => skill.Selected).Select(skill => skill.Name));
-        ReviewLocations.Text = $"Repository: {WorkspacePath.Text}\nUnity project: {(string.IsNullOrEmpty(ProjectPath.Text) ? "Not selected" : ProjectPath.Text)}";
-        var summary = new StringBuilder();
+        ReviewLocations.Text = NeedsUnityProject ? $"Repository: {request["repoRoot"]}\nUnity project: {request["unityProjectRoot"]}"
+            : NeedsRepository ? $"Repository: {request["repoRoot"]}" : "";
+        ReviewLocations.Visibility = NeedsRepository ? Visibility.Visible : Visibility.Collapsed;
+        var summary = new List<ReviewComponent>();
         foreach (var op in operations)
         {
-            summary.AppendLine($"{ComponentName(op!["kind"]?.ToString())}: {op["action"]} · {op["destination"]}");
-            if (op["installedVersion"] is not null || op["version"] is not null) summary.AppendLine($"  {op["installedVersion"]?.ToString() ?? "Missing"} → {op["version"]}");
-            if (op["message"] is not null) summary.AppendLine("  " + op["message"]);
+            var details = new List<string>();
+            if (op!["destination"] is JsonNode destination) details.Add(destination.ToString());
+            if (op["installedVersion"] is not null || op["version"] is not null) details.Add($"{op["installedVersion"]?.ToString() ?? "Missing"} → {op["version"]}");
+            if (op["message"] is JsonNode message) details.Add(message.ToString());
+            if (op["blocker"] is JsonNode blocker) details.Add(blocker.ToString());
+            var kind = op["kind"]?.ToString();
+            var componentName = ComponentName(kind);
+            if (op["blocker"] is JsonNode reason)
+                blockers.Add($"{componentName}: {reason}");
+            else if (op["action"]?.ToString() == "resolve")
+                blockers.Add($"{componentName}: {op["message"]?.ToString() ?? "Go Back and correct this component's setup."}");
+            if (ReferenceEquals(op, cliOperation) && cliNeedsResolution)
+                blockers.Add("Go Back, choose Advanced Setup, and use Unity CLI recovery.");
+            summary.Add(new ReviewComponent
+            {
+                Name = componentName,
+                Action = DisplayAction(op["action"]),
+                Details = string.Join("\n", details)
+            });
             if (op["pipeline"] is JsonObject pipeline)
             {
-                summary.AppendLine($"Pipeline: {pipeline["action"]} · {pipeline["version"]?.ToString() ?? "Missing"} → {pipeline["target"]}\n  {pipeline["message"]}");
+                summary.Add(new ReviewComponent
+                {
+                    Name = "Unity Pipeline",
+                    Action = DisplayAction(pipeline["action"]),
+                    Details = $"{pipeline["version"]?.ToString() ?? "Missing"} → {pipeline["target"]}\n{pipeline["message"]}"
+                });
                 CoreSetupButton.Visibility = pipeline["state"]?.ToString() == "incompatible" ? Visibility.Visible : Visibility.Collapsed;
             }
-            if (op["blocker"] is not null) summary.AppendLine("  " + op["blocker"]);
+            if (op["requiresApproval"]?.GetValue<bool>() == true && kind is not null)
+            {
+                var pipelineApproval = op["pipeline"];
+                var dependency = pipelineApproval is null ? componentName : "Unity Pipeline";
+                approvals.Add(new ReviewDependencyApproval(kind, $"Approve {dependency} replacement",
+                    $"{dependency}: {(pipelineApproval?["version"] ?? op["installedVersion"])?.ToString() ?? "Unknown"} → {pipelineApproval?["target"] ?? op["version"]}."));
+            }
         }
-        ReviewSummary.Text = summary.ToString();
+        ReviewSummary.ItemsSource = summary;
+        ReviewActions.Text = IsVerificationOnly ? "Verify the existing setup." :
+            string.Join(" · ", summary.GroupBy(component => component.Action).Select(group => $"{group.Key} {group.Count()}"));
+        dependencyApprovals = approvals.ToArray();
+        ReviewDependencyApprovals.ItemsSource = dependencyApprovals;
+        ReviewApprovals.Visibility = conflicts.Length > 0 || marketplace is not null || dependencyApprovals.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         var effects = new List<string>();
         if (operations.Any(op => op!["kind"]?.ToString() == "unityCli" && op["action"]?.ToString() != "keep")) effects.Add("CLI changes affect this user across projects and may change PATH.");
         if (operations.Any(op => op!["kind"]?.ToString() == "project" && op["action"]?.ToString() != "keep")) effects.Add("Project changes may trigger imports and compilation. Finish other operations on this project first.");
         if (operations.Any(op => op!["installPipeline"]?.GetValue<bool>() == true)) effects.Add("Pipeline changes the package manifest and may update its lockfile. Unity CLI may update the unity-pipeline skill in agent clients if it lacks the option to skip that step.");
         if (effects.Count > 0) effects.Add("External dependency changes are not automatically undone.");
-        var blockedFile = operations.SelectMany(op => op!["files"]!.AsArray()).FirstOrDefault(file => file!["state"]?.ToString() == "blocked");
-        if (blockedFile is not null) effects.Insert(0, $"A folder occupies an installer file destination: {blockedFile["path"]}. Move the folder if safe, or choose another destination, then refresh the plan.");
-        else if (applyBlocked) effects.Insert(0, "Go Back to correct the setup issues shown above.");
+        var blockedFiles = ChangedPaths(operations, "blocked");
+        if (blockedFiles.Length > 0)
+            blockers.Add($"A folder occupies the destination for {Path.GetFileName(blockedFiles[0])}. Check the file details, then move the folder if safe or choose another destination.");
+        applyBlocked = blockers.Count > 0;
+        SetLiveText(ReviewBlockers, string.Join("\n", blockers));
         ReviewWarning.Text = string.Join("\n", effects);
         ReviewWarning.Visibility = ReviewWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var text = new StringBuilder();
-        foreach (var warning in plan["warnings"]!.AsArray()) text.AppendLine("NOTICE: " + warning!.GetValue<string>()).AppendLine();
+        foreach (var warning in planned["warnings"]!.AsArray()) text.AppendLine("NOTICE: " + warning!.GetValue<string>()).AppendLine();
         foreach (var op in plan["operations"]!.AsArray())
         {
             text.AppendLine($"{op!["kind"]}: {op["name"]}").AppendLine($"  Destination: {op["destination"]}");
@@ -237,50 +412,148 @@ public partial class MainWindow : Window
         }
         text.AppendLine("Existing files that change will be backed up under the installer's user data folder. Unknown files are preserved. No AI client or Unity Editor is installed by this operation.");
         ReviewText.Text = text.ToString(); GoTo(1);
-        Status.Text = "Review the destinations and planned actions.";
+        ReviewScroll.ScrollToTop();
+        Status.Text = applyBlocked ? "Resolve the blockers before continuing."
+            : ReviewApprovals.Visibility == Visibility.Visible ? "Review and approve each replacement to continue."
+            : "Review the planned actions and destinations.";
+        UpdateButtons();
+    }
+
+    private static string[] ChangedPaths(JsonArray operations, string state) =>
+        operations.SelectMany(op => op!["files"]!.AsArray()).Where(file => file?["state"]?.ToString() == state)
+            .Select(file => file!["path"]!.GetValue<string>()).ToArray();
+
+    private bool ApprovalsPending =>
+        (ConflictNotice.Visibility == Visibility.Visible && ApproveConflicts.IsChecked != true) ||
+        (MarketplaceNotice.Visibility == Visibility.Visible && ApproveMarketplace.IsChecked != true) ||
+        dependencyApprovals.Any(approval => !approval.Approved);
+
+    private void ReviewApprovalChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateButtons();
+        if (Steps?.SelectedIndex == 1 && !busy && !applyBlocked && ReviewApprovals.Visibility == Visibility.Visible)
+            Announce(ApprovalsPending ? "Review and approve each replacement to continue." : "Required replacements approved.");
     }
 
     private async Task Apply()
     {
-        if (plan is null || reviewedRequest != Request().ToJsonString()) { await CreatePlan(); Status.Text = "Selections changed. Review this fresh plan before installing."; return; }
+        if (!ValidateSetup()) return;
+        var request = Request();
+        if (plan is null || reviewedRequest != request.ToJsonString())
+        {
+            await CreatePlan();
+            if (Steps.SelectedIndex == 1 && plan is not null) Announce("Selections changed. Review this fresh plan before installing.");
+            return;
+        }
+        if (!ValidateProject(request)) return;
         if (applyBlocked) throw new InvalidOperationException("Resolve the setup issues shown in Review before installing.");
-        var request = Request(); request["planId"] = plan["planId"]!.DeepClone();
-        if (ApproveDependencies.Visibility == Visibility.Visible && ApproveDependencies.IsChecked != true) throw new InvalidOperationException("Select Approve the dependency replacements listed above to continue with the versions shown in Review.");
-        request["approveDependencies"] = new JsonArray((ApproveDependencies.IsChecked == true ? plan["operations"]!.AsArray().Where(op => op!["requiresApproval"]?.GetValue<bool>() == true).Select(op => JsonValue.Create(op!["kind"]!.ToString())) : []).ToArray());
-        var conflicts = plan["operations"]!.AsArray().SelectMany(op => op!["files"]!.AsArray()).Where(f => f!["state"]!.GetValue<string>() == "conflict").Select(f => f!["path"]!.GetValue<string>()).ToArray();
-        if (conflicts.Length > 0 && ApproveConflicts.IsChecked != true) throw new InvalidOperationException($"An existing file differs from the installer copy: {conflicts[0]}. No changes were made. In Review, select Back up and replace existing files to approve replacement, or choose another destination.");
+        if (ApprovalsPending) throw new InvalidOperationException("Approve each listed replacement before installing.");
+        request["planId"] = plan["planId"]!.DeepClone();
+        request["approveDependencies"] = new JsonArray(dependencyApprovals.Where(approval => approval.Approved)
+            .Select(approval => JsonValue.Create(approval.Kind)).ToArray());
+        var conflicts = ChangedPaths(plan["operations"]!.AsArray(), "conflict");
         request["replaceFiles"] = new JsonArray((ApproveConflicts.IsChecked == true ? conflicts : []).Select(s => JsonValue.Create(s)).ToArray());
         request["replaceMarketplace"] = ApproveMarketplace.IsChecked == true;
         cancelPath = Path.Combine(InstallerPaths.DirectoryFor("requests"), Guid.NewGuid().ToString("N") + ".cancel");
         request["cancelPath"] = cancelPath;
         bool verificationOnly = IsVerificationOnly;
-        GoTo(2); ResultText.Clear(); OutcomeSummary.Text = verificationOnly ? "Verifying setup…" : "Installing…"; CancelButton.IsEnabled = true; CancelButton.Visibility = Visibility.Visible;
+        resultsAction = ResultsAction.Close;
+        logPath = null;
+        OutcomeProblem.Text = "";
+        OutcomeSummary.Text = verificationOnly ? "Verifying setup…" : "Installing…";
+        ResultLogButton.Visibility = Visibility.Collapsed;
+        ResultText.Clear();
+        GoTo(2);
+        CancelButton.IsEnabled = true; CancelButton.Visibility = Visibility.Visible;
         Status.Text = verificationOnly ? "Checking the existing setup." : "Installing. Stop requests take effect after the current operation settles.";
+        var completed = new JsonArray();
         try
         {
             var result = await Backend().InvokeAsync("apply", request, record => Dispatcher.Invoke(() =>
             {
                 var data = record["data"]!;
-                if (record["type"]?.ToString() == "progress") Announce($"{ComponentName(data["kind"]?.ToString())}: {data["verification"]?["message"]?.ToString() ?? data["status"]?.ToString()}");
+                if (record["type"]?.ToString() == "progress")
+                {
+                    if (data["verification"] is not null) completed.Add(data.DeepClone());
+                    Announce($"{ComponentName(data["kind"]?.ToString())}: {data["verification"]?["message"]?.ToString() ?? data["status"]?.ToString()}");
+                }
                 ResultText.AppendText(record["type"]?.GetValue<string>() == "log" ? data["message"]?.ToString() + Environment.NewLine : $"{data["name"]} · {data["kind"]}: {data["verification"]?["message"]?.ToString() ?? data["status"]?.ToString()}\n");
                 ResultText.ScrollToEnd();
             }));
-            logPath = result["logPath"]?.GetValue<string>();
-            ResultText.AppendText($"\nResult: {result["status"]}\n{result["message"]}\nBackups and recovery plan: {result["backupRoot"]}\nDiagnostic log: {logPath}\n");
-            var outcome = result["status"]?.GetValue<string>() switch
-            {
-                "failed" => $"Installation needs attention: {result["message"]}",
-                "cancelled" => "Installation stopped between operations. Completed steps remain installed; retry begins with a fresh review.",
-                "partial" => "Partially complete. Review the component results and correct or retry remaining setup.",
-                "activationPending" => "Activation pending. Open and focus Unity, then verify setup.",
-                "completed" when verificationOnly => "Verification finished. Review the component results.",
-                _ => "Installation finished. Review individual results; restart your AI client or start a new session to load skills."
-            };
-            OutcomeSummary.Text = string.Join("\n", result["completed"]?.AsArray().Select(op => $"{ComponentName(op!["kind"]?.ToString())}: {op["verification"]?["message"]}") ?? []);
-            Announce(outcome);
-            TrackLocations(); SaveSettings(); plan = null;
+            RenderOutcome(result, verificationOnly);
         }
-        finally { if (File.Exists(cancelPath)) File.Delete(cancelPath); cancelPath = null; }
+        catch (Exception ex)
+        {
+            RenderOutcome(new JsonObject { ["status"] = "failed", ["message"] = ex.Message, ["completed"] = completed }, verificationOnly);
+        }
+        finally { if (File.Exists(cancelPath)) File.Delete(cancelPath); cancelPath = null; plan = null; }
+        TrackLocations(); SaveSettings();
+    }
+
+    private void RenderOutcome(JsonObject result, bool verificationOnly, bool keepPreviousSummary = false)
+    {
+        var operations = result["operations"] as JsonArray ?? result["completed"] as JsonArray ?? [];
+        string status = result["status"]?.ToString() ?? "";
+        if (status == "verified")
+        {
+            var states = operations.Select(op => op?["verification"]?["status"]?.ToString()).ToArray();
+            status = states.Length == 0 || states.Any(state => state is not ("ready" or "activationPending")) ? "partial"
+                : states.Contains("activationPending") ? "activationPending" : "completed";
+        }
+        resultsAction = status switch
+        {
+            "completed" => ResultsAction.Close,
+            "activationPending" => ResultsAction.Verify,
+            _ => ResultsAction.Retry
+        };
+        Announce(status switch
+        {
+            "completed" => verificationOnly ? "Setup verified." : "Setup complete. Start a new agent session to load the installed skills.",
+            "activationPending" => "Activation pending. Open and focus Unity, close any blocking dialogs, then verify setup.",
+            "partial" => "Some components need attention. Retry to review the remaining work.",
+            "cancelled" => "Setup stopped. Completed work remains in place. Retry to review the remaining work.",
+            _ => verificationOnly ? "Verification failed. Retry to review setup." : "Installation failed. Retry to review the remaining work."
+        });
+        var failure = result["failedOperation"];
+        var failureMessage = resultsAction == ResultsAction.Retry && status is not ("partial" or "cancelled")
+            ? result["message"]?.ToString() ?? "The installer did not report a recognized outcome."
+            : "";
+        SetLiveText(OutcomeProblem, failure is null ? failureMessage : $"Failed operation: {DescribeOperation(failure)}\n{failureMessage}");
+        if (operations.Count > 0)
+            OutcomeSummary.Text = string.Join("\n\n", operations.OfType<JsonObject>().Select(op =>
+                $"{DescribeOperation(op)}\n{DescribeVerification(op["verification"])}"));
+        else if (keepPreviousSummary && OutcomeSummary.Text.Length > 0)
+            OutcomeSummary.Text = "Previously reported\n" + OutcomeSummary.Text;
+        else
+            OutcomeSummary.Text = "No completed operations were reported.";
+        logPath = result["logPath"]?.GetValue<string>() ?? logPath;
+        ResultLogButton.Visibility = logPath is not null && File.Exists(logPath) ? Visibility.Visible : Visibility.Collapsed;
+        ResultText.AppendText($"\nResult: {result["status"]}\n{result["message"]}\n");
+        if (result["backupRoot"] is JsonNode backup) ResultText.AppendText($"Backups and recovery plan: {backup}\n");
+        if (logPath is not null) ResultText.AppendText($"Diagnostic log: {logPath}\n");
+        GoTo(2);
+        UpdateButtons();
+    }
+
+    private static string DescribeOperation(JsonNode operation)
+    {
+        var name = (operation["name"] ?? operation["operation"])?.ToString();
+        var kind = operation["kind"]?.ToString();
+        var title = kind is null ? name ?? "Setup" : name is null ? ComponentName(kind) : $"{ComponentName(kind)} · {name}";
+        return operation["destination"] is JsonNode destination ? $"{title} — {destination}" : title;
+    }
+
+    private static string DescribeVerification(JsonNode? verification)
+    {
+        var state = verification?["status"]?.ToString() switch
+        {
+            "ready" => "Ready",
+            "activationPending" => "Activation pending",
+            "warning" => "Needs attention",
+            _ => "Unverified"
+        };
+        var message = verification?["message"]?.ToString();
+        return string.IsNullOrWhiteSpace(message) ? state : $"{state}. {message}";
     }
 
     private static void CheckResult(JsonObject result)
@@ -354,13 +627,36 @@ public partial class MainWindow : Window
     private async void Review(object sender, RoutedEventArgs e) => await Work(CreatePlan);
     private async void Next(object sender, RoutedEventArgs e)
     {
-        if (Steps.SelectedIndex == 2) { Close(); return; }
+        if (Steps.SelectedIndex == 2)
+        {
+            if (resultsAction == ResultsAction.Verify) await Work(VerifySetup);
+            else if (resultsAction == ResultsAction.Retry) await Work(CreatePlan);
+            else if (!busy) Close();
+            return;
+        }
         await Work(async () => { if (Steps.SelectedIndex == 0) await CreatePlan(); else await Apply(); });
     }
     private void Back(object sender, RoutedEventArgs e) { if (!busy && Steps.SelectedIndex > 0) { plan = null; GoTo(0); } }
-    private async void Retry(object sender, RoutedEventArgs e) => await Work(CreatePlan);
+    private void CloseResults(object sender, RoutedEventArgs e) { if (!busy) Close(); }
     private void Cancel(object sender, RoutedEventArgs e) { if (cancelPath is not null) { File.WriteAllText(cancelPath, "cancel"); CancelButton.IsEnabled = false; Status.Text = "Stop requested. Waiting for the current operation to settle."; } }
-    private async void Verify(object sender, RoutedEventArgs e) => await Work(async () => { var result = await Backend().InvokeAsync("verify", Request()); logPath = result["logPath"]?.GetValue<string>(); ResultText.Text = result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }); GoTo(2); OutcomeSummary.Text = string.Join("\n", result["operations"]?.AsArray().Select(op => $"{op!["destination"]}: {op["verification"]?["status"]} — {op["verification"]?["message"]}") ?? []); Announce("Verification finished. Review the per-component status."); });
+    private async Task VerifySetup()
+    {
+        if (!ValidateSetup()) return;
+        var request = Request();
+        if (!ValidateProject(request)) return;
+        Announce("Verifying setup…");
+        try
+        {
+            var result = await Backend().InvokeAsync("verify", request);
+            ResultText.AppendText("\n" + result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            RenderOutcome(result, verificationOnly: true, keepPreviousSummary: true);
+        }
+        catch (Exception ex)
+        {
+            RenderOutcome(new JsonObject { ["status"] = "failed", ["message"] = ex.Message },
+                verificationOnly: true, keepPreviousSummary: true);
+        }
+    }
     private void OpenData(object sender, RoutedEventArgs e) => Open(InstallerPaths.DirectoryFor("."));
     private void OpenSource(object sender, RoutedEventArgs e) { if (Directory.Exists(SourcePath.Text)) Open(SourcePath.Text); }
     private void OpenLog(object sender, RoutedEventArgs e) { if (logPath is not null && File.Exists(logPath)) Open(logPath); else Status.Text = "No diagnostic log is available yet."; }
@@ -368,10 +664,17 @@ public partial class MainWindow : Window
     private void SetupLinks(object sender, RoutedEventArgs e) => Open("https://github.com/AaronDimac/codex-skills/blob/main/tools/installer/README.md#client-prerequisites");
     private void ScopeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (CodexRoute is null) return;
+        UpdateCodexRoute();
+        UpdateProjectLocation();
+    }
+    private void UpdateCodexRoute()
+    {
+        if (CodexWorkspaceRoute is null) return;
         bool workspace = Scope.SelectedIndex == 1;
-        if (workspace) CodexRoute.SelectedIndex = 1;
-        CodexRoute.IsEnabled = !workspace;
+        bool codexSelected = ClientChoices.Children.OfType<CheckBox>().Any(c => (string)c.Tag == "Codex" && c.IsChecked == true);
+        CodexInstallation.Visibility = codexSelected ? Visibility.Visible : Visibility.Collapsed;
+        CodexUserRoute.Visibility = workspace ? Visibility.Collapsed : Visibility.Visible;
+        CodexWorkspaceRoute.Visibility = workspace ? Visibility.Visible : Visibility.Collapsed;
     }
     private void StepChanged(object sender, SelectionChangedEventArgs e) { if (ReferenceEquals(e.Source, Steps)) UpdateButtons(); }
     private bool IsVerificationOnly => plan?["operations"]?.AsArray().All(op => op!["action"]?.ToString() == "keep") == true;
@@ -380,11 +683,24 @@ public partial class MainWindow : Window
     private void UpdateButtons()
     {
         if (NextButton is null) return;
-        NextButton.IsEnabled = !busy && !(Steps.SelectedIndex == 1 && applyBlocked);
+        NextButton.IsEnabled = !busy && !(Steps.SelectedIndex == 1 && (applyBlocked || ApprovalsPending));
         BackButton.IsEnabled = !busy && Steps.SelectedIndex > 0;
-        NextButton.Content = Steps.SelectedIndex switch { 0 => "Review changes", 1 => IsVerificationOnly ? "Finish" : "Install / update", _ => "Close" };
+        CloseResultsButton.Visibility = !busy && Steps.SelectedIndex == 2 && resultsAction != ResultsAction.Close
+            ? Visibility.Visible : Visibility.Collapsed;
+        NextButton.Content = Steps.SelectedIndex switch
+        {
+            0 => "Review changes",
+            1 => IsVerificationOnly ? "Verify setup" : "Install / update",
+            _ => resultsAction switch
+            {
+                ResultsAction.Verify => "Verify setup",
+                ResultsAction.Retry => "Retry remaining setup",
+                _ => "Close"
+            }
+        };
     }
     private static string ComponentName(string? kind) => kind switch { "project" => "Live inspection", "unityCli" => "Unity CLI", "portable" => "Skill", "marketplace" => "Codex plugin", _ => kind ?? "Setup" };
+    private static string DisplayAction(JsonNode? action) => System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(action?.ToString() ?? "");
     private void Announce(string message)
     {
         SetLiveText(Status, message);
@@ -394,6 +710,11 @@ public partial class MainWindow : Window
     {
         if (label.Text == message) return;
         label.Text = message;
+        RaiseLiveRegionChanged(label);
+    }
+
+    private static void RaiseLiveRegionChanged(TextBlock label)
+    {
         var peer = UIElementAutomationPeer.FromElement(label) ?? UIElementAutomationPeer.CreatePeerForElement(label);
         peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
@@ -429,6 +750,7 @@ public partial class MainWindow : Window
 
     private void SkillSelectionChanged(object sender, DataTransferEventArgs e)
     {
+        if (choices.Any(c => c.Selected)) ClearSetupError(SkillError);
         UpdateSetupControls();
         if (SelectedOnly.IsChecked != true)
         {
@@ -446,33 +768,82 @@ public partial class MainWindow : Window
         });
     }
     private void SetupChanged(object sender, RoutedEventArgs e) => UpdateSetupControls();
+    private bool UnitySkillSelected => choices.Any(c => c.Selected && c.Name == "unity-scene-context");
+    private bool NeedsUnityProject => UnitySkillSelected && (SetupMode.SelectedIndex == 0 || LiveInspection.IsChecked == true);
+    private bool NeedsRepository => Scope.SelectedIndex == 1 || NeedsUnityProject;
+
     private void UpdateSetupControls()
     {
-        if (AdvancedSettings is null || InstallCli is null || InstallPipeline is null) return;
-        UnitySettings.Visibility = choices.Any(c => c.Selected && c.Name == "unity-scene-context") ? Visibility.Visible : Visibility.Collapsed;
-        AdvancedSettings.Visibility = SetupMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        InstallCli.IsEnabled = LiveInspection.IsChecked == true;
-        if (LiveInspection.IsChecked != true && InstallCli.IsChecked == true) InstallCli.IsChecked = false;
-        if (InstallCli.IsChecked != true && InstallPipeline.IsChecked == true) InstallPipeline.IsChecked = false;
-        InstallPipeline.IsEnabled = LiveInspection.IsChecked == true && InstallCli.IsChecked == true;
+        if (CliRecovery is null) return;
+        UnitySettings.Visibility = UnitySkillSelected ? Visibility.Visible : Visibility.Collapsed;
+        bool advanced = SetupMode.SelectedIndex == 1;
+        RecommendedSummary.Visibility = advanced ? Visibility.Collapsed : Visibility.Visible;
+        AdvancedSettings.Visibility = advanced ? Visibility.Visible : Visibility.Collapsed;
+        bool liveInspection = LiveInspection.IsChecked == true;
+        InstallCli.IsEnabled = liveInspection;
+        if (!liveInspection && InstallCli.IsChecked == true) InstallCli.IsChecked = false;
+        bool cliEnabled = liveInspection && InstallCli.IsChecked == true;
+        if (!advanced || !cliEnabled || !UnitySkillSelected) ClearSetupError(CliError);
+        if (!cliEnabled && InstallPipeline.IsChecked == true) InstallPipeline.IsChecked = false;
+        InstallPipeline.IsEnabled = cliEnabled;
+        CliRequirement.Visibility = liveInspection ? Visibility.Collapsed : Visibility.Visible;
+        PipelineRequirement.Visibility = cliEnabled ? Visibility.Collapsed : Visibility.Visible;
+        CliRecovery.Visibility = cliEnabled ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProjectLocation();
         plan = null;
     }
     private void UseCoreSetup(object sender, RoutedEventArgs e) { SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = true; InstallPipeline.IsChecked = false; UpdateSetupControls(); }
+    private void CliRepairTargetChanged(object sender, TextChangedEventArgs e)
+    {
+        ClearSetupError(ReferenceEquals(sender, CliPath) ? CliError : ProjectError);
+        if (RepairCli is null) return;
+        RepairCli.IsChecked = false;
+        RepairCli.Visibility = Visibility.Collapsed;
+    }
     private void RepositoryChanged(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded || loadingSettings) return;
+        ClearSetupError(RepositoryError);
+        ClearSetupError(ProjectError);
         CoreSetupButton.Visibility = Visibility.Collapsed;
         ProjectPath.Clear(); ProjectCandidates.ItemsSource = null; ProjectCandidates.Visibility = Visibility.Collapsed;
         DiscoveryDetails.Visibility = Visibility.Collapsed;
-        RepairCli.IsChecked = false; RepairCli.Visibility = Visibility.Collapsed;
-        plan = null; DiscoveryStatus.Text = "Repository changed. Checking for Unity projects…";
-        discoveryTimer.Stop(); discoveryTimer.Start();
+        lastDiscovery = "";
+        plan = null;
+        UpdateProjectLocation();
+    }
+    private void UpdateProjectLocation()
+    {
+        if (CliRecovery is null) return;
+        bool needsUnity = NeedsUnityProject;
+        if (!NeedsRepository) ClearSetupError(RepositoryError);
+        if (!needsUnity) ClearSetupError(ProjectError);
+        ProjectLocation.Visibility = NeedsRepository ? Visibility.Visible : Visibility.Collapsed;
+        UnityProjectFields.Visibility = needsUnity ? Visibility.Visible : Visibility.Collapsed;
+        ProjectRecovery.Header = needsUnity ? "Scan and location history" : "Location history";
+        discoveryTimer.Stop();
+        if (!IsLoaded || loadingSettings || !needsUnity) return;
+        var repository = WorkspacePath.Text.Trim();
+        if (repository.Length == 0)
+            SetLiveText(DiscoveryStatus, "Choose a repository folder to find Unity projects.");
+        else if (powerShell is not null && repository != lastDiscovery)
+        {
+            SetLiveText(DiscoveryStatus, "Looking for Unity projects…");
+            discoveryTimer.Start();
+        }
     }
     private async void ScanRepository(object sender, RoutedEventArgs e) => await Work(DiscoverProjects);
     private async Task DiscoverProjects()
     {
         discoveryTimer.Stop();
-        var repository = WorkspacePath.Text.Trim(); lastDiscovery = repository;
+        if (!NeedsUnityProject || powerShell is null) return;
+        var repository = WorkspacePath.Text.Trim();
+        if (!Directory.Exists(repository))
+        {
+            SetLiveText(DiscoveryStatus, "Choose an existing repository folder to find Unity projects.");
+            return;
+        }
+        lastDiscovery = repository;
         CoreSetupButton.Visibility = Visibility.Collapsed;
         ProjectPath.Clear(); ProjectCandidates.ItemsSource = null; ProjectCandidates.Visibility = Visibility.Collapsed;
         DiscoveryDetails.Visibility = Visibility.Collapsed;
@@ -487,21 +858,29 @@ public partial class MainWindow : Window
             if (repository != WorkspacePath.Text.Trim()) return;
             var candidates = result["candidates"]!.AsArray().Select(c => new ProjectCandidate(c!["path"]!.ToString(), $"{Path.GetRelativePath(repository, c["path"]!.ToString())} · Unity {c["editorVersion"]}", c["editorVersion"]!.ToString())).ToArray();
             bool complete = result["complete"]!.GetValue<bool>();
-            ProjectRecovery.IsExpanded = !(complete && candidates.Length == 1);
             if (complete && candidates.Length == 1) { ProjectPath.Text = candidates[0].Path; ShowCoreSetup(candidates[0].EditorVersion); }
             else if (candidates.Length > 0) { ProjectCandidates.ItemsSource = candidates; ProjectCandidates.Visibility = Visibility.Visible; }
             DiscoveryStatus.Text = complete && candidates.Length == 1 ? "Unity project found."
-                : candidates.Length > 0 ? "Choose a Unity project from the list."
+                : candidates.Length > 0 ? (complete ? "Choose a Unity project from the list." : "Scan incomplete. Choose a listed project or browse for its folder.")
                 : complete ? "No Unity project found. Choose a project folder inside the repository."
                 : "The scan could not finish. Choose a project folder inside the repository.";
             DiscoveryIssues.Text = string.Join("\n", result["issues"]!.AsArray().Take(5).Select(i => i!.ToString()));
             DiscoveryDetails.Visibility = DiscoveryIssues.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ProjectRecovery.IsExpanded = DiscoveryDetails.Visibility == Visibility.Visible;
             Announce(DiscoveryStatus.Text);
         }
         catch { ProjectRecovery.IsExpanded = true; DiscoveryStatus.Text = "Discovery failed. Check the repository path and access permissions, then scan again."; throw; }
         finally { if (File.Exists(cancelPath)) File.Delete(cancelPath); cancelPath = null; CancelButton.Visibility = Visibility.Collapsed; }
     }
-    private void ProjectSelected(object sender, SelectionChangedEventArgs e) { if (ProjectCandidates.SelectedItem is ProjectCandidate candidate) { ProjectPath.Text = candidate.Path; ShowCoreSetup(candidate.EditorVersion); plan = null; } }
+    private void ProjectSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (ProjectCandidates.SelectedItem is not ProjectCandidate candidate) return;
+        ProjectPath.Text = candidate.Path;
+        ShowCoreSetup(candidate.EditorVersion);
+        plan = null;
+        DiscoveryStatus.Text = "Unity project selected.";
+        Announce(DiscoveryStatus.Text);
+    }
     private void ShowCoreSetup(string version) => CoreSetupButton.Visibility = int.TryParse(version.Split('.')[0], out int major) && major < 6000 ? Visibility.Visible : Visibility.Collapsed;
     private void WindowKeyDown(object sender, KeyEventArgs e)
     {
@@ -520,18 +899,28 @@ public partial class MainWindow : Window
         use.Click += (_, _) => { if (list.SelectedItem is not string selected) return; WorkspacePath.Text = selected[11..]; dialog.Close(); };
         dialog.ShowDialog();
     }
-    private void WindowClosing(object? sender, CancelEventArgs e) { if (busy) { e.Cancel = true; Cancel(this, new RoutedEventArgs()); Status.Text = "Waiting for the current operation to settle. Completed steps remain installed; close again when it finishes."; } else { discoveryTimer.Stop(); SaveSettings(); releases.Dispose(); } }
+    private void WindowClosing(object? sender, CancelEventArgs e) { if (DesignerProperties.GetIsInDesignMode(this)) return; if (busy) { e.Cancel = true; Cancel(this, new RoutedEventArgs()); Status.Text = "Waiting for the current operation to settle. Completed steps remain installed; close again when it finishes."; } else { discoveryTimer.Stop(); SaveSettings(); releases.Dispose(); } }
 
     public async Task RenderSmokeTestAsync(string output)
     {
         await initialized.Task.WaitAsync(TimeSpan.FromMinutes(2));
         if (powerShell is null || choices.Count == 0) throw new InvalidOperationException("Packaged startup did not load the embedded catalog: " + Status.Text);
         if (Steps.SelectedIndex != 0) throw new InvalidOperationException("The setup page must be selected at startup.");
+        if (NextButton.Style is null || TryFindResource("CardBackgroundFillColorDefaultBrush") is not Brush ||
+            Background is not SolidColorBrush { Color.A: 255 })
+            throw new InvalidOperationException("The Wizard's Fluent resources were not loaded.");
+        if (!SystemParameters.HighContrast)
+        {
+            var accentText = (AccentTextBrushConverter)FindResource("AccentTextBrush");
+            if (accentText.Convert(Brushes.Gold, typeof(Brush), null!, System.Globalization.CultureInfo.InvariantCulture) != Brushes.Black ||
+                accentText.Convert(Brushes.Navy, typeof(Brush), null!, System.Globalization.CultureInfo.InvariantCulture) != Brushes.White)
+                throw new InvalidOperationException("The primary action does not adapt its text to the accent color.");
+        }
         var defaultWidth = Width;
         var defaultHeight = Height;
         var fixture = Path.Combine(Path.GetTempPath(), "agent-skills-ui-" + Guid.NewGuid().ToString("N"));
         var workspace = Path.Combine(fixture, "disposable workspace café"); Directory.CreateDirectory(workspace);
-        WorkspacePath.Text = workspace; Scope.SelectedIndex = 1; CodexRoute.SelectedIndex = 1;
+        WorkspacePath.Text = workspace; Scope.SelectedIndex = 1;
         SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = false;
         ClientChoices.Children.OfType<CheckBox>().Single(c => (string)c.Tag == "Agents").IsChecked = true;
         async Task Capture(string name)
@@ -555,12 +944,87 @@ public partial class MainWindow : Window
         }
         try
         {
-            var project = Path.Combine(workspace, "game");
-            foreach (var folder in new[] { "Assets", "Packages", "ProjectSettings" }) Directory.CreateDirectory(Path.Combine(project, folder));
-            File.WriteAllText(Path.Combine(project, "Packages", "manifest.json"), "{\"dependencies\":{}}");
-            File.WriteAllText(Path.Combine(project, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.67f1");
+            async Task ExpectSetupError(TextBlock label, FrameworkElement target)
+            {
+                await Work(CreatePlan);
+                if (Steps.SelectedIndex != 0 || setupError != label || label.Visibility != Visibility.Visible || !target.IsFocused)
+                    throw new InvalidOperationException($"Review did not show {label.Name} and focus {target.Name}. " +
+                        $"Shown: {setupError?.Name} ({label.Visibility}). Focused: {(Keyboard.FocusedElement as FrameworkElement)?.Name}. " +
+                        $"Step: {Steps.SelectedIndex}. Status: {Status.Text}");
+            }
+            var savedPowerShell = powerShell;
+            powerShell = null;
+            PowerShellButton.Visibility = Visibility.Visible;
+            await ExpectSetupError(PrerequisiteError, PowerShellButton);
+            powerShell = savedPowerShell;
+            PowerShellButton.Visibility = Visibility.Collapsed;
+            var savedSource = SourcePath.Text;
+            SourcePath.Text = Path.Combine(fixture, "missing-source");
+            await ExpectSetupError(SourceError, SelectSourceButton);
+            SourcePath.Text = savedSource;
+            SetupSupport.IsExpanded = false;
+            var initialSkill = choices.Single(c => c.Selected);
+            CatalogCheckBox(initialSkill).IsChecked = false;
+            await ExpectSetupError(SkillError, SkillSearch);
+            CatalogCheckBox(initialSkill).IsChecked = true;
+            var agentsClient = ClientChoices.Children.OfType<CheckBox>().Single(c => (string)c.Tag == "Agents");
+            agentsClient.IsChecked = false;
+            var codexClient = ClientChoices.Children.OfType<CheckBox>().Single(c => (string)c.Tag == "Codex");
+            await ExpectSetupError(ClientError, codexClient);
+            agentsClient.IsChecked = true;
+            WorkspacePath.Text = Path.Combine(fixture, "missing-workspace");
+            await ExpectSetupError(RepositoryError, WorkspacePath);
+            WorkspacePath.Text = workspace;
+            codexClient.IsChecked = true;
+            if (CodexInstallation.Visibility != Visibility.Visible || CodexWorkspaceRoute.Visibility != Visibility.Visible ||
+                CodexUserRoute.Visibility != Visibility.Collapsed || Request()["codexRoute"]?.GetValue<string>() != "portable")
+                throw new InvalidOperationException("Workspace Codex setup did not show its fixed portable route.");
+            UpdateLayout();
+            CodexInstallation.BringIntoView();
+            await Capture("setup-codex-workspace");
+            SkillSearch.BringIntoView();
+            Scope.SelectedIndex = 0;
+            if (CodexUserRoute.Visibility != Visibility.Visible || CodexWorkspaceRoute.Visibility != Visibility.Collapsed ||
+                Request()["codexRoute"]?.GetValue<string>() != "marketplace")
+                throw new InvalidOperationException("User-scoped Codex setup did not offer the recommended marketplace route.");
+            CodexRoute.SelectedIndex = 1;
+            Scope.SelectedIndex = 1;
+            Scope.SelectedIndex = 0;
+            if (Request()["codexRoute"]?.GetValue<string>() != "portable")
+                throw new InvalidOperationException("Switching scopes did not preserve the user's portable Codex preference.");
+            CodexRoute.SelectedIndex = 0;
+            codexClient.IsChecked = false;
+            if (CodexInstallation.Visibility != Visibility.Collapsed || Request()["codexRoute"]?.GetValue<string>() != "portable")
+                throw new InvalidOperationException("Codex options still applied after clearing the client selection.");
+            Scope.SelectedIndex = 1;
+            string CreateUnityProject(string name)
+            {
+                var path = Path.Combine(workspace, name);
+                foreach (var folder in new[] { "Assets", "Packages", "ProjectSettings" }) Directory.CreateDirectory(Path.Combine(path, folder));
+                File.WriteAllText(Path.Combine(path, "Packages", "manifest.json"), "{\"dependencies\":{}}");
+                File.WriteAllText(Path.Combine(path, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.67f1");
+                return path;
+            }
+            SetupMode.SelectedIndex = 0;
+            if (UnityProjectFields.Visibility != Visibility.Visible || !discoveryTimer.IsEnabled)
+                throw new InvalidOperationException("Enabling live Unity setup did not schedule project discovery.");
+            await Work(DiscoverProjects);
+            if (ProjectPath.Text.Length != 0 || ProjectCandidates.Visibility != Visibility.Collapsed ||
+                !DiscoveryStatus.Text.StartsWith("No Unity project found.", StringComparison.Ordinal))
+                throw new InvalidOperationException("An empty repository did not offer manual project selection.");
+            await ExpectSetupError(ProjectError, ChooseProjectButton);
+            ProjectPath.Text = workspace;
+            await ExpectSetupError(ProjectError, ChooseProjectButton);
+            var project = CreateUnityProject("game");
             await Work(DiscoverProjects);
             if (ProjectPath.Text != project) throw new InvalidOperationException("Nested project discovery failed.");
+            CreateUnityProject("samples");
+            await Work(DiscoverProjects);
+            if (ProjectPath.Text.Length != 0 || ProjectCandidates.Visibility != Visibility.Visible || ProjectCandidates.Items.Count != 2)
+                throw new InvalidOperationException("Multiple Unity projects did not require an explicit choice.");
+            ProjectCandidates.SelectedItem = ProjectCandidates.Items.Cast<ProjectCandidate>().Single(candidate => candidate.Path == project);
+            if (ProjectPath.Text != project || DiscoveryStatus.Text != "Unity project selected." || Status.Text != DiscoveryStatus.Text)
+                throw new InvalidOperationException("The project choice did not update the selected path and status.");
             var selectedSkill = choices.Single(c => c.Selected);
             var instructionSkill = choices.Single(c => c.Name == "documentation");
             SkillSearch.Text = "zz-no-matching-skill";
@@ -587,26 +1051,156 @@ public partial class MainWindow : Window
             if (Skills.Items.Count != choices.Count) throw new InvalidOperationException("Clearing search did not restore the catalog.");
             SetupMode.SelectedIndex = 0;
             await Capture("setup-recommended");
-            SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = false;
+#pragma warning disable WPF0001 // Preview both WPF themes without changing Windows settings.
+            var originalTheme = ThemeMode;
+            try
+            {
+                ThemeMode = ThemeMode.Light;
+                await Capture("setup-light");
+                ThemeMode = ThemeMode.Dark;
+                await Capture("setup-dark");
+            }
+            finally { ThemeMode = originalTheme; }
+#pragma warning restore WPF0001
+            SetupMode.SelectedIndex = 1;
+            LiveInspection.IsChecked = true;
+            InstallCli.IsChecked = false;
+            if (RecommendedSummary.Visibility != Visibility.Collapsed || CliRequirement.Visibility != Visibility.Collapsed ||
+                InstallPipeline.IsEnabled || PipelineRequirement.Visibility != Visibility.Visible ||
+                CliRecovery.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Advanced Setup did not explain the disabled CLI-dependent options.");
+            InstallCli.IsChecked = true;
+            if (!InstallPipeline.IsEnabled || PipelineRequirement.Visibility != Visibility.Collapsed ||
+                CliRecovery.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Enabling diagnostics did not reveal the CLI recovery options.");
+            var missingCli = Path.Combine(fixture, "missing-unity.exe");
+            CliPath.Text = missingCli;
+            await ExpectSetupError(CliError, CliPath);
+            RepairCli.Visibility = Visibility.Visible;
+            RepairCli.IsChecked = true;
+            if (Request()["repairUnityCli"]?.GetValue<bool>() != true)
+                throw new InvalidOperationException("The active Unity CLI repair choice was omitted.");
+            SetupMode.SelectedIndex = 0;
+            if (RecommendedSummary.Visibility != Visibility.Visible || AdvancedSettings.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Recommended Setup did not show its own summary.");
+            if (Request().ContainsKey("unityCliPath") || Request().ContainsKey("repairUnityCli"))
+                throw new InvalidOperationException("Recommended Setup received hidden CLI options.");
+            SetupMode.SelectedIndex = 1;
+            if (Request()["unityCliPath"]?.GetValue<string>() != missingCli)
+                throw new InvalidOperationException("Returning to Advanced Setup lost the CLI override.");
+            RepairCli.Visibility = Visibility.Collapsed;
+            if (Request().ContainsKey("repairUnityCli"))
+                throw new InvalidOperationException("Review received an unavailable repair option.");
+            RepairCli.IsChecked = false;
+            LiveInspection.IsChecked = false;
+            if (InstallCli.IsEnabled || InstallCli.IsChecked == true || CliRequirement.Visibility != Visibility.Visible ||
+                InstallPipeline.IsEnabled || InstallPipeline.IsChecked == true ||
+                PipelineRequirement.Visibility != Visibility.Visible || CliRecovery.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Turning off live inspection did not explain or clear its dependent options.");
+            // Leave the invalid value in the field while the portable-only plan and install run.
+            Scope.SelectedIndex = 0;
+            WorkspacePath.Text = fixture;
+            if (ProjectLocation.Visibility != Visibility.Collapsed || discoveryTimer.IsEnabled ||
+                Request()["repoRoot"]?.GetValue<string>() != "")
+                throw new InvalidOperationException("User-scoped portable setup still required a location.");
+            await Work(CreatePlan);
+            if (Steps.SelectedIndex != 1 || lastDiscovery.Length != 0 || ReviewLocations.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("User-scoped portable review did not skip project discovery.");
+            Back(this, new RoutedEventArgs());
+            WorkspacePath.Text = workspace;
+            Scope.SelectedIndex = 1;
+            if (ProjectLocation.Visibility != Visibility.Visible || UnityProjectFields.Visibility != Visibility.Collapsed ||
+                discoveryTimer.IsEnabled || Request()["repoRoot"]?.GetValue<string>() != workspace)
+                throw new InvalidOperationException("Workspace-scoped portable setup did not show only its repository.");
             await Capture("step-1");
             SkillSearch.Text = instructionSkill.Name;
             await Work(CreatePlan);
             if (Steps.SelectedIndex != 1 || plan is null || !ReviewSkills.Text.Contains(selectedSkill.Name, StringComparison.Ordinal))
                 throw new InvalidOperationException("Review did not include the hidden selection: " + Status.Text);
+            if (ReviewSummary.Items.Cast<ReviewComponent>().SingleOrDefault() is not { Action: "Install" } component ||
+                !component.Details.Contains(workspace, StringComparison.Ordinal))
+                throw new InvalidOperationException("Review did not show the planned action and destination.");
             await Capture("step-2");
             Width = MinWidth; Height = MinHeight;
             await Capture("review-small");
+            var realPlan = plan!;
+            var reviewFixture = JsonNode.Parse("""
+                {"operations":[
+                  {"kind":"portable","action":"install","files":[{"state":"conflict","path":"C:\\Example\\SKILL.md"}]},
+                  {"kind":"marketplace","action":"install","collision":true,"marketplace":"example","previousRoot":"C:\\Old","destination":"C:\\New","files":[]},
+                  {"kind":"unityCli","action":"replace","requiresApproval":true,"installedVersion":"2.0","version":"1.2","files":[]},
+                  {"kind":"project","action":"install","requiresApproval":true,"pipeline":{"action":"replace","version":"2.0","target":"1.0"},"files":[]}
+                ],"warnings":[]}
+                """)!.AsObject();
+            RenderReview(reviewFixture, Request());
+            await Capture("review-approvals-small");
+            if (NextButton.IsEnabled || ConflictNotice.Visibility != Visibility.Visible ||
+                MarketplaceNotice.Visibility != Visibility.Visible || dependencyApprovals.Length != 2 ||
+                !MarketplaceLocations.Text.Contains("C:\\Old", StringComparison.Ordinal))
+                throw new InvalidOperationException("Review did not present all replacement approvals before enabling installation.");
+            ApproveConflicts.IsChecked = ApproveMarketplace.IsChecked = true;
+            for (int index = 0; index < dependencyApprovals.Length; index++)
+            {
+                if (NextButton.IsEnabled ||
+                    ReviewDependencyApprovals.ItemContainerGenerator.ContainerFromIndex(index) is not ContentPresenter row ||
+                    ReviewDependencyApprovals.ItemTemplate.FindName("ApproveDependency", row) is not CheckBox approveDependency)
+                    throw new InvalidOperationException("Review did not require independent dependency approval.");
+                approveDependency.IsChecked = true;
+            }
+            if (!NextButton.IsEnabled) throw new InvalidOperationException("Review remained blocked after all replacements were approved.");
+            reviewFixture["operations"]![0]!["blocker"] = "Choose a writable destination.";
+            RenderReview(reviewFixture, Request());
+            if (NextButton.IsEnabled || !ReviewBlockers.Text.Contains("Choose a writable destination.", StringComparison.Ordinal) ||
+                !ApprovalsPending)
+                throw new InvalidOperationException("Refreshing Review did not show the blocker and reset approval.");
+            RenderReview(realPlan, Request());
             await Work(Apply);
             if (!File.Exists(Path.Combine(workspace, ".agents", "skills", selectedSkill.Name, "SKILL.md"))) throw new InvalidOperationException("Desktop installation did not create the selected portable skill.");
+            if (!Equals(NextButton.Content, "Close") || CloseResultsButton.Visibility != Visibility.Collapsed ||
+                !Status.Text.StartsWith("Setup complete.", StringComparison.Ordinal) ||
+                !OutcomeSummary.Text.Contains(selectedSkill.Name, StringComparison.Ordinal))
+                throw new InvalidOperationException("Successful installation did not identify completed work and offer Close.");
             Width = defaultWidth; Height = defaultHeight;
             await Capture("step-3");
+            var resultFixture = JsonNode.Parse("""
+                {"completed":[{"kind":"portable","name":"documentation","verification":{"status":"ready","message":"Installation verified."}},
+                              {"kind":"project","name":"unity-scene-context","verification":{"status":"activationPending","message":"Open Unity."}}],
+                 "message":"Example installation error."}
+                """)!.AsObject();
+            foreach (var (status, action) in new[]
+            {
+                ("activationPending", "Verify setup"), ("partial", "Retry remaining setup"),
+                ("cancelled", "Retry remaining setup"), ("failed", "Retry remaining setup")
+            })
+            {
+                resultFixture["status"] = status;
+                if (status == "failed")
+                    resultFixture["failedOperation"] = new JsonObject { ["kind"] = "unityCli", ["name"] = "unity-scene-context" };
+                RenderOutcome(resultFixture, verificationOnly: false);
+                if (!Equals(NextButton.Content, action) || CloseResultsButton.Visibility != Visibility.Visible ||
+                    !OutcomeSummary.Text.Contains("documentation", StringComparison.Ordinal) ||
+                    (status == "failed" && !OutcomeProblem.Text.Contains("Unity CLI", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"Results did not offer {action} and show completed work for {status}.");
+                if (status == "activationPending") await Capture("results-activation-pending");
+            }
+            var verificationFixture = new JsonObject { ["status"] = "verified", ["operations"] = resultFixture["completed"]!.DeepClone() };
+            RenderOutcome(verificationFixture, verificationOnly: true);
+            if (!Equals(NextButton.Content, "Verify setup"))
+                throw new InvalidOperationException("Verification with pending activation did not offer another check.");
+            verificationFixture["operations"]![0]!["verification"]!["status"] = "warning";
+            RenderOutcome(verificationFixture, verificationOnly: true);
+            if (!Equals(NextButton.Content, "Retry remaining setup"))
+                throw new InvalidOperationException("Verification with warnings did not offer a fresh review.");
             GoTo(0);
             await Work(CreatePlan);
-            if (!Equals(NextButton.Content, "Finish"))
+            if (!Equals(NextButton.Content, "Verify setup"))
                 throw new InvalidOperationException("A current installation did not offer verification.");
             await Work(Apply);
-            if (Status.Text != "Verification finished. Review the component results.")
+            if (Status.Text != "Setup verified." || !Equals(NextButton.Content, "Close"))
                 throw new InvalidOperationException("Verification did not report completion: " + Status.Text);
+            await Work(VerifySetup);
+            if (Status.Text != "Setup verified." || !Equals(NextButton.Content, "Close"))
+                throw new InvalidOperationException("The verification command did not report the existing setup as ready: " + Status.Text);
             GoTo(0); Width = MinWidth; Height = MinHeight;
             SkillSearch.Clear();
             await Capture("setup-small");

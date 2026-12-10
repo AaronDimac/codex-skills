@@ -41,7 +41,7 @@ function Start-FakeExporter {
                     $captured = [DateTime]::UtcNow.ToString('o')
                     $tokenPayload = [ordered]@{ schemaVersion = '3.0'; sessionId = 'live-session'; editorProcessId = $statusProcessId; capturedAtUtc = $captured; operations = @('editorStatus','descendantComponents') } | ConvertTo-Json -Compress
                     $statusToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tokenPayload))
-                    [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = ($firstStatusBusy -and $handled.Count -eq 0); isUpdating = $false; isPlaying = ($firstStatusPlaying -and $handled.Count -eq 0); statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('3.0'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
+                    [ordered]@{ schemaVersion = '3.0'; exporterVersion = 'fixture'; projectPath = [IO.Path]::GetFullPath($project); capturedAtUtc = $captured; editorSessionId = 'live-session'; editorProcessId = $statusProcessId; isCompiling = ($firstStatusBusy -and $handled.Count -eq 0); isUpdating = $false; isPlaying = ($firstStatusPlaying -and $handled.Count -eq 0); statusToken = $statusToken; capabilities = [ordered]@{ supportedRequestSchemas = @('3.0'); operations = @('editorStatus','descendantComponents') } } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output -Encoding UTF8
                     $outputPaths = @($output)
                 }
                 if($dropQuery -and $request.operation -ne 'editorStatus'){$handled[$path.FullName]=$true;continue}
@@ -158,6 +158,27 @@ try {
     Assert-True ($targetRequest.request.query.objectName -eq 'XR - ALUMAPRO' -and $targetRequest.request.query.scenePath -eq 'Assets/Fixture.unity') 'TargetJsonPath must merge copied identity fields into the query'
 
     Import-Module (Join-Path (Split-Path $client -Parent) 'agent-context-client.psm1') -Force
+    $identityReady = [pscustomobject]@{ editorSessionId='live-session'; editorProcessId=$PID }
+    $identityResponse = Get-Content -Raw -LiteralPath $liveResult.responsePath | ConvertFrom-Json
+    foreach ($field in @('schemaVersion','projectPath','editorSessionId','editorProcessId','requestId')) {
+        $bad = ($identityResponse | ConvertTo-Json -Depth 20 | ConvertFrom-Json)
+        if ($field -eq 'requestId') { $bad.request.requestId = 'wrong' }
+        elseif ($field -eq 'editorProcessId') { $bad.editorProcessId = 2147483647 }
+        else { $bad.$field = 'wrong' }
+        $rejected = $false
+        try { Assert-AgentContextResponseIdentity -Response $bad -Ready $identityReady -Root $projectRoot -RequestId $identityResponse.request.requestId }
+        catch { $rejected = $_.Exception.Message -match 'editor_session_mismatch' }
+        Assert-True $rejected "Response identity mismatch in $field must be rejected"
+    }
+    $statusDetails = Get-Content -Raw -LiteralPath $liveResult.outputPaths[0] | ConvertFrom-Json
+    foreach ($field in @('schemaVersion','projectPath','editorSessionId','editorProcessId','statusToken')) {
+        $bad = ($statusDetails | ConvertTo-Json -Depth 20 | ConvertFrom-Json)
+        if ($field -eq 'editorProcessId') { $bad.editorProcessId = 2147483647 } else { $bad.$field = 'wrong' }
+        $rejected = $false
+        try { Assert-AgentContextStatusIdentity -Details $bad -Ready $identityReady -Root $projectRoot -FreshnessSeconds 300 }
+        catch { $rejected = $true }
+        Assert-True $rejected "Status identity mismatch in $field must be rejected"
+    }
     # UTC and offset timestamps must retain their instant after JSON date conversion.
     $tokenReady=[pscustomobject]@{editorSessionId='live-session';editorProcessId=$PID}
     foreach($captured in @([DateTime]::UtcNow.ToString('o'),[DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).ToString('o'),[DateTime]::UtcNow.AddMinutes(-5).ToString('o'))){
@@ -203,10 +224,24 @@ try {
     $ready | ConvertTo-Json | Set-Content -LiteralPath $readyPath -Encoding UTF8
     $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
     Assert-True (-not $health.recordedProcessVisible -and $health.processCheckError) 'Failed PID lookups must preserve the underlying error'
-    $processFailed = $false
-    try { & $client -Operation editorStatus -UnityProjectRoot $projectRoot | Out-Null }
-    catch { $processFailed = $_.Exception.Message -match 'editor_process_check_failed.*does not establish' }
-    Assert-True $processFailed 'Process lookup failure must not assert that Unity is closed'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $hiddenJob = Start-FakeExporter -Root $projectRoot -RequestCount 1 -StatusProcessId 2147483647
+    $hiddenResult = & $client -Operation editorStatus -UnityProjectRoot $projectRoot
+    Wait-Job $hiddenJob | Out-Null; Remove-Job $hiddenJob
+    Assert-True ($hiddenResult.success -and $hiddenResult.runtimeFresh) 'An invisible PID must not prevent a matching fresh status response'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $hiddenJob = Start-FakeExporter -Root $projectRoot -RequestCount 2 -StatusProcessId 2147483647
+    $hiddenSession = & $sessionClient -UnityProjectRoot $projectRoot -QueriesJson '[{"operation":"descendantComponents"}]'
+    Wait-Job $hiddenJob | Out-Null; Remove-Job $hiddenJob
+    Assert-True ($hiddenSession.success -and $hiddenSession.runtimeFresh) 'A session must work when its matching Editor PID is invisible'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
+    $mismatchJob = Start-FakeExporter -Root $projectRoot -RequestCount 1 -StatusProcessId $PID
+    $mismatchFailed = $false
+    try { & $client -Operation editorStatus -UnityProjectRoot $projectRoot -DisableCliRecovery | Out-Null }
+    catch { $mismatchFailed = $_.Exception.Message -match 'editor_session_mismatch' }
+    Wait-Job $mismatchJob | Out-Null; Remove-Job $mismatchJob
+    Assert-True $mismatchFailed 'A response from a different process must not be runtime fresh'
+    Get-ChildItem -LiteralPath (Join-Path $contextRoot 'Requests') -Filter '*.request.json' -File | Remove-Item -Force
     Set-Content -LiteralPath $readyPath -Value '{broken'
     $health = Get-AgentContextBridgeDiagnostics -ContextRoot $contextRoot
     Assert-True ($health.readinessState -eq 'malformed' -and $health.errors.Count -gt 0) 'Malformed readiness must remain diagnosable'

@@ -224,7 +224,7 @@ if ($prompt -eq 'fail') { exit 4 }
                     $now=[DateTime]::UtcNow.ToString('o')
                     $output=Join-Path $root "Library/AgentContext/Results/$($request.requestId).editor-status.json"
                     $token=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((@{schemaVersion='3.0';sessionId='fixture-session';editorProcessId=$editorPID;capturedAtUtc=$now;operations=@('editorStatus')} | ConvertTo-Json -Compress)))
-                    @{schemaVersion='3.0';editorSessionId='fixture-session';isCompiling=$false;isUpdating=$false;isPlaying=$false;capturedAtUtc=$now;statusToken=$token;capabilities=@{supportedRequestSchemas=@('3.0');operations=@('editorStatus')}} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output
+                    @{schemaVersion='3.0';projectPath=$root;editorSessionId='fixture-session';editorProcessId=$editorPID;isCompiling=$false;isUpdating=$false;isPlaying=$false;capturedAtUtc=$now;statusToken=$token;capabilities=@{supportedRequestSchemas=@('3.0');operations=@('editorStatus')}} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $output
                     @{schemaVersion='3.0';success=$true;request=$request;projectPath=$root;editorProcessId=$editorPID;editorSessionId='fixture-session';requestedAtUtc=$now;startedAtUtc=$now;completedAtUtc=$now;provenance='live';outputPaths=@($output);counts=@{scanned=1;matched=1;returned=1;omitted=0;hasMore=$false};warnings=@()} | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $root "Library/AgentContext/Responses/$($request.requestId).response.json")
                     $seen[$file.Name]=$true
                 }

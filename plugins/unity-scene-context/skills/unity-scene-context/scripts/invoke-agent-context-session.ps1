@@ -165,6 +165,7 @@ function Invoke-SessionStatusBarrierCore {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $envelope = [ordered]@{ schemaVersion = '3.0'; requestId = New-AgentContextRequestId; operation = 'editorStatus'; query = [pscustomobject]@{}; limits = [pscustomobject]@{} }
     $live = Invoke-AgentContextLiveEnvelope -Directories $Directories -Envelope $envelope -Seconds $Timeout
+    Assert-AgentContextResponseIdentity -Response $live.Response -Ready $ready -Root $Root -RequestId $envelope.requestId
     if (-not $live.Response.success) {
         $code = if ($null -eq $live.Response.error) { 'editor_unavailable' } else { [string]$live.Response.error.code }
         $message = if ($null -eq $live.Response.error) { 'editorStatus failed without an error payload.' } else { [string]$live.Response.error.message }
@@ -175,6 +176,7 @@ function Invoke-SessionStatusBarrierCore {
     $statusPath = Get-AgentContextSafeResultPath -Path ([string]$statusPath[0]) -Root $Root
     try { $details = Get-Content -Raw -LiteralPath $statusPath | ConvertFrom-Json }
     catch { Throw-AgentContextClientError -Category 'exporter_not_ready' -Message ("The editor-status output is malformed: {0}" -f $_.Exception.Message) }
+    Assert-AgentContextStatusIdentity -Details $details -Ready $ready -Root $Root -FreshnessSeconds $StatusFreshnessSeconds
     Assert-AgentContextCapabilityRecord -StatusDetails $details -RequestedOperation 'editorStatus'
     if ($details.isCompiling -or $details.isUpdating -or $details.isPlaying) {
         if($details.isPlaying){Throw-AgentContextClientError -Category 'editor_playing' -Message 'Live context requires an idle Editor.'}
@@ -305,6 +307,7 @@ foreach ($query in $queries) {
                 $tokenInfo = [pscustomobject]@{ ageSeconds = 0 }
             }
             $live = Invoke-AgentContextLiveEnvelope -Directories $directories -Envelope $envelope -Seconds $query.timeoutSeconds
+            Assert-AgentContextResponseIdentity -Response $live.Response -Ready $ready -Root $root -RequestId $envelope.requestId
             foreach ($key in $live.Timings.Keys) { $timings[$key] = $live.Timings[$key] }
             $provenance = if ([string]$live.Response.provenance -eq 'cached') { 'cached' } else { 'live' }
             $runtimeFresh = if ($SkipStatusBarrier) { $false } else { $true }

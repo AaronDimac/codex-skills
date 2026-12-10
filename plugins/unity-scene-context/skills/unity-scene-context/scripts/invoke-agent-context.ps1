@@ -436,6 +436,7 @@ if ($Operation -ne 'editorStatus') {
             limits = [pscustomobject]@{}
         }
         $status = Invoke-LiveEnvelope -Directories $directories -Envelope $statusEnvelope -Seconds $TimeoutSeconds
+        Assert-AgentContextResponseIdentity -Response $status -Ready $ready -Root $root -RequestId $statusEnvelope.requestId
         if (-not $status.success) {
             $statusCode = if ($null -eq $status.error -or [string]::IsNullOrWhiteSpace([string]$status.error.code)) { 'editor_unavailable' } else { [string]$status.error.code }
             $statusMessage = if ($null -eq $status.error) { 'editorStatus failed without an error payload.' } else { [string]$status.error.message }
@@ -445,6 +446,7 @@ if ($Operation -ne 'editorStatus') {
     if (-not $statusOutput) { throw 'The status barrier response did not provide an editor-status output.' }
     $statusOutput = Get-SafeResultPath $statusOutput $root
         $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
+        Assert-AgentContextStatusIdentity -Details $statusDetails -Ready $ready -Root $root -FreshnessSeconds $StatusFreshnessSeconds
         Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
         if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
             if($statusDetails.isPlaying){throw 'editor_playing: Live context requires an idle Editor.'}
@@ -458,6 +460,7 @@ if ($Operation -ne 'editorStatus') {
 
 $script:failureOperation = $Operation
 $response = Invoke-LiveEnvelope -Directories $directories -Envelope $envelope -Seconds $TimeoutSeconds
+Assert-AgentContextResponseIdentity -Response $response -Ready $ready -Root $root -RequestId $envelope.requestId
 $responsePath = Join-Path $directories.Responses ($envelope.requestId + '.response.json')
 if (-not $response.success) {
     New-Summary -Response $response -ResponsePath $responsePath -Freshness ([pscustomobject]@{ kind = if ($response.provenance -eq 'cached') { 'cached' } else { 'live' }; runtimeFresh = $null -eq $statusBarrier -or [bool]$statusBarrier.runtimeFresh; projectPath = $root; editorSessionId = $response.editorSessionId; exportedAtUtc = $response.completedAtUtc }) -StatusBarrier $statusBarrier -StatusToken $statusTokenForSummary
@@ -471,6 +474,7 @@ if ($Operation -eq 'editorStatus') {
     if (-not $statusOutput) { throw 'The editorStatus response did not provide an editor-status output.' }
     $statusOutput = Get-SafeResultPath $statusOutput $root
     $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
+    Assert-AgentContextStatusIdentity -Details $statusDetails -Ready $ready -Root $root -FreshnessSeconds $StatusFreshnessSeconds
     Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
     if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
         if($statusDetails.isPlaying){throw 'editor_playing: Live context requires an idle Editor.'}

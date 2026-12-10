@@ -134,12 +134,32 @@ function Assert-AgentContextExporterReady {
     if ([string]$ready.schemaVersion -ne $script:RequiredSchemaVersion) {
         Throw-AgentContextClientError -Category 'unsupported_schema' -Message ("Exporter schema mismatch; this client requires {0} but found {1}. Pull the repository and run install-project.ps1 -Force, then let Unity compile." -f $script:RequiredSchemaVersion, $ready.schemaVersion)
     }
-    try { Get-Process -Id ([int]$ready.editorProcessId) -ErrorAction Stop | Out-Null }
-    catch {
-        $diagnostics = Get-AgentContextBridgeDiagnostics -ContextRoot $Directories.Root
-        Throw-AgentContextClientError -Category 'editor_process_check_failed' -Message ("Cannot verify recorded Editor PID {0}: {1}. This does not establish that Unity is closed. Bridge diagnostics: {2}" -f $ready.editorProcessId, $_.Exception.Message, ($diagnostics | ConvertTo-Json -Depth 6 -Compress)) -Details $diagnostics
+    if ([string]::IsNullOrWhiteSpace([string]$ready.editorSessionId) -or [int]$ready.editorProcessId -le 0) {
+        Throw-AgentContextClientError -Category 'exporter_not_ready' -Message 'Exporter readiness is missing the Editor session or process ID.'
     }
     $ready
+}
+
+function Assert-AgentContextResponseIdentity {
+    param($Response, $Ready, [string]$Root, [string]$RequestId)
+    if ([string]$Response.schemaVersion -ne $script:RequiredSchemaVersion -or
+        -not (Test-AgentPathEqual ([string]$Response.projectPath) $Root) -or
+        [string]$Response.editorSessionId -cne [string]$Ready.editorSessionId -or
+        [int]$Response.editorProcessId -ne [int]$Ready.editorProcessId -or
+        [string]$Response.request.requestId -cne $RequestId) {
+        Throw-AgentContextClientError -Category 'editor_session_mismatch' -Message 'Exporter response does not match the requested project, schema, session, process, or request.'
+    }
+}
+
+function Assert-AgentContextStatusIdentity {
+    param($Details, $Ready, [string]$Root, [int]$FreshnessSeconds)
+    if ([string]$Details.schemaVersion -ne $script:RequiredSchemaVersion -or
+        -not (Test-AgentPathEqual ([string]$Details.projectPath) $Root) -or
+        [string]$Details.editorSessionId -cne [string]$Ready.editorSessionId -or
+        [int]$Details.editorProcessId -ne [int]$Ready.editorProcessId) {
+        Throw-AgentContextClientError -Category 'editor_session_mismatch' -Message 'Editor status does not match the readiness schema, session, or process.'
+    }
+    [void](Assert-AgentContextStatusTokenFresh -Token ([string]$Details.statusToken) -Ready $Ready -RequestedOperation 'editorStatus' -FreshnessSeconds $FreshnessSeconds)
 }
 
 function New-AgentContextRequestId { 'agent-{0}-{1}' -f (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss'), ([Guid]::NewGuid().ToString('N').Substring(0, 10)) }
@@ -413,6 +433,8 @@ Export-ModuleMember -Function @(
     'Resolve-AgentContextProjectRoot',
     'Get-AgentContextDirectories',
     'Assert-AgentContextExporterReady',
+    'Assert-AgentContextResponseIdentity',
+    'Assert-AgentContextStatusIdentity',
     'New-AgentContextRequestId',
     'Write-AgentContextAtomicJson',
     'Get-AgentContextSafeResultPath',

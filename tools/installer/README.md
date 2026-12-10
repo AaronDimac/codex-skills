@@ -10,21 +10,21 @@ From [GitHub Releases](https://github.com/AaronDimac/codex-skills/releases), cho
 
 If no installer release is published yet, or you prefer your own build, use the [source instructions](#build-and-run-from-source). To install without the wizard, use the [terminal installer](../../docs/installation.md#install-a-portable-skill).
 
-1. On **Setup**, choose skills, clients, and the repository folder. **Find skills** searches by title, ID, or description. The selection count shows how many checked skills the search hides. Clear the search and use **Selected only** to see every checked skill. The included bundle is used automatically. **Change skill source** offers release downloads and trusted local checkouts.
-2. The wizard discovers Unity projects inside the repository. A single result is selected automatically; multiple results require a choice. Repository and Unity project paths remain separate.
+1. On **Setup**, choose skills, clients, and the installation scope. Choose a repository folder for a workspace install or live Unity setup. **Find skills** searches by title, ID, or description. The selection count shows how many checked skills the search hides. Clear the search and use **Selected only** to see every checked skill. The included bundle is used automatically. **Skill source and prerequisites** offers release downloads and trusted local checkouts.
+2. For live Unity setup, the wizard discovers Unity projects inside the repository. A single result is selected automatically. If there are multiple results, choose a project from the list. If there are no results, use **Choose project folder…**. Repository and Unity project paths remain separate.
 3. **Recommended Setup** installs the live exporter, CLI diagnostics, and Pipeline integration. **Advanced Setup** supports saved-assets-only inspection, exporter-only operation, and optional diagnostics. Turning a feature off leaves existing installations untouched. For projects older than Unity 6, choose **Use core setup** to omit Pipeline explicitly.
-4. Review component actions and destinations, approve any specific replacements, then select **Install / update**. Healthy current components are kept. If all components are current, select **Finish** to verify without installation.
-5. Read the results and start a new agent session. If Unity activation is pending, open and focus the intended Editor and select **Verify setup**. **Retry remaining setup** detects the current state and opens a fresh review.
+4. Review the planned actions and resolve any blockers. Approve each listed replacement, then select **Install / update**. Healthy current components are kept. If all components are current, select **Verify setup**.
+5. Results show the outcome and the reported component results. After success, select **Close** and start a new agent session. If Unity activation is pending, open and focus the intended Editor and select **Verify setup**. After an incomplete, failed, or stopped run, **Retry remaining setup** detects the current state and opens a fresh review.
 
 Verification waits up to 15 seconds for the live exporter. For Pipeline, it checks the resolved package version and asks the CLI for readiness of the same Editor process. The verification result reports each component's readiness separately.
 
 Discovery checks `Assets`, `Packages`, `ProjectSettings`, `ProjectSettings/ProjectVersion.txt`, and a valid `Packages/manifest.json`. It checks shallower folders before deeper ones within a 10,000-directory budget. It skips generated folders, Python virtual environments, and directory links. The scan stops descending once it confirms a Unity project and still checks its siblings. If the scan is incomplete, choose a result from the list or use **Choose project folder…**. Keep **Repository folder** set to the workspace root so workspace-scoped skills stay there. A Git checkout is optional.
 
-If the Codex marketplace check fails, expand **Advanced client installation**. For an existing repository-scoped Codex skill, select **Workspace** and review again. The workspace route uses the portable copy at the repository root. For a user-scoped install, select **Portable skill copy** to proceed without the marketplace.
+If the Codex marketplace check fails for a repository-scoped skill, select **Workspace** under **Client applications** and review again. Workspace scope uses **Portable skill copy** at the repository root. With Codex selected and **User** scope, you can choose **Portable skill copy** from **Codex installation route**.
 
 Recommended Setup and Advanced Setup install or update selected dependencies to the latest stable versions supported by the installer. This build targets Unity CLI `1.2.0` and Unity Pipeline `1.0.1`. Review shows the installed and target versions. Replacing a newer version, including a higher-numbered beta or experimental build, or switching a Git or local Pipeline source to the stable registry package requires explicit approval. In Advanced Setup, clear **Pipeline integration** if you want to keep a custom package.
 
-A CLI outside the standard user-global location must be changed through its original installation method, or you can locate an executable at the supported version in Advanced Setup. Resolve failed detection before installing. Review also discloses possible companion agent-skill updates. The installer suppresses those updates on CLI versions that expose `--no-skill`. See [how Unity Scene Context uses these dependencies](../../plugins/unity-scene-context/README.md#how-unity-scene-context-works).
+A CLI outside the standard user-global location must be changed through its original installation method, or you can locate an executable at the supported version under **Unity CLI recovery** in Advanced Setup. This section is available when **Unity CLI diagnostics and recovery** is selected. Resolve failed detection before installing. Review also discloses possible companion agent-skill updates. The installer suppresses those updates on CLI versions that expose `--no-skill`. See [how Unity Scene Context uses these dependencies](../../plugins/unity-scene-context/README.md#how-unity-scene-context-works).
 
 Selecting a local source permits execution of its installation scripts. Review unfamiliar checkouts before using them. The wizard never pulls or rewrites a local checkout.
 
@@ -38,7 +38,7 @@ PowerShell must resolve as `pwsh.exe` for the installed runtime helpers. If miss
 
 **Latest GitHub release** checks stable installer releases; plugin versions remain independent. Skill updates use the same review flow as installation. **App updates** opens the release page to download a new executable; the app never replaces itself automatically.
 
-Portable installation metadata records managed files and hashes. Unmodified managed files can update. If a customized or untracked file differs from the installer copy, Review shows the conflict. Check **File changes and technical details**, then select **Back up and replace existing files** to continue or go back and choose another destination. The wizard records the original paths and hashes in its backups. Unknown files remain untouched. Existing marketplace registrations pointing elsewhere require separate approval.
+Portable installation metadata records managed files and hashes. Unmodified managed files can update. If a customized or untracked file differs from the installer copy, Review lists it under **Files to replace**. Select **Back up and replace existing files** to continue or go back and choose another destination. The wizard records the original paths and hashes in its backups. Unknown files remain untouched. Existing marketplace registrations pointing elsewhere require separate approval.
 
 Bundles live in stable, content-addressed user-local folders, independent of where the EXE was downloaded. Changing release bundles may require approving a marketplace registration change. Cached bundle contents are verified before reuse. Local source mode supports personal forks and edits.
 
@@ -68,7 +68,9 @@ cd codex-skills
 dotnet run --project tools/installer/AgentSkills.Installer
 ```
 
-Select this checkout's root with **Select local checkout…** to install its current skills. Development builds without an embedded bundle start with the source picker.
+Select this checkout's root with **Select checkout…** to install its current skills. Development builds without an embedded bundle open **Skill source and prerequisites** automatically.
+
+For visual editing in Visual Studio, see the [Wizard design guide](design.md).
 
 For desktop installer changes, run these checks in addition to the [shared regressions](../../CONTRIBUTING.md#verification):
 

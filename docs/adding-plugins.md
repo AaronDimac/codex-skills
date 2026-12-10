@@ -128,4 +128,4 @@ pwsh -NoProfile -File ./scripts/uninstall-agent-skill.ps1 `
 
 Confirm that uninstall removed the recorded files and installation metadata. To check preservation, repeat the fixture with a customized managed file and an extra local file in the installed skill directory. Both should survive uninstall. Use a Git fixture to verify removal of installer-added exclusions. Remove the disposable workspace when finished. Before publishing installer changes, also test refusal to overwrite a differing file, explicit replacement, and repeated installation. Run the [checks appropriate to the changed components](../CONTRIBUTING.md#verification).
 
-The wizard's **Select local checkout…** route should list the new skill after catalog registration. To include the skill in a packaged installer, [build a new bundle](../tools/installer/README.md#build-and-run-from-source).
+The wizard's **Select checkout…** route should list the new skill after catalog registration. To include the skill in a packaged installer, [build a new bundle](../tools/installer/README.md#build-and-run-from-source).

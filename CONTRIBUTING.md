@@ -28,7 +28,7 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | [`scripts/`](scripts/) | Portable install/uninstall, shared file planning, and structured wizard adapter |
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
 | [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
-| [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` |
+| [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` and `development` |
 | [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
 
 Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
@@ -61,7 +61,7 @@ pwsh -NoProfile -File ./tests/run-regression.ps1
 
 The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub portability workflow downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. For toolchain updates, change the pin, run the regression suite locally on Windows, and dispatch the portability workflow.
 
-The required `packaging` check validates plugin packaging on pull requests and pushes to `main`.
+The `packaging` check is configured for pull requests and pushes to `main` and `development`. Public `main` rules require this check for pull requests; the owner's direct-push bypass does not enforce it. If a push creates no run, run the plugin validator locally and check the Actions page before merging.
 
 Run Windows regressions locally on Windows x64 with the command above. For desktop installer changes, also run the [Release build and installer tests](tools/installer/README.md#build-and-run-from-source). For Linux or macOS coverage, maintainers can dispatch [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check.
 
@@ -116,7 +116,7 @@ Add `--project <absolute-project> --editor` only for an existing connected Edito
 pwsh -NoProfile -File tests/unity-cli-benchmark.tests.ps1
 ```
 
-The release-review skill and benchmark are excluded from installation; the benchmark is also excluded from ordinary regression execution.
+The benchmark is excluded from installation and ordinary regression execution.
 
 The separate [agent benchmark launcher](plugins/unity-scene-context/skills/unity-scene-context/references/benchmark.md) is bundled with the skill. The shared runner includes `tests/unity-context-benchmark.ps1` and `tests/unity-workflow-benchmark.ps1` for offline fixture coverage. Run `pwsh -NoProfile -File ./tests/unity-live-evidence.ps1` separately to check compact live callback fileIDs and status-token reuse against a fake bridge. Real model sessions consume Codex usage and are run manually. The agent benchmark does not replace the CLI transport benchmark or Editor integration tests.
 

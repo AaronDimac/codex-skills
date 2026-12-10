@@ -18,3 +18,5 @@ secrets.*
 /tools/installer/**/bin/
 /tools/installer/**/obj/
 /tools/installer/artifacts/
+/tools/installer/.vs/
+/tools/installer/**/*.csproj.user
