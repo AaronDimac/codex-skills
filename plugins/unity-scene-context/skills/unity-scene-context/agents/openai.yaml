@@ -1,0 +1,6 @@
+interface:
+  display_name: "Unity Scene Context"
+  short_description: "Inspect Unity assets and summarize saved changes"
+  default_prompt: "Use $unity-scene-context to inspect wiring and saved assets, summarize commit candidates, or explain conflicts with compact semantic context."
+policy:
+  allow_implicit_invocation: true

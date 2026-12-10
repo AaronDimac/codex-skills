@@ -1,0 +1,5 @@
+interface:
+  display_name: "Documentation"
+  short_description: "Write, review, and maintain software documentation"
+policy:
+  allow_implicit_invocation: true

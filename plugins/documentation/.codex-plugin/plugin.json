@@ -1,0 +1,17 @@
+{
+  "name": "documentation",
+  "version": "0.1.1",
+  "license": "MIT",
+  "description": "Write, review, and maintain software documentation grounded in repository evidence.",
+  "author": {
+    "name": "Aaron Dimac",
+    "url": "https://github.com/AaronDimac"
+  },
+  "repository": "https://github.com/AaronDimac/codex-skills",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Documentation",
+    "shortDescription": "Write, review, and maintain software documentation.",
+    "capabilities": ["Read", "Write"]
+  }
+}

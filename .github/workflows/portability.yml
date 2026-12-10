@@ -1,0 +1,55 @@
+name: macOS and Linux regression
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  powershell:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            architecture: X64
+          - os: macos-15
+            architecture: Arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Bootstrap pinned PowerShell
+        shell: bash
+        run: python3 tests/bootstrap-powershell.py
+      - name: Create case-sensitive test volume
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          hdiutil create -size 128m -fs HFSX -volname USC-CaseSensitive -type SPARSE -o "$RUNNER_TEMP/usc-case"
+          mkdir -p "$RUNNER_TEMP/usc-case-volume"
+          hdiutil attach "$RUNNER_TEMP/usc-case.sparseimage" -mountpoint "$RUNNER_TEMP/usc-case-volume" -nobrowse
+          echo "USC_CASE_SENSITIVE_ROOT=$RUNNER_TEMP/usc-case-volume" >> "$GITHUB_ENV"
+      - name: Configure Linux case-sensitive tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: echo "USC_CASE_SENSITIVE_ROOT=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Run shared regression entrypoint
+        shell: bash
+        env:
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          "$REGRESSION_PWSH" -NoProfile -Command 'if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -cne $env:EXPECTED_ARCHITECTURE) { throw "Unexpected runner architecture" }; & ./tests/run-regression.ps1; exit $LASTEXITCODE'
+      - name: Detach test volume
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -n "$USC_CASE_SENSITIVE_ROOT" ]; then hdiutil detach "$USC_CASE_SENSITIVE_ROOT"; fi

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "platforms": [
+    "windows-x64",
+    "linux-x64",
+    "osx-arm64"
+  ],
+  "minimumPowerShellVersion": "7.6",
+  "projectSetup": {
+    "kind": "unity",
+    "skill": "unity-scene-context",
+    "script": "skills/unity-scene-context/scripts/install-project.ps1",
+    "exporterSource": "skills/unity-scene-context/assets/unity/Editor/AgentContext",
+    "dependencyContract": "skills/unity-scene-context/references/unity-cli-dependency.json"
+  }
+}

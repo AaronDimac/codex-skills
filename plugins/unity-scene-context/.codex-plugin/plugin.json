@@ -1,0 +1,39 @@
+{
+  "name": "unity-scene-context",
+  "version": "4.5.2",
+  "license": "MIT",
+  "description": "Read-only Unity context: portable saved, staged, and historical asset inspection, plus local live Inspector queries (experimental on macOS/Linux).",
+  "author": {
+    "name": "Aaron Dimac",
+    "url": "https://github.com/AaronDimac"
+  },
+  "repository": "https://github.com/AaronDimac/codex-skills",
+  "keywords": [
+    "unity",
+    "editor",
+    "scene",
+    "prefab",
+    "xr"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Unity Scene Context",
+    "shortDescription": "Query and compare Unity assets with bounded semantic output.",
+    "longDescription": "Inspect local Unity Editor context or saved scene, prefab, and text-serialized asset bytes through bounded semantic discovery, diffs, commit facts, and conflict explanations.",
+    "developerName": "Aaron Dimac",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read"
+    ],
+    "defaultPrompt": [
+      "Use $unity-scene-context to inspect local Unity scene wiring.",
+      "Use $unity-scene-context to compare two prefabs without opening YAML.",
+      "Use $unity-scene-context to summarize saved working-tree changes in one scene or prefab.",
+      "Use $unity-scene-context to verify staged changes in one scene or prefab.",
+      "Use $unity-scene-context to compare two complete scene assets.",
+      "Use $unity-scene-context to find a component and inspect its references.",
+      "Use $unity-scene-context to summarize a staged commit candidate.",
+      "Use $unity-scene-context to explain a conflicted Unity asset without resolving it."
+    ]
+  }
+}

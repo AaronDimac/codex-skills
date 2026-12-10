@@ -1,0 +1,59 @@
+{
+  "contractVersion": "8",
+  "requiredVersion": "1.2.0",
+  "probeAfterVersion": "1.0.0-beta.13",
+  "versionPolicy": "tested-or-newer-with-operation-validation",
+  "requiredChannel": "",
+  "officialInstallerUrl": "https://public-cdn.cloud.unity3d.com/hub/prod/cli/install.ps1",
+  "officialInstallerSha256": "96955a848d8c1b308a6d38548e0f6df95e3d3085d59be6edb83a7b64bafd62d4",
+  "requiredCommands": [
+    "vcs diff"
+  ],
+  "testedVersions": [
+    "1.0.0-beta.9",
+    "1.0.0-beta.11",
+    "1.0.0-beta.12",
+    "1.0.0-beta.13",
+    "1.1.0",
+    "1.2.0"
+  ],
+  "optionalCommands": [
+    "commands",
+    "vcs conflicts",
+    "vcs explain",
+    "vcs guid",
+    "vcs summarize",
+    "vcs affected"
+  ],
+  "blockedOperations": [],
+  "pipelineInstallation": {
+    "packageId": "com.unity.pipeline",
+    "minimumEditorVersion": "6000.0",
+    "command": ["pipeline", "install"],
+    "flags": ["--project-path", "--force", "--format", "--non-interactive"],
+    "versionFlags": ["--version", "--package-version"],
+    "defaultTarget": "latest",
+    "recommendedVersion": "1.0.1",
+    "versionPolicy": "reviewed-stable-target",
+    "testedVersions": ["0.8.0-exp.1", "1.0.1"],
+    "retainExistingUnlessReplaced": true,
+    "timeoutMilliseconds": 120000,
+    "maxOutputBytes": 1048576,
+    "automaticRecoveryAllowed": false
+  },
+  "operations": {
+    "diff": { "command": ["vcs", "diff"], "flags": ["--from", "--to", "--format", "--non-interactive"], "response": "explicit-changes-and-object-identities" },
+    "conflicts": { "command": ["vcs", "conflicts"], "flags": ["--format", "--non-interactive"], "response": "explicit-conflict-inventory" },
+    "explain": { "command": ["vcs", "explain"], "flags": ["--format", "--non-interactive"], "response": "path-outcome-findings-and-optional-boolean-eligibility" },
+    "guid": { "command": ["vcs", "guid"], "flags": ["--at", "--format", "--non-interactive"], "response": "guid-items-with-source-scoped-paths" },
+    "summarize": { "command": ["vcs", "summarize"], "flags": ["--since", "--to", "--objects", "--format", "--non-interactive"], "response": "merge-base-with-file-and-object-changes" },
+    "affected": { "command": ["vcs", "affected"], "flags": ["--project-path", "--since", "--format", "--non-interactive"], "response": "project-scoped-lower-bound-and-scan-gaps" },
+    "commands": { "command": ["commands"], "flags": ["--format", "--non-interactive"] },
+    "search": { "command": ["commands"], "flags": ["--grep", "--format", "--non-interactive"] },
+    "status": { "command": ["status"], "flags": ["--project-path", "--format", "--non-interactive"] },
+    "wait": { "command": ["status"], "flags": ["--until-ready", "--timeout", "--project-path", "--port"] },
+    "editorCommands": { "command": ["command"], "flags": ["--project-path", "--detail", "--query", "--limit", "--timeout", "--format", "--non-interactive"] }
+  },
+  "editorCommandAllowlist": ["console_status", "console"],
+  "groupedEditorCommands": { "console_status": "console status", "console": "console get" }
+}

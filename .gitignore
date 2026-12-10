@@ -1,0 +1,20 @@
+# Generated or local-only data
+/AGENTS.md
+/AgentContext/
+*.tmp
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+credentials
+credentials.*
+secrets
+secrets.*
+/tools/installer/**/bin/
+/tools/installer/**/obj/
+/tools/installer/artifacts/
