@@ -144,7 +144,7 @@ pwsh -NoProfile -File ./scripts/uninstall-agent-skill.ps1 `
   -Name unity-scene-context -Provider Codex -Scope User -WhatIf
 ```
 
-Rerun without `-WhatIf` to remove the recorded files. Customized managed files and unknown local additions are preserved by default. `-Force` allows removal of customized recorded files. Missing installation metadata means no managed files are removed. Uninstall also removes the metadata and exclusions recorded as installer-added; keep a copy of the metadata if you need to track preserved customizations afterward.
+Rerun without `-WhatIf` to remove the recorded files. Customized managed files and unknown local additions are preserved by default. `-Force` allows removal of customized recorded files. Missing installation metadata means no managed files are removed. Uninstall removes recorded exclusions only when they also have the installer's marker in the local Git exclude file and no protected content remains. Exclusions for preserved content and unmarked exclusions, including those from older installations, are retained with a warning for manual review. Uninstall removes the metadata; keep a copy if you need to track preserved customizations afterward.
 
 `All` removes only the shared and Claude copies. To remove a Codex marketplace plugin instead, use its plugin name and marketplace name:
 

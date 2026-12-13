@@ -1,0 +1,7 @@
+arm,repetition,input_tokens,cached_input_tokens,output_tokens,duration_ms,tool_calls,tool_output_bytes,exact_answer
+raw,1,129436,120704,1101,27669,4,24340,True
+raw,2,103460,96768,1097,26259,3,19252,True
+original,1,160301,152832,1331,40995,5,23952,True
+original,2,106403,98048,903,23398,3,27085,True
+improved,1,102183,96384,1008,27131,3,21426,True
+improved,2,101780,94848,889,25435,3,16360,True

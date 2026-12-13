@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      checks: read
       id-token: write
       attestations: write
     env:
@@ -29,6 +30,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Require security regressions for this commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $result = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA/check-runs?per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the release commit checks.' }
+          & ./.github/scripts/assert-release-checks.ps1 -ChecksJson ($result -join "`n") -Commit $env:GITHUB_SHA
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'

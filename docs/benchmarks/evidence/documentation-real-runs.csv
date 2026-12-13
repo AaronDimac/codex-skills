@@ -1,0 +1,21 @@
+case,arm,repetition,input_tokens,cached_input_tokens,output_tokens,duration_ms,tool_calls,tool_output_bytes,rubric_pass,consistency_pass
+ci_audit,baseline,1,208172,194304,1620,39889,6,56551,True,not assessed
+ci_audit,candidate,1,163952,153216,1209,30708,5,41982,False,not assessed
+ci_audit,baseline,2,208149,194176,1285,32831,6,58156,True,not assessed
+ci_audit,candidate,2,136929,128256,1425,33346,4,29618,True,not assessed
+menu,baseline,1,402296,373760,3116,78637,9,116642,True,not assessed
+menu,candidate,1,275191,255104,2503,62792,7,81576,True,not assessed
+menu,baseline,2,322469,301568,2655,61139,8,85614,True,not assessed
+menu,candidate,2,573531,541568,3607,85573,12,134665,True,not assessed
+packaging,baseline,1,295582,277760,2797,67301,8,75562,True,not assessed
+packaging,candidate,1,268373,251392,3328,72174,7,67163,True,not assessed
+packaging,baseline,2,307231,268032,2662,59727,8,76850,True,not assessed
+packaging,candidate,2,226028,208128,2729,63356,6,76137,True,not assessed
+scopes,baseline,1,391020,366080,3374,76644,9,106653,True,not assessed
+scopes,candidate,1,453390,424832,3409,77958,10,118324,False,not assessed
+scopes,baseline,2,373332,347392,3160,69278,8,111940,False,not assessed
+scopes,candidate,2,399438,380416,3030,69842,10,79929,True,not assessed
+session,baseline,1,627083,584576,3359,78767,12,173615,True,False
+session,candidate,1,379335,349824,3025,68134,8,115957,True,False
+session,baseline,2,603618,568448,3953,91127,12,148174,True,True
+session,candidate,2,621626,583168,4486,101875,12,149893,True,True

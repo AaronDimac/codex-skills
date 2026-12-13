@@ -15,6 +15,19 @@ credentials
 credentials.*
 secrets
 secrets.*
+
+# Python tooling and test caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+
+# Scratch output from benchmark fixture generators
+/runs/
+/docs/benchmarks/evidence/runs/
+
+# Installer builds and local Visual Studio state
 /tools/installer/**/bin/
 /tools/installer/**/obj/
 /tools/installer/artifacts/

@@ -91,6 +91,23 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 2, guid: abcdefabcdefabcdefabcdefabcdefab, type: 3}
 "@
  WriteAsset 'Assets/Test.unity' $asset
+ $referenceFixture=@'
+--- !u!114 &1
+MonoBehaviour:
+  m_Script: {fileID: 11500000, guid: 0000000000000000e000000000000000, type: 3}
+  target:
+    fileID: 123
+    guid: 00000000000000000000000000000123
+  amount: 1e2
+'@
+ WriteAsset 'Assets/Guid.asset' $referenceFixture
+ $refs=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Guid.asset';QueryJson='{"fieldPaths":["m_Script","target","amount"]}'}
+ $fieldsByName=@{}
+ foreach($field in $refs.groups[0].properties){$fieldsByName[$field.property]=$field.data}
+ Check ($fieldsByName.m_Script.guid -ceq '0000000000000000e000000000000000' -and $fieldsByName.m_Script.resolution -eq 'external') 'Inline exponent-like GUID stays external'
+ Check ($fieldsByName.target.guid -ceq '00000000000000000000000000000123') 'Block GUID retains leading zeroes'
+ Check ($fieldsByName.amount.value -eq 100) 'Ordinary scientific notation still parses numerically'
+ Remove-Item -LiteralPath (Join-Path $root 'Assets/Guid.asset')
  $unborn=Helper 'invoke-unity-change-summary.ps1';Check ($unborn.files.Count -eq 1) 'Unborn untracked discovery'
  git -C $root add .
  $unbornIndex=Helper 'invoke-unity-change-summary.ps1';Check ($unbornIndex.source -eq 'index' -and $unbornIndex.files[0].counts.added -eq 5) 'Unborn index candidate'
@@ -128,6 +145,15 @@ return 128;
   $saved=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Test.unity'}
   Check ($saved.success -and $saved.coverage -eq 'complete') 'Standalone saved inspection survives inaccessible Git'
  } finally { $env:PATH=$oldPath }
+ & (Get-Module unity-serialized-context) {
+  param($project)
+  function Invoke-ContextGit { throw [UnauthorizedAccessException]::new('Pipe denied') }
+  $context=New-SerializedContext $project 'Assets/Test.unity'
+  Check (-not $context.Repo -and (Get-AssetSnapshot $context).Identity.exists) 'Denied Git launch preserves worktree bytes'
+  $denied=$false
+  try { $null=New-SerializedContext $project -RequireGit } catch [UnauthorizedAccessException] { $denied=$true }
+  Check $denied 'Denied Git launch must fail closed for Git sources'
+ } $root
  WriteAsset 'Assets/Test.unity' ($asset.Replace('count: 1','count: 2').Replace('x: 0','x: 0.000001'))
  git -C $root add Assets/Test.unity
  $index=(git -C $root rev-parse ':Assets/Test.unity').Trim()
@@ -287,6 +313,50 @@ MonoBehaviour:
   $linkedData=(& (Join-Path $helpers 'invoke-unity-vcs-diff.ps1') -UnityProjectRoot $linkedProject -AssetPath Assets/Nested.prefab -UnityCliPath $cliPath)|ConvertFrom-Json
   Check ($linkedData.success -and $linkedData.totalChanges -eq 0) 'Linked worktree exact snapshots'
  }finally{git -C $root worktree remove --force $linked}
+ $hierarchy=@'
+--- !u!1 &1
+GameObject:
+  m_Name: Stage
+  m_IsActive: 0
+--- !u!4 &2
+Transform:
+  m_GameObject: {fileID: 1}
+  m_Father: {fileID: 0}
+--- !u!1 &9
+GameObject:
+  m_Name: 'Lamp'
+--- !u!224 &-8
+RectTransform:
+  m_GameObject: {fileID: 9}
+  m_Father: {fileID: 2}
+  m_LocalPosition: {x: 0, y: 2, z: -0.1250}
+--- !u!1 &7
+GameObject:
+  m_Name: Lamp
+--- !u!1 &5 stripped
+GameObject:
+  m_Name: Lamp
+--- !u!1 &12
+GameObject:
+  m_Name: '2026-12-13T09:30:00Z'
+'@
+ WriteAsset 'Assets/Names.prefab' $hierarchy
+ $timestamp=Helper 'invoke-unity-asset-context.ps1' @{AssetPath='Assets/Names.prefab';QueryJson='{"objectNames":["2026-12-13T09:30:00Z"]}'}
+ Check ($timestamp.totalMatches -eq 1 -and $timestamp.matches[0].fileID -ceq '12') 'ISO timestamp names remain exact strings'
+ $names=@{AssetPath='Assets/Names.prefab';QueryJson='{"objectNames":["Lamp","Stage","Lamp","Missing"]}'}
+ $found=Helper 'invoke-unity-asset-context.ps1' $names
+ Check ($found.coverage -eq 'complete' -and ($found.matches.fileID -join ',') -ceq '1,9,7') 'Exact names preserve duplicates and skip stripped records'
+ Check ($found.matches[0].active -ceq '0' -and $found.matches[0].parentTransformFileID -ceq '0') 'Inactive root'
+ Check ($found.matches[1].parent.name -ceq 'Stage' -and $found.matches[1].transformFileID -ceq '-8' -and $found.matches[1].localPosition.z -ceq '-0.1250') 'Parent and exact RectTransform position'
+ Check ($null -eq $found.matches[2].parentTransformFileID) 'Missing Transform is not a root'
+ $few=Helper 'invoke-unity-asset-context.ps1' ($names+@{MaxGroups=1})
+ Check ($few.coverage -eq 'partial' -and $few.omissions.matches -eq 2 -and $few.totalMatches -eq 3) 'Count before applying match limits'
+ $none=Helper 'invoke-unity-asset-context.ps1' @{AssetPath=$names.AssetPath;QueryJson='{"objectNames":["lamp"]}'}
+ Check ($none.totalMatches -eq 0 -and $none.coverage -eq 'complete') 'Case sensitive name selection'
+ foreach($invalid in @('{"objectNames":[]}','{"objectNames":"Lamp"}','{"objectNames":[null]}','{"objectNames":["Lamp"],"callback":{}}')){
+  $failure=& (Join-Path $helpers 'invoke-unity-asset-context.ps1') -UnityProjectRoot $root -AssetPath $names.AssetPath -QueryJson $invalid | ConvertFrom-Json
+  Check (-not $failure.success) 'Reject malformed name selectors'
+ }
  # Execute the published callback trace against distracting outgoing calls and shifted listeners.
  $narrationCall=@'
       - m_Target: {fileID: 303}

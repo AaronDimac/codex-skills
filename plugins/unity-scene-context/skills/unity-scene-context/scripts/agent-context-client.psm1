@@ -76,6 +76,14 @@ function Read-AgentContextJsonFile {
     Read-AgentContextJsonObject -Json (Get-Content -Raw -LiteralPath $Path) -Name $Name
 }
 
+function Assert-AgentContextFieldSelection {
+    param($Query)
+    # An invalid projection can fail before the exporter echoes the request ID.
+    if ($Query.fieldPaths.Count -gt 0 -and -not $Query.include.Count) {
+        Throw-AgentContextClientError -Category 'invalid_field_paths' -Message 'fieldPaths requires serializedFields, references, or all in include. Use componentTypes separately from fieldPaths.'
+    }
+}
+
 function Resolve-AgentContextProjectRoot {
     param(
         [string]$UnityProjectRoot,
@@ -86,14 +94,12 @@ function Resolve-AgentContextProjectRoot {
     if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) {
         Throw-AgentContextClientError -Category 'client_missing' -Message ("Unity root resolver is missing: {0}" -f $resolver)
     }
-    $arguments = @('-StartPath', $StartPath)
-    if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $arguments = @('-UnityProjectRoot', $UnityProjectRoot) + $arguments }
-    if ($AllowLegacyProjectRoot) { $arguments += '-AllowLegacyProjectRoot' }
-    $output = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $resolver @arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        Throw-AgentContextClientError -Category 'invalid_project_root' -Message (($output | Out-String).Trim())
+    # Restricted Windows shells may deny the pipe used to launch a second pwsh.
+    try {
+        $root = & $resolver -StartPath $StartPath -UnityProjectRoot $UnityProjectRoot -AllowLegacyProjectRoot:$AllowLegacyProjectRoot
+    } catch {
+        Throw-AgentContextClientError -Category 'invalid_project_root' -Message $_.Exception.Message
     }
-    $root = [string]($output | Select-Object -Last 1)
     if ([string]::IsNullOrWhiteSpace($root)) { Throw-AgentContextClientError -Category 'invalid_project_root' -Message 'Unity project root resolution returned no path.' }
     ConvertTo-AgentContextNormalizedPath $root
 }
@@ -431,6 +437,7 @@ Export-ModuleMember -Function @(
     'Read-AgentContextJsonObject',
     'Read-AgentContextJsonFile',
     'Resolve-AgentContextProjectRoot',
+    'Assert-AgentContextFieldSelection',
     'Get-AgentContextDirectories',
     'Assert-AgentContextExporterReady',
     'Assert-AgentContextResponseIdentity',

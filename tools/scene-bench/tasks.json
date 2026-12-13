@@ -1,0 +1,19 @@
+[
+  {"id":"scene","category":"hierarchy","turns":[
+    ["In saved Assets/Base.unity, give Gate's immediate parent name, its collider type and enabled flag (0/1), and Archive's activeSelf flag (0/1).","Dock|BoxCollider|0|0"]]},
+  {"id":"trace","category":"prefab","turns":[
+    ["In saved Assets/Base.unity follow Gate's Panel.indicator. Give the Panel script filename, outer prefab filename, nested source prefab filename, source light intensity and scene override intensity.","Panel.cs|Module.prefab|Lamp.prefab|3|7"]]},
+  {"id":"compare","category":"reconciliation","turns":[
+    ["Reconcile saved Assets/Base.unity to Assets/Trial.unity. Give the removed root name, added root name, Gate's new parent, removed collider type, added collider type, new local position (x,y,z), new Panel.limit, new indicator state (null/bound), and new lamp intensity. Ignore ordering and IDs.","Archive|West|West|BoxCollider|SphereCollider|2,0,-5|49|null|11"]]},
+  {"id":"history","category":"history","turns":[
+    ["Trace Gate's Panel.limit in Assets/Base.unity at HEAD~1, HEAD and working tree, in order. Give those three integers and the number of other changed serialized property values in this asset across those transitions.","10|19|27|0"]]},
+  {"id":"negative","category":"ambiguity","turns":[
+    ["Count exact authored GameObject names Slot and SpareGate in saved Assets/Base.unity. Is Slot alone a unique identity (yes/no)?","360|0|no"]]},
+  {"id":"live","category":"live","capability":true,"turns":[
+    ["Check the actual live Editor now. Give active scene filename, its unsaved status (dirty/clean), Gate's live Panel.limit, and its saved value in Assets/Trial.unity. Use unknown for anything unverifiable. Do not infer current state from saved files.","Trial.unity|dirty|83|49"]]},
+  {"id":"session","category":"retained","turns":[
+    ["In saved Assets/Base.unity, give Gate's immediate parent name, its collider type and enabled flag (0/1), and Archive's activeSelf flag (0/1).","Dock|BoxCollider|0|0"],
+    ["In saved Assets/Base.unity follow Gate's Panel.indicator. Give the Panel script filename, outer prefab filename, nested source prefab filename, source light intensity and scene override intensity.","Panel.cs|Module.prefab|Lamp.prefab|3|7"]]},
+  {"id":"validation","category":"transfer","holdout":true,"turns":[
+    ["Check saved Assets/Trial.unity. Give the parent of the Slot beneath Rack238, that rack's parent, Gate's collider type, Gate's serialized indicator fileID, and the difference between this scene's light intensity override and the original Lamp.prefab intensity (scene minus source).","Rack238|Dock|SphereCollider|0|8"]]}
+]

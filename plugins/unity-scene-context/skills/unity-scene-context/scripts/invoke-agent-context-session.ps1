@@ -86,6 +86,7 @@ function ConvertTo-SessionEnvelope {
     if ([string]::IsNullOrWhiteSpace($operation)) { throw (New-AgentContextClientException -Category 'missing_operation' -Message 'Each session query entry requires operation.') }
     $query = Read-SessionValue -Entry $Entry -InlineNames @('query') -FileNames @('queryFile', 'queryPath', 'queryJsonPath') -Name 'query'
     if ($null -eq $query) { $query = [pscustomobject]@{} }
+    Assert-AgentContextFieldSelection $query
     $targetFile = Get-SessionProperty -Object $Entry -Names @('targetFile', 'targetPath', 'targetJsonPath')
     $targetInline = Get-SessionProperty -Object $Entry -Names @('target')
     if ($targetFile -and $null -ne $targetInline) { throw 'target and its file form are mutually exclusive.' }

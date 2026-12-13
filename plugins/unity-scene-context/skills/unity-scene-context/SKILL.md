@@ -15,20 +15,26 @@ For current questions, start with the local Editor. Get compact evidence for a n
 & "<skill>/scripts/invoke-unity-live-evidence.ps1" -UnityProjectRoot "<root>" -AssetPath "Assets/Example.prefab" -ObjectName "Start Button" -View Callback
 ```
 
-Use `-View PrefabSource` for the immediate source path and its GUID. For a nested source, repeat on the returned prefab. Callback results include global IDs, event, method, mode, and the target indexed path. Add `-LocalFileIds` when asked for fileIDs. A null fileID means the ID could not be verified in the queried container. The helper checks Editor freshness itself.
+For current local coordinates use **`-View Transform`** with the scene path. Compare its rounded display values against the saved `objectNames` query below. Check indexed paths and duplicates before pairing. Use `-View PrefabSource` for the immediate source path and GUID. Repeat on the returned prefab for a nested source. Callback results include IDs, event, method, mode, target path and receiver script when resolved. Methods may be inherited. Add `-LocalFileIds` for fileIDs. Missing IDs or scripts are unknown. The helper checks Editor freshness.
 
-For other projections, call `scripts/invoke-agent-context.ps1` with `-UnityProjectRoot` and `-Operation prefabDetails -QueryJson '{"assetPath":"Assets/Example.prefab","objectName":"Receiver","include":["components"]}'`. Use `objectDetails` with `scenePath` for scene objects and `indexedPath` if known. Read only the returned `outputPaths`. See the [Editor workflow](references/live-editor-workflow.md) for broader queries and readiness recovery.
+For live values, run `scripts/invoke-agent-context.ps1 -UnityProjectRoot "<root>" -Operation objectDetails -QueryJson '{"scenePath":"Assets/Main.unity","objectName":"Player","componentTypes":["Health"],"include":["serializedFields"],"fieldPaths":["speed"]}'`. Use the serialized path without a component prefix. Select `references` for object links. For prefabs use `prefabDetails` and `assetPath`. Read only returned `outputPaths`. Use `editorStatus` for loaded scenes and dirty flags. See the [Editor workflow](references/live-editor-workflow.md) for discovery and recovery.
 
 ## Saved workflows
 
-Use saved inspection when the Editor is unavailable or unresponsive, or when the question explicitly selects authored working-tree bytes, the Git index, or a historical revision.
+For simple authored names or counts, search anchored fields in the requested file. For two closely related files, try a bounded `git diff --no-index` first (exit 1 means differences). Check object IDs, parents and references before inferring a match. Avoid broad searches for common fields. Saved files cannot establish unsaved state.
 
-Start with `scripts/invoke-unity-asset-context.ps1 -UnityProjectRoot "<root>" -AssetPath "<asset>"`. The default reads the working tree. Pass `-Source Index` for staged bytes or `-Source Revision -Revision <ref>` for history. Use absolute project roots and project-relative asset paths.
+For parents, duplicate names, Transform IDs or saved positions, batch exact names in one call. Compare saved coordinates with live evidence separately.
 
-- **UnityEvent callbacks:** pass `-QueryJson '{"callback":{"ownerName":"Start Button"}}'`. If known, pass the exact `sourceFileID` or add a `method` filter. Follow the returned listener target and owner in the same snapshot. Report ambiguity when multiple matches fit.
+```powershell
+& "<skill>/scripts/invoke-unity-asset-context.ps1" -UnityProjectRoot (Get-Location).Path -AssetPath "Assets/Main.unity" -QueryJson '{"objectNames":["Player","Camera"]}'
+```
+
+Each match identifies a non-stripped GameObject. Check coverage before counting. A missing parent is unknown unless parentTransformFileID is "0". Use the project root and project-relative paths. Replace the query for other inspections. Avoid an unfiltered first page. Default is working tree. Use `-Source Index` for staged bytes or `-Source Revision -Revision <ref>` for history.
+
+- **UnityEvent callbacks:** pass `-QueryJson '{"callback":{"ownerName":"Start Button"}}'`. If known, pass the exact `sourceFileID` or add a `method` filter. Results include static arguments when serialized; check their state before interpreting them. Follow the returned listener target and owner in the same snapshot. Report ambiguity when multiple matches fit.
 - **Prefab sources:** pass `-QueryJson '{"prefabSources":{}}' -ResolveReferences`. Use `instanceFileID` or `guid` to narrow the edges. Keep the instance and source-reference fileIDs distinct. For a nested source, query the resolved prefab at the same snapshot and reuse verified edges when asked for the chain.
-- **Other inspection:** request only needed fileIDs, field paths, or projections. Use `-ResolveReferences` only when an external asset path matters. Keep GUIDs and fileIDs as evidence.
-- **Changes:** use `scripts/invoke-unity-vcs-diff.ps1` for exact asset differences and `scripts/invoke-unity-change-summary.ps1` for an inventory. Auto summary selects project-scoped staged changes when present. Use explicit historical refs for branch review and the returned merge base for follow-up diffs. Static impact is a lower bound and only applies to supported comparisons.
+- **Other inspection:** select known fileIDs with `-QueryJson '{"identities":["123"],"fieldPaths":["m_Enabled"]}'`. Saved queries do not accept live `objectDetails` selectors. Use `-ResolveReferences` only when an external asset path matters.
+- **Changes:** for a small change use `git diff -U0 HEAD -- <asset>` or two revisions. For each changed line verify the closest preceding `--- !u!class &fileID` header in that side's full file. Hunk labels and nearby references can misidentify the component. For structured differences use `scripts/invoke-unity-vcs-diff.ps1` (default HEAD to worktree, or `-Source Revision -FromRef <old> -ToRef <new>`). If child process pipes are denied, use direct Git. For an inventory use `scripts/invoke-unity-change-summary.ps1`. Static impact is a lower bound.
 - **Conflicts:** use `scripts/invoke-unity-conflict-context.ps1` to compare Git stages. Context gathering leaves conflicts and Git configuration untouched.
 
 Narrow queries before raising budgets. Missing or incomplete evidence can’t establish absence. If a helper can’t answer, read only the relevant record in the selected file or Git blob. Search by the exact callback method or GameObject name, or use anchored `m_SourcePrefab` or an exact GUID with capped results. Keep context to the matching record and verify its identity. [Saved query syntax, provenance, and limits](references/serialized-analysis-contract.md)

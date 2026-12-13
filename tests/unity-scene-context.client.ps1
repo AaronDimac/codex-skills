@@ -158,6 +158,17 @@ try {
     Assert-True ($targetRequest.request.query.objectName -eq 'XR - ALUMAPRO' -and $targetRequest.request.query.scenePath -eq 'Assets/Fixture.unity') 'TargetJsonPath must merge copied identity fields into the query'
 
     Import-Module (Join-Path (Split-Path $client -Parent) 'agent-context-client.psm1') -Force
+    $resolved = Resolve-AgentContextProjectRoot -StartPath (Join-Path $projectRoot 'Assets')
+    Assert-Equal $projectRoot $resolved 'Client resolves a project from a nested start path'
+    $invalidRoot = $false
+    try { Resolve-AgentContextProjectRoot -StartPath $testRoot -UnityProjectRoot $testRoot }
+    catch { $invalidRoot = $_.Exception.Message -match 'not a Unity project' }
+    Assert-True $invalidRoot 'Explicit invalid roots must not fall back to discovery'
+    $invalidFields = $false
+    try { & $client -UnityProjectRoot $projectRoot -Operation objectDetails -QueryJson '{"fieldPaths":["count"]}' }
+    catch { $invalidFields = $_.Exception.Data['category'] -eq 'invalid_field_paths' }
+    Assert-True $invalidFields 'Missing projection fails locally before submitting an unidentifiable request'
+    Assert-AgentContextFieldSelection ([pscustomobject]@{fieldPaths=@('count');include=@('components.serializedFields')})
     $identityReady = [pscustomobject]@{ editorSessionId='live-session'; editorProcessId=$PID }
     $identityResponse = Get-Content -Raw -LiteralPath $liveResult.responsePath | ConvertFrom-Json
     foreach ($field in @('schemaVersion','projectPath','editorSessionId','editorProcessId','requestId')) {

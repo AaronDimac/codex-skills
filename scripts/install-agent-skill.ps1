@@ -78,12 +78,8 @@ function Get-WorkspaceExclude([string]$Workspace) {
         return $null
     }
     $gitRoot = FullPath ([string]$top.Trim())
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try { $resolved = ([string](& git -C $Workspace rev-parse --git-path info/exclude 2>$null)).Trim(); $resolvedExitCode = $LASTEXITCODE }
-    finally { $ErrorActionPreference = $previousErrorActionPreference }
-    if ($resolvedExitCode -ne 0 -or -not $resolved) { throw 'Git detected a worktree but could not resolve its local exclude file.' }
-    $excludePath = if ([IO.Path]::IsPathRooted($resolved)) { FullPath $resolved } else { FullPath (Join-Path $Workspace $resolved) }
+    $excludePath = Get-AgentGitExclude $Workspace
+    if (-not $excludePath) { throw 'Git detected a worktree but could not resolve its local exclude file.' }
     [pscustomobject]@{ GitRoot=$gitRoot; ExcludePath=$excludePath }
 }
 function Get-SourceFiles([string]$Root) { @(Get-ChildItem -LiteralPath $Root -File -Recurse | Sort-Object FullName) }
@@ -172,7 +168,7 @@ function Install-Skill([string]$Source,[string]$Destination,$Package,$WorkspaceE
             if ($PSCmdlet.ShouldProcess($excludePath,"Add local exclusion $excludeEntry")) {
                 $excludeParent = Split-Path -Parent $excludePath
                 if ($excludeParent -and -not (Test-Path -LiteralPath $excludeParent -PathType Container)) { New-Item -ItemType Directory -Path $excludeParent -Force | Out-Null }
-                Add-Content -LiteralPath $excludePath -Value $excludeEntry
+                Add-AgentGitExclusion $excludePath $excludeEntry
                 $addedExcludeEntries += $excludeEntry
             }
         }
@@ -246,7 +242,17 @@ if($SetupProject){
 }
 # External CLI installation follows all skill and project customization checks.
 if($script:unityCliState -and (-not $script:unityCliState.Compatible -or ($ReplaceUnityCli -and $script:unityCliState.DetectedVersion -ne $script:unityCliState.Contract.requiredVersion))){$script:unityCliState=Install-RequiredUnityCli $script:unityCliState $package}
-foreach($d in $destinations.Keys){Install-Skill $package.Source $d $package $workspaceExclude;Write-Host ("Installed {0} for {1} at {2}" -f $Name,($destinations[$d]-join ', '),$d)}
+foreach ($destination in $destinations.Keys) {
+    Install-Skill $package.Source $destination $package $workspaceExclude
+    # The wizard reads redirected progress as UTF-8. Preserve the host encoding for callers.
+    $encoding = [Console]::OutputEncoding
+    try {
+        if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+        Write-Host ("Installed {0} for {1} at {2}" -f $Name, ($destinations[$destination] -join ', '), $destination)
+    } finally {
+        if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = $encoding }
+    }
+}
 if($SetupProject -and -not $WhatIfPreference){
     $action = 'Install Unity Scene Context exporter'
     if ($InstallUnityPipeline) { $action += ' with optional Pipeline setup. Unity CLI may install or update the unity-pipeline skill in agent clients if it lacks the --no-skill option.' }

@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$UnityProjectRoot,
     [Parameter(Mandatory)][ValidatePattern('^Assets/.+\.(unity|prefab)$')][string]$AssetPath,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$ObjectName,
-    [Parameter(Mandatory)][ValidateSet('Callback','PrefabSource')][string]$View,
+    [Parameter(Mandatory)][ValidateSet('Callback','PrefabSource','Transform')][string]$View,
     [switch]$LocalFileIds,
     [string]$StatusToken,
     [string]$UnityCliPath
@@ -28,6 +28,7 @@ $arguments=@{UnityProjectRoot=$UnityProjectRoot}
 if ($UnityCliPath) { $arguments.UnityCliPath=$UnityCliPath }
 $query=@{objectName=$ObjectName;include=@('hierarchy')}
 if ($View -eq 'Callback') { $query.include=@('events:summary') }
+if ($View -eq 'Transform') { $query.include=@('transform') }
 $operation='objectDetails'
 if ($AssetPath.EndsWith('.prefab',[StringComparison]::OrdinalIgnoreCase)) {
     $operation='prefabDetails'
@@ -76,6 +77,7 @@ if ($View -eq 'Callback') {
                 targetComponentOrdinal=$listener.targetComponentOrdinal
                 targetGlobalObjectId=$listener.targetGlobalObjectId
                 targetAssetPath=$listener.targetAssetPath
+                targetScriptPath=$listener.targetScriptPath
                 targetPathAmbiguous=$listener.targetPathAmbiguous
                 method=$listener.method
                 mode=$listener.mode
@@ -88,6 +90,12 @@ if ($View -eq 'Callback') {
             $callback
         }
     })
+} elseif ($View -eq 'Transform') {
+    $projections=@(foreach ($component in $object.components) {
+        if ($component.projection.kind -cin 'transform','rectTransform') { $component.projection }
+    })
+    if ($projections.Count -ne 1) { throw 'Expected one live Transform projection.' }
+    $evidence.transformDisplay=$projections[0].values
 } else {
     $evidence.prefabSource=if ($asset) { [ordered]@{assetPath=$asset.assetPath;guid=$asset.guid;provenance=$assetResponse.provenance} }
 }

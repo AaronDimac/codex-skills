@@ -5,11 +5,44 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:AgentSkills.Installer"
         mc:Ignorable="d" Title="Agent Skills Installer"
-        Width="960" Height="800" MinWidth="720" MinHeight="560"
-        d:DesignWidth="960" d:DesignHeight="800"
+        Width="1000" Height="800" MinWidth="640" MinHeight="500"
+        d:DesignWidth="1000" d:DesignHeight="800"
         Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
         FontFamily="{StaticResource WizardFont}" FontSize="{StaticResource BodySize}" Closing="WindowClosing" PreviewKeyDown="WindowKeyDown">
-  <DockPanel Margin="{StaticResource WindowInset}">
+  <Window.Resources>
+    <!-- Keep wrapping local so a runtime Fluent theme switch cannot replace it. -->
+    <Style TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <DataTemplate x:Key="ComponentRow">
+      <Border Padding="0,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <StackPanel>
+          <DockPanel>
+            <TextBlock Text="{Binding Action}" FontWeight="SemiBold" DockPanel.Dock="Right" Margin="12,0,0,0"/>
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          </DockPanel>
+          <DockPanel x:Name="DestinationRow" Margin="0,6,0,0">
+            <Button x:Name="CopyDestination" DockPanel.Dock="Right" Content="Copy path" MinWidth="88" Tag="{Binding Destination}" Click="CopyPath"
+                    VerticalAlignment="Top" Margin="8,0,0,0" AutomationProperties.Name="{Binding Name, StringFormat='Copy {0} destination'}"/>
+            <TextBox Text="{Binding Destination, Mode=OneWay}" Style="{StaticResource ReadOnlyPath}" AutomationProperties.Name="Destination"/>
+          </DockPanel>
+          <TextBlock x:Name="ComponentDetails" TextWrapping="Wrap" Text="{Binding Details}" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+        </StackPanel>
+      </Border>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding HasDestinationPath}" Value="False">
+          <Setter TargetName="CopyDestination" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Destination}" Value="{x:Null}">
+          <Setter TargetName="DestinationRow" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Details}" Value="">
+          <Setter TargetName="ComponentDetails" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+  </Window.Resources>
+  <DockPanel MaxWidth="1200" Margin="{StaticResource WindowInset}">
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -52,7 +85,7 @@
         </StackPanel>
         <TextBlock Text="Set up agent skills" FontSize="{StaticResource TitleSize}" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1"/>
       </DockPanel>
-      <TextBlock x:Name="Status" Text="Checking setup…" d:Text="Choose which skills to install or update." Margin="0,8,0,0"
+      <TextBlock x:Name="Status" TextWrapping="Wrap" Text="Checking setup…" d:Text="Choose which skills to install or update." Margin="0,8,0,0"
                  AutomationProperties.LiveSetting="Polite"/>
       <ProgressBar x:Name="Progress" Height="4" Margin="0,10,0,0" Visibility="Collapsed" IsIndeterminate="True"
                    AutomationProperties.Name="Current operation progress"/>
@@ -60,11 +93,7 @@
     <Border DockPanel.Dock="Bottom" Margin="{StaticResource SectionGap}" Padding="0,8,0,0"
             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
       <DockPanel>
-        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-          <Button Content="_Data folder" Click="OpenData" MinHeight="36" Margin="0,4,8,4"/>
-          <Button Content="App updates" Click="AppUpdates" MinHeight="36" Margin="0,4,8,4"/>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
           <Button x:Name="CancelButton" Content="_Stop after current operation" Click="Cancel" Visibility="Collapsed" MinHeight="36" Margin="8,4,0,4"/>
           <Button x:Name="BackButton" Content="_Back" Click="Back" MinHeight="36" Margin="8,4,0,4"/>
           <Button x:Name="CloseResultsButton" Content="Close" Click="CloseResults" Visibility="Collapsed" MinHeight="36" Margin="8,4,0,4"/>
@@ -72,6 +101,10 @@
                   Foreground="{Binding Background, RelativeSource={RelativeSource Self}, Converter={StaticResource AccentTextBrush}}"
                   Style="{DynamicResource AccentButtonStyle}"/>
         </StackPanel>
+        <WrapPanel>
+          <Button Content="_Data folder" Click="OpenData" MinHeight="36" Margin="0,4,8,4"/>
+          <Button Content="App updates" Click="AppUpdates" MinHeight="36" Margin="0,4,8,4"/>
+        </WrapPanel>
       </DockPanel>
     </Border>
     <TabControl x:Name="Steps" SelectedIndex="0" d:SelectedIndex="0" SelectionChanged="StepChanged" BorderThickness="0">
@@ -81,16 +114,20 @@
         </ControlTemplate>
       </TabControl.Template>
       <TabItem Header="Setup">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="SetupScroll" SizeChanged="SetupScrollChanged" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="ScrollPage">
           <StackPanel Margin="0,0,6,0">
             <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="16"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="ColumnGap" Width="16"/>
+                <ColumnDefinition x:Name="OptionsColumn" Width="*"/>
               </Grid.ColumnDefinitions>
               <StackPanel>
-                <Border Style="{StaticResource SectionCard}">
+                <Border Style="{StaticResource SectionCard}" VerticalAlignment="Top">
                   <StackPanel>
                     <Label Content="_Find skills" Target="{Binding ElementName=SkillSearch}" Style="{StaticResource SectionLabel}"/>
                     <TextBlock x:Name="SkillError" Style="{StaticResource SetupError}"/>
@@ -103,47 +140,71 @@
                       <CheckBox x:Name="SelectedOnly" DockPanel.Dock="Right" Content="Selected only" Checked="SkillSearchChanged" Unchecked="SkillSearchChanged"/>
                       <TextBlock x:Name="SkillResults" d:Text="2 shown · 1 selected" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     </DockPanel>
-                    <ScrollViewer MaxHeight="228" VerticalScrollBarVisibility="Auto">
-                      <ItemsControl x:Name="Skills">
-                        <d:ItemsControl.ItemsSource>
-                          <x:Array Type="{x:Type local:SkillChoice}">
-                            <local:SkillChoice Name="documentation" Title="Documentation" Version="0.1.1"
-                                               Description="Write and review software documentation grounded in the repository."/>
-                            <local:SkillChoice Name="unity-scene-context" Title="Unity Scene Context" Version="4.5.3"
-                                               Description="Inspect Unity projects and live Editor context." Selected="True"
-                                               Installed="Installed for this user: Codex"/>
-                          </x:Array>
-                        </d:ItemsControl.ItemsSource>
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate>
-                            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Padding="0,8,8,8">
-                              <CheckBox HorizontalContentAlignment="Stretch" Margin="0"
-                                        IsChecked="{Binding Selected, NotifyOnSourceUpdated=True}" SourceUpdated="SkillSelectionChanged"
-                                        AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding AccessibleDetails}">
-                                <StackPanel>
-                                  <TextBlock TextWrapping="Wrap"><Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="{Binding Identity, Mode=OneWay}" FontSize="{StaticResource CaptionSize}"/></TextBlock>
-                                  <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
-                                  <TextBlock Text="{Binding Installed}" TextWrapping="Wrap" FontSize="{StaticResource CaptionSize}">
-                                    <TextBlock.Style>
-                                      <Style TargetType="TextBlock">
-                                        <Style.Triggers>
-                                          <DataTrigger Binding="{Binding Installed}" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                          </DataTrigger>
-                                        </Style.Triggers>
-                                      </Style>
-                                    </TextBlock.Style>
-                                  </TextBlock>
-                                </StackPanel>
-                              </CheckBox>
-                            </Border>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </ScrollViewer>
+                    <ItemsControl x:Name="Skills">
+                      <d:ItemsControl.ItemsSource>
+                        <x:Array Type="{x:Type local:SkillChoice}">
+                          <local:SkillChoice Name="documentation" Title="Documentation" Version="0.1.2"
+                                             Description="Write and review software documentation grounded in the repository."/>
+                          <local:SkillChoice Name="unity-scene-context" Title="Unity Scene Context" Version="4.5.3"
+                                             Description="Inspect Unity projects and live Editor context." Selected="True"
+                                             Installed="Installed for this user: Codex"/>
+                        </x:Array>
+                      </d:ItemsControl.ItemsSource>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" Padding="0,8,8,8">
+                            <CheckBox HorizontalContentAlignment="Stretch" Margin="0"
+                                      IsChecked="{Binding Selected, NotifyOnSourceUpdated=True}" SourceUpdated="SkillSelectionChanged"
+                                      AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding AccessibleDetails}">
+                              <StackPanel>
+                                <TextBlock TextWrapping="Wrap"><Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="{Binding Identity, Mode=OneWay}" FontSize="{StaticResource CaptionSize}"/></TextBlock>
+                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Installed}" TextWrapping="Wrap" FontSize="{StaticResource CaptionSize}">
+                                  <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                      <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Installed}" Value="{x:Null}">
+                                          <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                      </Style.Triggers>
+                                    </Style>
+                                  </TextBlock.Style>
+                                </TextBlock>
+                              </StackPanel>
+                            </CheckBox>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                   </StackPanel>
                 </Border>
-                <Border Style="{StaticResource SectionCard}" Margin="{StaticResource SectionGap}">
+                <Border Style="{StaticResource SectionCard}" Margin="{StaticResource SectionGap}"
+                        Visibility="{Binding Visibility, ElementName=UnitySettings}">
+                  <StackPanel x:Name="UnitySettings">
+                    <Label Content="Unity Scene Context _setup" Target="{Binding ElementName=SetupMode}" Style="{StaticResource SectionLabel}"/>
+                    <ComboBox x:Name="SetupMode" SelectedIndex="0" SelectionChanged="SetupChanged" AutomationProperties.Name="Setup mode"><ComboBoxItem Content="Recommended Setup"/><ComboBoxItem Content="Advanced Setup"/></ComboBox>
+                    <TextBlock x:Name="RecommendedSummary" TextWrapping="Wrap" Text="Includes live inspection, Unity CLI and Unity Pipeline. Review versions and approve replacements before installation." Margin="0,8"/>
+                    <Button x:Name="CoreSetupButton" Visibility="Collapsed" Click="UseCoreSetup" HorizontalAlignment="Left"><TextBlock Text="Use core setup for an older Unity project"/></Button>
+                    <StackPanel x:Name="AdvancedSettings" Visibility="Collapsed" Margin="0,8,0,0">
+                      <TextBlock Text="Turn off live inspection for saved-assets-only setup. Turning off an option keeps any existing installation." Margin="0,0,0,8"/>
+                      <CheckBox x:Name="LiveInspection" IsChecked="True" Checked="SetupChanged" Unchecked="SetupChanged"><TextBlock Text="Live inspection (project exporter)"/></CheckBox>
+                      <CheckBox x:Name="InstallCli" IsChecked="True" Checked="SetupChanged" Unchecked="SetupChanged"><TextBlock Text="Unity CLI diagnostics and recovery"/></CheckBox>
+                      <TextBlock x:Name="CliRequirement" Text="Requires live inspection." Margin="24,0,0,4" Visibility="Collapsed"/>
+                      <CheckBox x:Name="InstallPipeline" IsChecked="True"><TextBlock Text="Unity Pipeline integration (Unity 6+)"/></CheckBox>
+                      <TextBlock x:Name="PipelineRequirement" Text="Requires Unity CLI diagnostics." Margin="24,0,0,4" Visibility="Collapsed"/>
+                      <Expander x:Name="CliRecovery" Header="Unity CLI recovery" Margin="0,8,0,0"><StackPanel Margin="12">
+                        <TextBlock Text="Use a CLI at the supported version if automatic detection fails or finds multiple copies."/>
+                        <Label Content="Existing Unity CLI _executable" Target="{Binding ElementName=CliPath}"/>
+                        <DockPanel><Button Content="Locate CLI…" VerticalAlignment="Top" DockPanel.Dock="Right" Click="SelectCli" Margin="8,0,0,0"/><TextBox x:Name="CliPath" TextWrapping="Wrap" TextChanged="CliRepairTargetChanged"/></DockPanel>
+                        <TextBlock x:Name="CliError" Style="{StaticResource SetupError}"/>
+                        <CheckBox x:Name="RepairCli" Visibility="Collapsed"><TextBlock Text="Repair the identified user-global CLI with the reviewed version"/></CheckBox>
+                      </StackPanel></Expander>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <StackPanel x:Name="ProjectOptions" Grid.Column="2">
+                <Border Style="{StaticResource SectionCard}">
                   <StackPanel>
                     <TextBlock Text="Client applications" Style="{StaticResource SectionTitle}"/>
                     <TextBlock x:Name="ClientError" Style="{StaticResource SetupError}"/>
@@ -154,7 +215,7 @@
                     </WrapPanel>
                     <Label Content="Installation _scope" Target="{Binding ElementName=Scope}"/>
                     <ComboBox x:Name="Scope" SelectedIndex="0" SelectionChanged="ScopeChanged" AutomationProperties.Name="Installation scope"><ComboBoxItem Content="User — across projects"/><ComboBoxItem Content="Workspace — this repository"/></ComboBox>
-                    <TextBlock Text="This scope applies to every selected skill and client." Margin="0,8,0,0"/>
+                    <TextBlock Text="Applies to all selected skills and clients." Margin="0,8,0,0"/>
                     <StackPanel x:Name="CodexInstallation" Margin="0,8,0,0" Visibility="Collapsed" d:Visibility="Visible">
                       <StackPanel x:Name="CodexUserRoute">
                         <Label Content="Codex installation _route" Target="{Binding ElementName=CodexRoute}"/>
@@ -169,20 +230,26 @@
                     </StackPanel>
                   </StackPanel>
                 </Border>
-              </StackPanel>
-              <StackPanel Grid.Column="2">
-                <Border x:Name="ProjectLocation" Style="{StaticResource SectionCard}" Visibility="Collapsed" d:Visibility="Visible">
+                <Border x:Name="ProjectLocation" Margin="{StaticResource SectionGap}" Style="{StaticResource SectionCard}" Visibility="Collapsed" d:Visibility="Visible">
                   <StackPanel>
                     <TextBlock Text="Project location" Style="{StaticResource SectionTitle}"/>
                     <Label Content="_Repository folder" Target="{Binding ElementName=WorkspacePath}"/>
                     <DockPanel>
-                      <Button Content="_Browse…" DockPanel.Dock="Right" Click="SelectWorkspace" Margin="8,0,0,0"/>
-                      <TextBox x:Name="WorkspacePath" d:Text="C:\Projects\Example" AutomationProperties.Name="Repository folder" TextChanged="RepositoryChanged"/>
+                      <Button Content="_Browse…" VerticalAlignment="Top" DockPanel.Dock="Right" Click="SelectWorkspace" Margin="8,0,0,0"/>
+                      <TextBox x:Name="WorkspacePath" TextWrapping="Wrap" d:Text="C:\Projects\Example" AutomationProperties.Name="Repository folder" TextChanged="RepositoryChanged"/>
                     </DockPanel>
                     <TextBlock x:Name="RepositoryError" Style="{StaticResource SetupError}"/>
                     <StackPanel x:Name="UnityProjectFields" Visibility="Collapsed" d:Visibility="Visible">
-                      <TextBlock x:Name="DiscoveryStatus" d:Text="Unity project found." Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
-                      <ComboBox x:Name="ProjectCandidates" Visibility="Collapsed" DisplayMemberPath="Label" SelectionChanged="ProjectSelected" AutomationProperties.Name="Choose Unity project"/>
+                      <TextBlock x:Name="DiscoveryStatus" TextWrapping="Wrap" d:Text="Unity project found." Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+                      <ComboBox x:Name="ProjectCandidates" Visibility="Collapsed" Margin="0,4,0,0" MaxDropDownHeight="280"
+                                SelectionChanged="ProjectSelected" AutomationProperties.Name="Choose Unity project"
+                                HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" ToolTip="{Binding Path}"/>
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
                       <StackPanel>
                         <StackPanel.Style>
                           <Style TargetType="StackPanel">
@@ -193,48 +260,34 @@
                             </Style.Triggers>
                           </Style>
                         </StackPanel.Style>
-                        <Label Content="Selected Unity project" Target="{Binding ElementName=ProjectPath}"/>
-                        <TextBox x:Name="ProjectPath" d:Text="C:\Projects\Example\Game" Style="{StaticResource ReadOnlyPath}" TextChanged="CliRepairTargetChanged"/>
+                        <DockPanel Margin="0,6,0,2">
+                          <Button x:Name="CopyProject" Content="Copy path" MinWidth="88" DockPanel.Dock="Right" Click="CopyPath" Tag="{Binding Text, ElementName=ProjectPath}"
+                                  AutomationProperties.Name="Copy selected unity project path"/>
+                          <Label Target="{Binding ElementName=ProjectPath}"><TextBlock x:Name="ProjectTitle" d:Text="Unity project · Game" TextWrapping="Wrap" FontWeight="SemiBold"/></Label>
+                        </DockPanel>
+                        <TextBox x:Name="ProjectPath" AutomationProperties.Name="Selected Unity project" d:Text="C:\Projects\Example\Game" Style="{StaticResource ReadOnlyPath}" TextChanged="CliRepairTargetChanged"/>
                       </StackPanel>
                       <TextBlock x:Name="ProjectError" Style="{StaticResource SetupError}"/>
-                      <Button x:Name="ChooseProjectButton" Content="Choose project _folder…" Click="SelectProject" Margin="0,8,0,0" HorizontalAlignment="Left"/>
+                      <WrapPanel Margin="0,8,0,0">
+                        <Button x:Name="ChooseProjectButton" Content="Choose project _folder…" Click="SelectProject" Margin="0,0,8,4"/>
+                        <Button Content="Scan again" Click="ScanRepository" Margin="0,0,0,4"/>
+                      </WrapPanel>
+                      <Expander x:Name="DiscoveryDetails" Header="Scan details" Visibility="Collapsed">
+                        <TextBlock x:Name="DiscoveryIssues" TextWrapping="Wrap"/>
+                      </Expander>
                     </StackPanel>
-                    <Expander x:Name="ProjectRecovery" Header="Location history" Margin="0,8,0,0">
-                      <StackPanel>
-                        <StackPanel Visibility="{Binding Visibility, ElementName=UnityProjectFields}">
-                          <Button Content="Scan repository" Click="ScanRepository" HorizontalAlignment="Left"/>
-                          <Expander x:Name="DiscoveryDetails" Header="Scan details" Visibility="Collapsed">
-                            <TextBlock x:Name="DiscoveryIssues" TextWrapping="Wrap"/>
-                          </Expander>
-                        </StackPanel>
-                        <TextBlock x:Name="HistoryStatus" FontSize="{StaticResource CaptionSize}"/>
-                        <Button Content="Previously selected repository…" Click="SelectHistory" HorizontalAlignment="Left"/>
-                      </StackPanel>
+                    <Expander x:Name="RepositoryHistory" Header="Recent repositories" Margin="0,8,0,0" Visibility="Collapsed">
+                      <ItemsControl x:Name="HistoryItems">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Button Click="SelectHistory" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    AutomationProperties.Name="{Binding}" Margin="0,4,0,0">
+                              <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                            </Button>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
                     </Expander>
-                  </StackPanel>
-                </Border>
-                <Border Style="{StaticResource SectionCard}" Margin="{StaticResource SectionGap}"
-                        Visibility="{Binding Visibility, ElementName=UnitySettings}">
-                  <StackPanel x:Name="UnitySettings">
-                    <Label Content="Unity Scene Context _setup" Target="{Binding ElementName=SetupMode}" Style="{StaticResource SectionLabel}"/>
-                    <ComboBox x:Name="SetupMode" SelectedIndex="0" SelectionChanged="SetupChanged" AutomationProperties.Name="Setup mode"><ComboBoxItem Content="Recommended Setup"/><ComboBoxItem Content="Advanced Setup"/></ComboBox>
-                    <TextBlock x:Name="RecommendedSummary" Text="Recommended setup includes live inspection, Unity CLI, and Unity Pipeline. Review shows the supported versions and any replacements that need approval." Margin="0,8"/>
-                    <Button x:Name="CoreSetupButton" Visibility="Collapsed" Content="Use core setup for an older Unity project" Click="UseCoreSetup" HorizontalAlignment="Left"/>
-                    <StackPanel x:Name="AdvancedSettings" Visibility="Collapsed" Margin="0,8,0,0">
-                      <TextBlock Text="Turn off live inspection for saved-assets-only setup. Turning off an option keeps any existing installation." Margin="0,0,0,8"/>
-                      <CheckBox x:Name="LiveInspection" IsChecked="True" Checked="SetupChanged" Unchecked="SetupChanged"><TextBlock Text="Live inspection (project exporter)"/></CheckBox>
-                      <CheckBox x:Name="InstallCli" IsChecked="True" Checked="SetupChanged" Unchecked="SetupChanged"><TextBlock Text="Unity CLI diagnostics and recovery"/></CheckBox>
-                      <TextBlock x:Name="CliRequirement" Text="Requires live inspection." Margin="24,0,0,4" Visibility="Collapsed"/>
-                      <CheckBox x:Name="InstallPipeline" IsChecked="True"><TextBlock Text="Unity Pipeline integration (Unity 6+)"/></CheckBox>
-                      <TextBlock x:Name="PipelineRequirement" Text="Requires Unity CLI diagnostics." Margin="24,0,0,4" Visibility="Collapsed"/>
-                      <Expander x:Name="CliRecovery" Header="Unity CLI recovery" Margin="0,8,0,0"><StackPanel Margin="12">
-                        <TextBlock Text="Use a CLI at the supported version if automatic detection fails or finds multiple copies."/>
-                        <Label Content="Existing Unity CLI _executable" Target="{Binding ElementName=CliPath}"/>
-                        <DockPanel><Button Content="Locate CLI…" DockPanel.Dock="Right" Click="SelectCli" Margin="8,0,0,0"/><TextBox x:Name="CliPath" TextChanged="CliRepairTargetChanged"/></DockPanel>
-                        <TextBlock x:Name="CliError" Style="{StaticResource SetupError}"/>
-                        <CheckBox x:Name="RepairCli" Content="Repair the identified user-global CLI with the reviewed version" Visibility="Collapsed"/>
-                      </StackPanel></Expander>
-                    </StackPanel>
                   </StackPanel>
                 </Border>
               </StackPanel>
@@ -242,8 +295,22 @@
             <Expander x:Name="SetupSupport" Header="Skill source and prerequisites" Margin="{StaticResource SectionGap}">
               <StackPanel Margin="0,8,0,0">
                 <TextBlock Text="Use the included verified bundle or a trusted checkout. Local sources run their bundled scripts."/>
-                <Label Content="Selected skill source" Target="{Binding ElementName=SourcePath}"/>
-                <TextBox x:Name="SourcePath" Style="{StaticResource ReadOnlyPath}"/>
+                <DockPanel Margin="0,6,0,2">
+                  <Button Content="Copy path" MinWidth="88" DockPanel.Dock="Right" Click="CopyPath" Tag="{Binding Text, ElementName=SourcePath}"
+                          AutomationProperties.Name="Copy selected skill source path">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Text, ElementName=SourcePath}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
+                  <Label Content="Selected skill source" FontWeight="SemiBold" Target="{Binding ElementName=SourcePath}"/>
+                </DockPanel>
+                <TextBox x:Name="SourcePath" AutomationProperties.Name="Selected skill source" Style="{StaticResource ReadOnlyPath}"/>
                 <TextBlock x:Name="SourceError" Style="{StaticResource SetupError}"/>
                 <WrapPanel>
                   <Button Content="Latest release" Click="DownloadRelease" Margin="0,4,8,4"/>
@@ -259,7 +326,7 @@
         </ScrollViewer>
       </TabItem>
       <TabItem Header="Review">
-        <ScrollViewer x:Name="ReviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="ReviewScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="ScrollPage">
           <Border Style="{StaticResource SectionCard}" VerticalAlignment="Top">
             <StackPanel>
               <TextBlock Text="Review setup" Style="{StaticResource SectionTitle}"/>
@@ -292,58 +359,54 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <Expander Header="Files to replace" Margin="0,8,0,0" Visibility="{Binding Visibility, ElementName=ConflictNotice}">
-                  <TextBox x:Name="ConflictPaths" MaxHeight="110" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Files to replace"/>
+                  <TextBox x:Name="ConflictPaths" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="Files to replace"/>
                 </Expander>
                 <Expander Header="Marketplace locations" Margin="0,4,0,0" Visibility="{Binding Visibility, ElementName=MarketplaceNotice}">
-                  <TextBlock x:Name="MarketplaceLocations"/>
+                  <TextBox x:Name="MarketplaceLocations" Style="{StaticResource ReadOnlyPath}" AutomationProperties.Name="Marketplace locations"/>
                 </Expander>
               </StackPanel>
               <TextBlock x:Name="ReviewWarning" Margin="0,8,0,0" Visibility="Collapsed"/>
               <TextBlock x:Name="ReviewSkills" d:Text="Selected skills: Unity Scene Context" Margin="0,8,0,0" TextWrapping="Wrap"/>
-              <ItemsControl x:Name="ReviewSummary" Margin="0,8" AutomationProperties.Name="Planned component actions">
+              <ItemsControl x:Name="ReviewSummary" ItemTemplate="{StaticResource ComponentRow}" Margin="0,8" AutomationProperties.Name="Planned component actions">
                 <d:ItemsControl.ItemsSource>
                   <x:Array Type="{x:Type local:ReviewComponent}">
-                    <local:ReviewComponent Name="Skill" Action="Install" Details="C:\Projects\Example\.agents\skills\unity-scene-context"/>
-                    <local:ReviewComponent Name="Unity CLI" Action="Keep" Details="The supported Unity CLI version 1.2.0 is installed."/>
-                    <local:ReviewComponent Name="Unity Pipeline" Action="Update" Details="0.8.0 → 1.0.1"/>
+                    <local:ReviewComponent Name="Skill" Action="Install" Destination="C:\Projects\Example\.agents\skills\unity-scene-context" Details=""/>
+                    <local:ReviewComponent Name="Unity CLI" Action="Keep" Details="The supported Unity CLI version 1.3.0 is installed."/>
+                    <local:ReviewComponent Name="Unity Pipeline" Action="Update" Details="0.8.0 → 1.1.0"/>
                   </x:Array>
                 </d:ItemsControl.ItemsSource>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Border Padding="0,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                      <StackPanel>
-                        <DockPanel>
-                          <TextBlock Text="{Binding Action}" FontWeight="SemiBold" DockPanel.Dock="Right" Margin="12,0,0,0"/>
-                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                        </DockPanel>
-                        <TextBlock Text="{Binding Details}" Margin="0,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                      </StackPanel>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
               </ItemsControl>
-              <TextBlock x:Name="ReviewLocations" d:Text="Repository: C:\Projects\Example&#10;Unity project: C:\Projects\Example\Game" Margin="0,8" TextWrapping="Wrap"/>
+              <TextBox x:Name="ReviewLocations" Style="{StaticResource ReadOnlyPath}" AutomationProperties.Name="Installation locations" d:Text="Repository: C:\Projects\Example&#10;Unity project: C:\Projects\Example\Game" Margin="0,8" TextWrapping="Wrap"/>
               <WrapPanel>
                 <Button Content="Refresh plan" Click="Review" Margin="0,4,8,4"/>
                 <Button Content="Open source folder" Click="OpenSource" Margin="0,4,8,4"/>
               </WrapPanel>
-              <Expander Header="File changes and technical details" Margin="0,8,0,0">
-                <TextBox x:Name="ReviewText" MaxHeight="280" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Installation plan details"/>
+              <Expander x:Name="FileDetails" Header="File changes and technical details" Margin="0,8,0,0">
+                <TextBox x:Name="ReviewText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="Installation plan details"/>
               </Expander>
             </StackPanel>
           </Border>
         </ScrollViewer>
       </TabItem>
       <TabItem Header="Results">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="ResultsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PreviewMouseWheel="ScrollPage">
           <Border Style="{StaticResource SectionCard}" VerticalAlignment="Top">
             <StackPanel>
               <TextBlock Text="Installation results" Style="{StaticResource SectionTitle}"/>
               <TextBlock x:Name="OutcomeProblem" Style="{StaticResource SetupError}"/>
-              <TextBlock x:Name="OutcomeSummary" d:Text="Skill: installation verified.&#10;Live inspection: open Unity, then verify setup." Margin="0,12"/>
+              <TextBlock x:Name="OutcomeSummary"/>
+              <ItemsControl x:Name="ResultComponents" Margin="0,8" ItemTemplate="{StaticResource ComponentRow}"
+                            AutomationProperties.Name="Component results">
+                <d:ItemsControl.ItemsSource>
+                  <x:Array Type="{x:Type local:ReviewComponent}">
+                    <local:ReviewComponent Name="Skill · documentation" Action="Ready" Destination="C:\Projects\Example\.agents\skills\documentation" Details="Installation verified."/>
+                    <local:ReviewComponent Name="Live inspection" Action="Activation pending" Details="Open Unity."/>
+                  </x:Array>
+                </d:ItemsControl.ItemsSource>
+              </ItemsControl>
               <Button x:Name="ResultLogButton" Content="Open diagnostic log" Click="OpenLog" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,4,0,4"/>
-              <Expander Header="Operation details" Margin="0,8,0,0">
-                <TextBox x:Name="ResultText" MaxHeight="270" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Installation details"/>
+              <Expander x:Name="OperationDetails" Header="Operation details" Margin="0,8,0,0">
+                <TextBox x:Name="ResultText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="Installation details"/>
               </Expander>
             </StackPanel>
           </Border>

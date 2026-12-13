@@ -22,17 +22,8 @@ param(
 
 Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
-$resolver = Join-Path $PSScriptRoot 'resolve-unity-project-root.ps1'
-if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root resolver is missing: $resolver" }
-
-$resolverArguments = @('-StartPath', $StartPath)
-if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
-if ($AllowLegacyProjectRoot) { $resolverArguments += '-AllowLegacyProjectRoot' }
-$rootOutput = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
-if ($LASTEXITCODE -ne 0) { throw 'Unity project root resolution failed.' }
-$root = [string]($rootOutput | Select-Object -Last 1)
-if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }
-
+Import-Module (Join-Path $PSScriptRoot 'agent-context-client.psm1') -DisableNameChecking
+$root = Resolve-AgentContextProjectRoot -UnityProjectRoot $UnityProjectRoot -StartPath $StartPath -AllowLegacyProjectRoot:$AllowLegacyProjectRoot
 $resolvedRoot = [System.IO.Path]::GetFullPath($root)
 $skillDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $paths = [ordered]@{

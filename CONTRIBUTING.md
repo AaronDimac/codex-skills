@@ -28,7 +28,7 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | [`scripts/`](scripts/) | Portable install/uninstall, shared file planning, and structured wizard adapter |
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
 | [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
-| [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` and `development` |
+| [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Plugin packaging and Windows security regressions on pull requests and pushes to `main` and `development` |
 | [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
 
 Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
@@ -61,7 +61,7 @@ pwsh -NoProfile -File ./tests/run-regression.ps1
 
 The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub portability workflow downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. For toolchain updates, change the pin, run the regression suite locally on Windows, and dispatch the portability workflow.
 
-The `packaging` check is configured for pull requests and pushes to `main` and `development`. Public `main` rules require this check for pull requests; the owner's direct-push bypass does not enforce it. If a push creates no run, run the plugin validator locally and check the Actions page before merging.
+The `packaging` and Windows `security-regression` checks run for pull requests and pushes to `main` and `development`. The latter runs the shared regression suite and desktop installer core tests. Confirm both checks passed for the exact commit before releasing it. The public draft release workflow also refuses to build without a successful `security-regression` check for the public commit.
 
 Run Windows regressions locally on Windows x64 with the command above. For desktop installer changes, also run the [Release build and installer tests](tools/installer/README.md#build-and-run-from-source). For Linux or macOS coverage, maintainers can dispatch [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check.
 
@@ -102,7 +102,6 @@ pwsh -NoProfile -File ./tests/unity-serialized-context.ps1 -UnityCliPath '<absol
 ```
 
 This integration run requires validated diff, conflict inventory, explanation, and identity matching; an offline fallback fails those checks.
-
 
 The manual transport benchmark compares separate launches with `unity shell --protocol ndjson`, using five warm-ups and twenty measured sequences including startup/shutdown:
 

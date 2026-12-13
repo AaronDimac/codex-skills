@@ -154,7 +154,7 @@ The Windows wizard enables both dependencies in Recommended Setup and exposes op
 
 Automatic setup checks the downloaded Unity PowerShell installer against the SHA-256 in the [CLI dependency contract](skills/unity-scene-context/references/unity-cli-dependency.json) before executing it. If Unity updates the installer and the check fails, [install the CLI manually](https://docs.unity.com/en-us/unity-cli/use-unity-cli) and retry with the installed executable. Maintainers should review the new script before updating the pin.
 
-Stable Unity CLI `1.2.0` is the install target. Tested beta releases remain eligible, and untested releases newer than beta.13 are probed per supported operation. Opt-in saved review features can resolve external reference paths, prioritize a branch review, or report static impact while preserving exact snapshot evidence. See [optional review evidence](skills/unity-scene-context/references/serialized-analysis-contract.md#optional-review-evidence) and [CLI compatibility](skills/unity-scene-context/references/cli-compatibility.md).
+Stable Unity CLI `1.3.0` is the install target. Tested beta releases remain eligible, and untested releases newer than beta.13 are probed per supported operation. Opt-in saved review features can resolve external reference paths, prioritize a branch review, or report static impact while preserving exact snapshot evidence. See [optional review evidence](skills/unity-scene-context/references/serialized-analysis-contract.md#optional-review-evidence) and [CLI compatibility](skills/unity-scene-context/references/cli-compatibility.md).
 
 For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to the combined setup command or run the canonical project installer:
 
@@ -164,7 +164,7 @@ For optional Pipeline installation in Unity 6+, add `-InstallUnityPipeline` to t
   -InstallUnityPipeline
 ```
 
-An existing Pipeline dependency, including Git/local dependencies, is retained unless `-ReplaceUnityPipeline` is supplied. Add `-UnityPipelineVersion '1.0.1'` to request that exact version, or omit it to resolve latest. `-Force` applies to managed skill and exporter files.
+An existing Pipeline dependency, including Git/local dependencies, is retained unless `-ReplaceUnityPipeline` is supplied. Add `-UnityPipelineVersion '1.1.0'` to request that exact version, or omit it to resolve latest. `-Force` applies to managed skill and exporter files.
 
 Pipeline installation changes `Packages/manifest.json` and may trigger lockfile updates, package downloads, compilation, and domain reloads. Unity CLI can also install or update its `unity-pipeline` skill in agent clients. The installer uses `--no-skill` when the CLI exposes it, including in 1.1.0. Optional Pipeline failures warn while core setup continues. Focus an already-open Editor to refresh packages. See the [optional package installation contract](skills/unity-scene-context/references/cli-compatibility.md#explicit-optional-package-installation).
 
@@ -188,6 +188,8 @@ For current Editor state, ask your agent to inspect a named object's callbacks o
 Runtime parameters and examples live in the [skill instructions](skills/unity-scene-context/SKILL.md), [request contract](skills/unity-scene-context/references/request-contract.md), [examples](skills/unity-scene-context/references/examples.md), and [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md).
 
 The Windows [benchmark guide](skills/unity-scene-context/references/benchmark.md) covers a three-turn comparison using reviewed saved or live Editor scenarios and a single-question benchmark using automatically selected saved facts. Measured runs consume normal Codex usage. The [published results](../../docs/benchmarks/README.md) cover live Editor comparisons on XR-Apiary and Bruce Power.
+
+The separate [three-arm development lab](../../tools/scene-bench/README.md) compares raw shell access, official Unity MCP and the full skill. See the [project results](../../tools/scene-bench/project-results.md) and [synthetic results](../../tools/scene-bench/results.md). For duplicate names, parents and saved positions, use the [objectNames selector](skills/unity-scene-context/references/serialized-analysis-contract.md). For live local coordinates use `invoke-unity-live-evidence.ps1 -View Transform`. Its rounded values are suitable for inspection. Verify exact serialized values separately.
 
 ## Update, customization, and removal
 

@@ -69,7 +69,7 @@ try {
     $env:AGENT_SKILLS_INSTALLER_DATA_ROOT=Join-Path $fixture 'data'
     $env:LOCALAPPDATA=Join-Path $fixture 'local'
     $env:WIZARD_CALLS=Join-Path $fixture 'calls.txt'
-    $env:WIZARD_VERSION='1.2.0'
+    $env:WIZARD_VERSION='1.3.0'
     $cliFolder=Join-Path $env:LOCALAPPDATA 'Unity/bin';New-Item -ItemType Directory -Path $cliFolder -Force | Out-Null
     $cli=Join-Path $cliFolder 'unity.exe'
     $source=@'
@@ -107,7 +107,7 @@ class FakeCli {
     $env:WIZARD_VERSION='2.0.0-beta.1';Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).action -eq 'replace') 'Switch newer prerelease CLI to the reviewed stable target.'
     $env:WIZARD_VERSION='invalid';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'incompatible') 'Malformed versions are incompatible, not missing.'
     $env:WIZARD_MODE='fail';Check ((Get-SceneSetupCli -UnityCliPath $cli).state -eq 'undetectable') 'Failed probes must not be missing.'
-    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.2.0'
+    $env:WIZARD_MODE='';$env:WIZARD_VERSION='1.3.0'
     Check ((Get-SceneSetupCli -UnityCliPath "$fixture/not-an-executable").state -eq 'undetectable') 'Invalid explicit executable is not missing.'
     $pathBefore=$env:PATH;$localBefore=$env:LOCALAPPDATA
     try {
@@ -117,8 +117,8 @@ class FakeCli {
         Copy-Item -LiteralPath $cli -Destination "$cliFolder/../duplicate/unity.exe"
         Check ((Get-SceneSetupCli).state -eq 'undetectable') 'Multiple executables require selection, not installation.'
     } finally { $env:PATH=$pathBefore;$env:LOCALAPPDATA=$localBefore }
-    $target='1.0.1'
-    foreach($case in @(@('','missing','install'),@('0.7.0','outdated','update'),@($target,'current','keep'),@('1.1.0-exp.1','newer','replace'),@('9.0.0','newer','replace'),@('file:../custom','custom','replace'))) {
+    $target='1.1.0'
+    foreach($case in @(@('','missing','install'),@('0.7.0','outdated','update'),@($target,'current','keep'),@('1.2.0-exp.1','newer','replace'),@('9.0.0','newer','replace'),@('file:../custom','custom','replace'))) {
         New-Project $repo -Dependency $case[0]
         $state=Get-SceneSetupPipeline $repo
         Check ($state.state -eq $case[1] -and $state.action -eq $case[2]) "Pipeline policy: $($case[0])"
@@ -126,14 +126,14 @@ class FakeCli {
     New-Project $repo -Version '2022.3.1f1';Check ((Get-SceneSetupPipeline $repo).state -eq 'incompatible') 'Older Unity needs core setup.'
     $request=@{schemaVersion=2;skills=@('unity-scene-context');providers=@('Agents');scope='Workspace';repoRoot=$repo;unityProjectRoot=$repo;codexRoute='portable';setupMode='recommended';unityCliPath=$cli}
     $request.setupProject=$request.manageUnityCli=$request.manageUnityPipeline=$true
-    New-Project $repo -Dependency '1.1.0-exp.1'
+    New-Project $repo -Dependency '1.2.0-exp.1'
     $env:WIZARD_VERSION='2.0.0-beta.1'
     foreach($mode in @('recommended','advanced')){
         $request.setupMode=$mode
         $plan=Backend plan $request
         $cliPlan=$plan.operations | Where-Object kind -eq unityCli
         $projectPlan=$plan.operations | Where-Object kind -eq project
-        Check ($cliPlan.action -eq 'replace' -and $cliPlan.requiresApproval -and $cliPlan.version -eq '1.2.0') "$mode plans an approved switch from a newer CLI beta."
+        Check ($cliPlan.action -eq 'replace' -and $cliPlan.requiresApproval -and $cliPlan.version -eq '1.3.0') "$mode plans an approved switch from a newer CLI beta."
         Check ($projectPlan.pipeline.action -eq 'replace' -and $projectPlan.requiresApproval -and $projectPlan.replacePipeline -and $projectPlan.pipelineVersion -eq $target) "$mode plans an approved switch from a newer experimental package."
     }
     $request.planId=$plan.planId
@@ -147,7 +147,7 @@ class FakeCli {
         $plan=Backend plan $request
         $cliPlan=$plan.operations | Where-Object kind -eq unityCli
         $projectPlan=$plan.operations | Where-Object kind -eq project
-        Check ($cliPlan.action -eq 'install' -and $cliPlan.version -eq '1.2.0') "Advanced fresh CLI installation uses the stable pin. $($plan.message) $($cliPlan.message)"
+        Check ($cliPlan.action -eq 'install' -and $cliPlan.version -eq '1.3.0') "Advanced fresh CLI installation uses the stable pin. $($plan.message) $($cliPlan.message)"
         Check ($projectPlan.pipeline.action -eq 'install' -and $projectPlan.pipelineVersion -eq $target) 'Advanced fresh Pipeline installation uses the stable pin.'
     } finally { $env:LOCALAPPDATA=$localBefore;$env:PATH=$pathBefore }
     $request.unityCliPath=$cli
@@ -156,8 +156,8 @@ class FakeCli {
     $env:WIZARD_VERSION='1.0.0-beta.13'
     $plan=Backend plan $request
     $cliPlan=@($plan.operations | Where-Object kind -eq unityCli)[0]
-    Check ($cliPlan.action -eq 'update' -and $cliPlan.installedVersion -eq '1.0.0-beta.13' -and $cliPlan.version -eq '1.2.0') 'Recommended Setup plans a stable CLI upgrade from beta.13.'
-    $env:WIZARD_VERSION='1.2.0'
+    Check ($cliPlan.action -eq 'update' -and $cliPlan.installedVersion -eq '1.0.0-beta.13' -and $cliPlan.version -eq '1.3.0') 'Recommended Setup plans a stable CLI upgrade from beta.13.'
+    $env:WIZARD_VERSION='1.3.0'
     $plan=Backend plan $request
     Check ($plan.schemaVersion -eq 2 -and @($plan.operations | Where-Object kind -eq unityCli).action -eq 'keep') "Plan current CLI: $($plan.message)"
     $request.planId=$plan.planId
@@ -223,7 +223,7 @@ class FakeCli {
     $env:UNITY_CLI_SKIP_SETUP='0'
     @'
 param([string]$Target, [ValidateSet('', 'alpha', 'beta')][string]$Channel = $env:UNITY_CLI_CHANNEL)
-if ($Target -cne '1.2.0' -or $Channel -cne '' -or $env:UNITY_CLI_SKIP_SETUP -cne '1') { exit 8 }
+if ($Target -cne '1.3.0' -or $Channel -cne '' -or $env:UNITY_CLI_SKIP_SETUP -cne '1') { exit 8 }
 [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'Unity/bin/fixture-version.txt'), $Target)
 Write-Output 'vendor progress'
 '@ | Set-Content $env:WIZARD_VENDOR_FIXTURE
@@ -237,7 +237,7 @@ Write-Output 'vendor progress'
     Check ((Get-SceneSetupCli -UnityCliPath $cli).version -eq '1.0.0-beta.13') 'The vendor fixture starts with an installed beta.'
     $installed=@(Install-SceneSetupCli)
     Check ($installed.Count -eq 1 -and $installed[0] -eq $cli) 'Vendor stdout must not contaminate the returned executable path.'
-    Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).version -eq '1.2.0') 'Verify the stable CLI after the vendor fixture upgrades the beta.'
+    Check ((Get-SceneSetupCli -UnityCliPath $cli -CheckCommands).version -eq '1.3.0') 'Verify the stable CLI after the vendor fixture upgrades the beta.'
     Check ($env:UNITY_CLI_CHANNEL -ceq 'beta' -and $env:UNITY_CLI_SKIP_SETUP -ceq '0') 'Stable selection and skipped skill setup apply only to the vendor child.'
     Add-Content -LiteralPath $env:WIZARD_VENDOR_FIXTURE -Value 'exit 99'
     try {

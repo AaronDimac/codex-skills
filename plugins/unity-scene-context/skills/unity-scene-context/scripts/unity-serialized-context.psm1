@@ -56,7 +56,20 @@ function New-SerializedContext {param([string]$UnityProjectRoot,[string]$AssetPa
         $ctx.FullPath=$full;$ctx.Asset=$full.Substring($project.Length+1).Replace('\','/')
     }
     $git=Get-Command git -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
-    if($git){$ctx.Git=$git.Source;$run=Invoke-ContextGit $ctx @('rev-parse','--show-toplevel') -AllowFailure;if($run.ExitCode -eq 0){$ctx.Repo=ConvertTo-AgentFullPath ($run.Text.Trim());$ctx.Prefix=if($project.Length -eq $ctx.Repo.Length){''}else{$project.Substring($ctx.Repo.Length+1).Replace('\','/')+'/'};if($ctx.Asset){$ctx.RepoPath=$ctx.Prefix+$ctx.Asset}}}
+    if ($git) {
+        $ctx.Git = $git.Source
+        try { $run = Invoke-ContextGit $ctx @('rev-parse','--show-toplevel') -AllowFailure }
+        catch [UnauthorizedAccessException], [ComponentModel.Win32Exception] {
+            # A restricted shell can discover Git but deny its process pipes.
+            if ($RequireGit) { throw }
+            return $ctx
+        }
+        if ($run.ExitCode -eq 0) {
+            $ctx.Repo = ConvertTo-AgentFullPath ($run.Text.Trim())
+            $ctx.Prefix = if ($project.Length -eq $ctx.Repo.Length) { '' } else { $project.Substring($ctx.Repo.Length+1).Replace('\','/')+'/' }
+            if ($ctx.Asset) { $ctx.RepoPath = $ctx.Prefix + $ctx.Asset }
+        }
+    }
     if($RequireGit -and -not $ctx.Repo){$reason=if($git){$run.Error}else{'Git executable unavailable'};throw "This workflow requires an accessible Git worktree: $reason"};return $ctx
 }
 function Resolve-ContextRevision {param($Context,[string]$Revision,[switch]$AllowUnborn)
@@ -231,14 +244,28 @@ function Get-ChangedAssetPaths {param($Context,[string]$Source,[string]$FromRef=
 function Get-ContextQuery {param([string]$QueryJson,[string]$QueryJsonPath,[switch]$AllowFocused)
     if($QueryJson -and $QueryJsonPath){throw 'Use QueryJson or QueryJsonPath, not both'}
     if($QueryJsonPath){if((Get-Item -LiteralPath $QueryJsonPath).Length -gt 65536){throw 'Query exceeds 64 KiB'};$QueryJson=[IO.File]::ReadAllText($QueryJsonPath)}
-    if($QueryJson){if([Text.Encoding]::UTF8.GetByteCount($QueryJson) -gt 65536){throw 'Query exceeds 64 KiB'};if(-not $QueryJson.TrimStart().StartsWith('{')){throw 'Query must be a JSON object'};$query=$QueryJson|ConvertFrom-Json
+    if($QueryJson){
+        if([Text.Encoding]::UTF8.GetByteCount($QueryJson) -gt 65536){throw 'Query exceeds 64 KiB'}
+        if(-not $QueryJson.TrimStart().StartsWith('{')){throw 'Query must be a JSON object'}
+        # Unity names can be ISO timestamps and must match their literal spelling.
+        $query=$QueryJson | ConvertFrom-Json -DateKind String
         $allowed=@('identities','componentClasses','fieldPaths','projections','limits')
-        if($AllowFocused){$allowed+=@('callback','prefabSources')}
-        foreach($name in $query.PSObject.Properties.Name){if($name -notin $allowed -or ($name -in @('callback','prefabSources') -and $name -cnotin $allowed)){throw 'Unsupported query field'}}
-        $focused=@($query.PSObject.Properties.Name | Where-Object {$_ -cin @('callback','prefabSources')})
+        $modes=@('callback','prefabSources','objectNames')
+        if($AllowFocused){$allowed+=$modes}
+        foreach($name in $query.PSObject.Properties.Name){if($name -notin $allowed -or ($name -in $modes -and $name -cnotin $allowed)){throw 'Unsupported query field'}}
+        $focused=@($query.PSObject.Properties.Name | Where-Object {$_ -cin $modes})
         if($focused.Count){
             if($focused.Count -ne 1 -or @($query.PSObject.Properties.Name | Where-Object {$_ -cnotin @($focused[0],'limits')}).Count){throw 'A focused query accepts only one mode and optional limits'}
             $selector=$query.($focused[0])
+            if($focused[0] -ceq 'objectNames'){
+                if($selector -isnot [array] -or $selector.Count -lt 1 -or $selector.Count -gt 100){
+                    throw 'objectNames requires an array of 1 to 100 names'
+                }
+                foreach($name in $selector){
+                    if($name -isnot [string] -or [string]::IsNullOrEmpty($name)){throw 'Expected non-empty GameObject names'}
+                }
+                return $query
+            }
             if($selector -isnot [pscustomobject]){throw 'Focused query selector must be an object'}
             $fields=if($focused[0] -ceq 'callback'){@('ownerName','sourceFileID','method')}else{@('instanceFileID','guid')}
             foreach($property in $selector.PSObject.Properties){

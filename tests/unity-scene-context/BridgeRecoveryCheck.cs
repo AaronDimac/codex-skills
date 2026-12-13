@@ -44,6 +44,18 @@ public static class BridgeRecoveryCheck {
                     "Compact events identify the exact target component");
             }
             Check(index == 2, "Compact events include both persistent listeners");
+            var receiver = target.GetComponent<BridgeFieldFixture>();
+            UnityEditor.Events.UnityEventTools.AddVoidPersistentListener(fixture.clicked, receiver.Receive);
+            summaries = (IEnumerable)Exporter.GetMethod("ExtractUnityEventSummaries", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { fixture, "", budget });
+            int receiverChecks = 0;
+            foreach (var summary in summaries) {
+                string scriptPath = (string)Field(summary, "targetScriptPath");
+                Check((int)Field(summary, "listenerIndex") == 2 ? scriptPath == "Assets/BridgeFieldFixture.cs" : string.IsNullOrEmpty(scriptPath),
+                    "Compact events identify the receiver script only for MonoBehaviour targets");
+                receiverChecks++;
+            }
+            Check(receiverChecks == 3, "Compact events include the managed receiver");
+            UnityEditor.Events.UnityEventTools.RemovePersistentListener(fixture.clicked, 2);
             var extract = Exporter.GetMethod("ExtractUnityEvents", BindingFlags.NonPublic | BindingFlags.Static);
             var left = extract.Invoke(null, new object[] { fixture, "", budget });
             UnityEditor.Events.UnityEventTools.RemovePersistentListener(fixture.clicked, 1);

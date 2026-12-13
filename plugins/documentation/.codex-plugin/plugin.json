@@ -1,6 +1,6 @@
 {
   "name": "documentation",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "description": "Write, review, and maintain software documentation grounded in repository evidence.",
   "author": {

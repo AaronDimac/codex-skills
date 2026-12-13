@@ -235,9 +235,9 @@ try {
         [void][IO.Directory]::CreateDirectory($codexHome)
         [IO.File]::WriteAllLines((Join-Path $codexHome 'config.toml'),@('[windows]','sandbox = "elevated"'))
         $fakeUnity=Join-Path $fixture 'unity.exe'
-        New-FixtureExecutable -Source 'System.Console.WriteLine("1.2.0");' -OutputPath $fakeUnity
-        Write-BenchmarkJson (Join-Path $root 'Packages/manifest.json') @{dependencies=@{'com.unity.pipeline'='1.0.1'}}
-        Write-BenchmarkJson (Join-Path $root 'Packages/packages-lock.json') @{dependencies=@{'com.unity.pipeline'=@{version='1.0.1';depth=0;source='registry'}}}
+        New-FixtureExecutable -Source 'System.Console.WriteLine("1.3.0");' -OutputPath $fakeUnity
+        Write-BenchmarkJson (Join-Path $root 'Packages/manifest.json') @{dependencies=@{'com.unity.pipeline'='1.1.0'}}
+        Write-BenchmarkJson (Join-Path $root 'Packages/packages-lock.json') @{dependencies=@{'com.unity.pipeline'=@{version='1.1.0';depth=0;source='registry'}}}
         $harnessArgs=@('-BenchmarkCodexHome',$codexHome,'-UnityCliPath',$fakeUnity)
         $fake=Join-Path $fixture 'fake-codex.ps1'
         [IO.File]::WriteAllText($fake,@'
@@ -374,7 +374,7 @@ if ($env:USC_WORKFLOW_TEST_MODE -eq 'reset-counter' -and $state.turn -eq 2) { $u
                 Check ($batch.conversations[0].condition -eq 'baseline' -and $batch.conversations[2].condition -eq 'skill') 'Condition order alternates'
                 Check ($batch.conditionSummary[0].inputTokens -eq 980 -and $batch.conditionSummary[0].cachedInputTokens -eq 760 -and $batch.conditionSummary[0].firstTurn.inputTokens -eq 200 -and $batch.conditionSummary[0].followUps.inputTokens -eq 780) 'Cumulative usage is differenced once; startup and follow-ups separated'
                 Check ($batch.conditionSummary[0].helperResponses.complete -eq 0 -and $batch.conditionSummary[1].helperResponses.complete -eq 6 -and $batch.conditionSummary[1].helperResponses.partial -eq 6 -and $batch.conditionSummary[1].helperResponses.failedIncomplete -eq 12 -and $batch.conditionSummary[1].helperResponses.unknown -eq 12) 'Helper diagnostics appear on treatment only'
-                Check ($batch.conditionSummary[1].observedUnityCliVersions -contains '1.1.0' -and $batch.unityDependencies.pipelineVersion -eq '1.0.1') 'Reports distinguish pinned dependencies from observed helper CLI versions'
+                Check ($batch.conditionSummary[1].observedUnityCliVersions -contains '1.1.0' -and $batch.unityDependencies.pipelineVersion -eq '1.1.0') 'Reports distinguish pinned dependencies from observed helper CLI versions'
                 Check ($batch.conditionSummary[0].workerMs -eq ($batch.conversations | Where-Object condition -eq baseline | ForEach-Object { $_.turns.elapsedMs } | Measure-Object -Sum).Sum) 'Worker timing includes each process exactly once, independent of token deltas'
                 foreach ($c in $batch.conversations) {
                     Check ($c.turns.Count -eq 3 -and $c.pairValidated) 'All three turns remain in one validated conversation'

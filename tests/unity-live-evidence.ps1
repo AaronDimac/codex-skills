@@ -14,11 +14,17 @@ if ($Operation -eq 'prefabDetails') {
     if ($StatusToken -cne 'existing-token') { throw 'Initial status token was not forwarded.' }
     $data=@{containerPath=$query.assetPath;name=$query.objectName;components=@(
         @{componentGlobalObjectId="GlobalObjectId_V1-2-$guid-18446744073709551615-0";eventSummary=@(
-            @{targetGlobalObjectId="GlobalObjectId_V1-2-$guid-5-0"},
+            @{targetGlobalObjectId="GlobalObjectId_V1-2-$guid-5-0";targetScriptPath='Assets/Receiver.cs'},
             @{targetGlobalObjectId='GlobalObjectId_V1-3-ffffffffffffffffffffffffffffffff-5-0'},
             @{targetGlobalObjectId="GlobalObjectId_V1-2-$guid-5-0";targetPathAmbiguous=$true}
         )},
         @{componentGlobalObjectId="GlobalObjectId_V1-2-$guid-5-19";eventSummary=@(@{})}
+    )}
+} elseif ($Operation -eq 'objectDetails') {
+    if ($query.include[0] -cne 'transform') { throw 'Expected transform projection' }
+    $kind=if ($query.objectName -ceq 'Button') { 'rectTransform' } else { 'transform' }
+    $data=@{containerPath=$query.scenePath;name=$query.objectName;components=@(
+        @{projection=@{kind=$kind;values=@(@{name='localPosition';value='(1.00, 2.00, 3.00)'})}}
     )}
 } elseif ($Operation -eq 'assetDetails') {
     if ($StatusToken -cne 'fresh-token') { throw 'Asset lookup did not reuse the fresh status token.' }
@@ -29,12 +35,18 @@ $path=Join-Path $PSScriptRoot "$Operation.json"
 [pscustomobject]@{success=$true;runtimeFresh=$true;outputPaths=@($path);editorSessionId='same-session';statusToken='fresh-token';provenance='live'}
 '@)
     $result=& $helper -UnityProjectRoot $fixture -AssetPath 'Assets/Menu.prefab' -ObjectName 'Button' -View Callback -LocalFileIds -StatusToken 'existing-token' | ConvertFrom-Json
-    if ($result.callbacks.Count -ne 4 -or $result.callbacks[0].componentLocalFileId -cne '-1' -or
-        $result.callbacks[0].targetLocalFileId -cne '5' -or $null -ne $result.callbacks[1].targetLocalFileId -or
+    if ($result.callbacks.Count -ne 4 -or $result.callbacks[0].targetScriptPath -cne 'Assets/Receiver.cs' -or $result.callbacks[0].componentLocalFileId -cne '-1' -or
+        $result.callbacks[0].targetLocalFileId -cne '5' -or $null -ne $result.callbacks[1].targetScriptPath -or $null -ne $result.callbacks[1].targetLocalFileId -or
         $null -ne $result.callbacks[2].targetLocalFileId -or $null -ne $result.callbacks[3].componentLocalFileId) {
         throw 'Expected signed local IDs and null IDs for external, ambiguous, and instantiated references.'
     }
-    'Live evidence fileID and status-token checks passed.'
+    foreach ($name in 'Lamp','Button') {
+        $live=& $helper -UnityProjectRoot $fixture -AssetPath 'Assets/Stage.unity' -ObjectName $name -View Transform | ConvertFrom-Json
+        if ($live.transformDisplay[0].value -cne '(1.00, 2.00, 3.00)' -or $live.source -cne 'liveEditor') {
+            throw "Expected local display coordinates with live provenance for $name"
+        }
+    }
+    'Live evidence fileID, Transform and status-token checks passed.'
 } finally {
     Get-ChildItem -LiteralPath $fixture -File | Remove-Item
     Remove-Item -LiteralPath $fixture

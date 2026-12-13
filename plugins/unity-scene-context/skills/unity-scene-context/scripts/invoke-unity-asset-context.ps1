@@ -18,11 +18,11 @@ Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecki
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-serialized-context.psm1') -DisableNameChecking
 try {
- $ctx=New-SerializedContext $UnityProjectRoot $AssetPath
+ $ctx=New-SerializedContext $UnityProjectRoot $AssetPath -RequireGit:($Source -ne 'Worktree')
  if([IO.Path]::GetExtension($ctx.Asset) -notin @('.unity','.prefab','.asset')){throw 'Select a .unity, .prefab, or text-serialized .asset'}
  if($Source -eq 'Revision' -and -not $Revision){throw 'Revision is required for Revision source'}
  $query=Get-ContextQuery $QueryJson $QueryJsonPath -AllowFocused
- $focused=$query.callback -or $query.prefabSources
+ $focused=$query.callback -or $query.prefabSources -or $query.objectNames
  if ($focused) {
      if (-not $PSBoundParameters.ContainsKey('MaxGroups')) { $MaxGroups=20 }
      if (-not $PSBoundParameters.ContainsKey('MaxOutputBytes')) { $MaxOutputBytes=4096 }

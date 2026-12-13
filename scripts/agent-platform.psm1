@@ -90,4 +90,36 @@ function Assert-AgentPathWithinRoot {
     $full
 }
 
-Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot
+function Assert-AgentPlainPath {
+    param([string]$Path)
+    $cursor = [IO.Path]::GetFullPath($Path)
+    $initial=$cursor
+    while ($cursor) {
+        if (Test-Path -LiteralPath $cursor) {
+            $item = Get-Item -LiteralPath $cursor -Force
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not ($IsMacOS -and $cursor -cin @('/var','/tmp','/etc'))) { throw "Linked paths are not supported by the installer: $cursor" }
+            if($cursor -ne $initial -and -not $item.PSIsContainer){throw "An installation parent is a file: $cursor"}
+        }
+        $parent = Split-Path -Parent $cursor
+        if ($parent -eq $cursor) { break }
+        $cursor = $parent
+    }
+}
+
+function Add-AgentGitExclusion {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Entry)
+    if ($Entry.Contains("`n") -or $Entry.Contains("`r")) { throw 'Git exclusion paths cannot contain newlines.' }
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $prefix = ''
+        if ($stream.Length -gt 0) {
+            [void]$stream.Seek(-1, [IO.SeekOrigin]::End)
+            if ($stream.ReadByte() -ne 10) { $prefix = "`n" }
+        }
+        [void]$stream.Seek(0, [IO.SeekOrigin]::End)
+        $bytes = [Text.Encoding]::UTF8.GetBytes("${prefix}# agent-skills-managed`n$Entry`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+}
+
+Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Assert-AgentPlainPath, Add-AgentGitExclusion

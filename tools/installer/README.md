@@ -18,11 +18,13 @@ If no installer release is published yet, or you prefer your own build, use the 
 
 Verification waits up to 15 seconds for the live exporter. For Pipeline, it checks the resolved package version and asks the CLI for readiness of the same Editor process. The verification result reports each component's readiness separately.
 
+Use **Recent repositories** to reuse a previously recorded workspace. The most recently used repository appears first. **Scan again** refreshes the project list. The selected Unity folder and its full path appear together. Use **Copy path** to copy the full project, source or destination path. Review and Results show this action only for fully qualified paths.
+
 Discovery checks `Assets`, `Packages`, `ProjectSettings`, `ProjectSettings/ProjectVersion.txt`, and a valid `Packages/manifest.json`. It checks shallower folders before deeper ones within a 10,000-directory budget. It skips generated folders, Python virtual environments, and directory links. The scan stops descending once it confirms a Unity project and still checks its siblings. If the scan is incomplete, choose a result from the list or use **Choose project folder…**. Keep **Repository folder** set to the workspace root so workspace-scoped skills stay there. A Git checkout is optional.
 
 If the Codex marketplace check fails for a repository-scoped skill, select **Workspace** under **Client applications** and review again. Workspace scope uses **Portable skill copy** at the repository root. With Codex selected and **User** scope, you can choose **Portable skill copy** from **Codex installation route**.
 
-Recommended Setup and Advanced Setup install or update selected dependencies to the latest stable versions supported by the installer. This build targets Unity CLI `1.2.0` and Unity Pipeline `1.0.1`. Review shows the installed and target versions. Replacing a newer version, including a higher-numbered beta or experimental build, or switching a Git or local Pipeline source to the stable registry package requires explicit approval. In Advanced Setup, clear **Pipeline integration** if you want to keep a custom package.
+Recommended Setup and Advanced Setup install or update selected dependencies to the latest stable versions supported by the installer. This build targets Unity CLI `1.3.0` and Unity Pipeline `1.1.0`. Review shows the installed and target versions. Replacing a newer version, including a higher-numbered beta or experimental build, or switching a Git or local Pipeline source to the stable registry package requires explicit approval. In Advanced Setup, clear **Pipeline integration** if you want to keep a custom package.
 
 A CLI outside the standard user-global location must be changed through its original installation method, or you can locate an executable at the supported version under **Unity CLI recovery** in Advanced Setup. This section is available when **Unity CLI diagnostics and recovery** is selected. Resolve failed detection before installing. Review also discloses possible companion agent-skill updates. The installer suppresses those updates on CLI versions that expose `--no-skill`. See [how Unity Scene Context uses these dependencies](../../plugins/unity-scene-context/README.md#how-unity-scene-context-works).
 
@@ -56,7 +58,7 @@ For releases produced by **Draft installer release**, use the GitHub CLI to veri
 gh attestation verify ./AgentSkillsInstaller-win-x64.exe --repo AaronDimac/codex-skills --signer-workflow AaronDimac/codex-skills/.github/workflows/installer-release.yml --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
-The workflow also attests `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Substitute each filename to verify it. If verification fails, stop before running or installing that download. The EXE is unsigned in Windows, and releases published before this workflow may have no attestation. The wizard checks the catalog and bundle against their published SHA-256 digests when it downloads updates.
+The workflow also attests `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Substitute each filename to verify it. If verification fails, stop before running or installing that download. The EXE is unsigned in Windows, and releases published before this workflow may have no attestation. For downloaded skill updates, the wizard checks the published SHA-256 digests, matches the catalog version to the release tag, and verifies the catalog and bundle attestations against the release workflow and tagged commit before loading them. This requires GitHub CLI (`gh`) in an absolute PATH directory other than the current directory, network access, and authentication when GitHub requires it. If verification cannot run or fails, the download is not loaded; the embedded bundle and trusted local checkout remain available.
 
 ## Build and run from source
 
@@ -93,7 +95,7 @@ After the change is on `main`, run **Draft installer release** from that branch 
 
 ## Verify a packaged build
 
-The packaged executable also accepts `--smoke-test=<output-folder>` to check catalog search and selection, review, and a portable install into a disposable workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It saves setup and review screenshots at default and minimum window sizes, a results screenshot, and `result.txt`. It removes its temporary workspace afterward.
+The packaged executable also accepts `--smoke-test=<output-folder>` to check catalog search and selection, review, and a portable install into a disposable workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It checks page scrolling, dropdown dismissal and column reflow. It saves screenshots of setup, project selection, review and results at several sizes, plus `result.txt`. It removes its temporary workspace afterward.
 
 Run the packaged smoke test before the manual checks:
 

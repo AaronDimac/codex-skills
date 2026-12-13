@@ -7,6 +7,9 @@ The compact live queries reduced total input by **43.5% on new XR-Apiary questio
 - [Study design and measurement](methodology.md)
 - [How to benchmark a different Unity simulation](replication.md)
 - [Machine-readable evidence and calculation guide](evidence/README.md)
+- [Windows wizard prompt pilot](windows-wizard-prompt-pilot.md)
+- [Documentation skill comparisons](documentation-real-repository-comparison.md)
+- [Unity evidence pilots and saved callback comparison](unity-saved-callback-comparison.md)
 
 ## Results
 

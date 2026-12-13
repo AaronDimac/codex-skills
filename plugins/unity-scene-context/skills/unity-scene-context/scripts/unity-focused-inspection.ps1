@@ -33,8 +33,71 @@ function Get-FocusedOwner($Record, $Document) {
     return [ordered]@{fileID=$owner.FileID;name=(Get-FocusedText $owner.Fields['m_Name'])}
 }
 
+function Get-FocusedCallbackArgument($Listener, $Document) {
+    $mode = 0
+    if (-not [int]::TryParse($Listener['m_Mode'].Spelling, [ref]$mode)) { return $null }
+    $kind, $field = switch ($mode) {
+        2 { 'object', 'm_ObjectArgument' }
+        3 { 'int', 'm_IntArgument' }
+        4 { 'float', 'm_FloatArgument' }
+        5 { 'string', 'm_StringArgument' }
+        6 { 'bool', 'm_BoolArgument' }
+        default { return $null }
+    }
+    $arguments = $Listener['m_Arguments']
+    $node = if ($arguments.Map) { $arguments.Map[$field] }
+    $argument = [ordered]@{kind=$kind;state='missing';value=$null}
+    if (-not $node) { return $argument }
+    if ($kind -ceq 'object') {
+        $reference = Get-FocusedReference $node $Document
+        if (-not $reference) { $argument.state='unsupported'; return $argument }
+        $argument.state='present'; $argument.value=$reference
+        $type = Get-FocusedText $arguments.Map['m_ObjectArgumentAssemblyTypeName']
+        if ($null -ne $type) { $argument.declaredType=$type }
+    } elseif ($node.Kind -ceq 'null') {
+        $argument.state='null'
+    } elseif ($node.Kind -ceq 'scalar') {
+        $argument.state='present'
+        $argument.value=if ($kind -ceq 'string') { Get-FocusedText $node } else { $node.Spelling }
+        if ($kind -ceq 'string' -and $node.Spelling -cne $argument.value) { $argument.spelling=$node.Spelling }
+    } else { $argument.state='unsupported' }
+    return $argument
+}
+
+function Get-AuthoredObject($Record, $Document) {
+    $row=[ordered]@{
+        name=Get-FocusedText $Record.Fields['m_Name']
+        fileID=$Record.FileID
+        active=Get-FocusedText $Record.Fields['m_IsActive']
+    }
+    $transform=$Document.TransformByOwner[$Record.FileID]
+    # Do not attribute the first transform on ambiguous or external ownership.
+    if (-not $transform -or $transform.Stripped -or
+        $Document.Warnings -contains 'Ambiguous authored Transform owner' -or
+        (Get-FocusedReference $transform.Fields['m_GameObject'] $Document).resolution -cne 'local') { return $row }
+    $row.transformFileID=$transform.FileID
+    $position=$transform.Root.Map['m_LocalPosition'].Map
+    if ($position) {
+        $row.localPosition=[ordered]@{}
+        foreach ($axis in 'x','y','z') { $row.localPosition[$axis]=Get-FocusedText $position[$axis] }
+    }
+    $parent=Get-FocusedReference $transform.Fields['m_Father'] $Document
+    if ($parent.resolution -ceq 'null') { $row.parentTransformFileID='0' }
+    if ($parent.resolution -ceq 'local') {
+        $target=$Document.ByID[$parent.fileID]
+        if ($target.Class -cin 'Transform','RectTransform') {
+            $row.parentTransformFileID=$target.FileID
+            if (-not $target.Stripped) { $row.parent=Get-FocusedOwner $target $Document }
+        }
+    }
+    return $row
+}
+
 function Get-FocusedAssetInspection($Context, $Snapshot, $Query, [int]$MaxGroups) {
-    $operation=if ($Query.callback) { 'callback' } else { 'prefabSources' }
+    $operation=if ($Query.callback) { 'callback' } elseif ($Query.objectNames) { 'objectNames' } else { 'prefabSources' }
+    if ($operation -ceq 'objectNames') {
+        $names=[Collections.Generic.HashSet[string]]::new([string[]]$Query.objectNames,[StringComparer]::Ordinal)
+    }
     $result=New-SerializedResult $Context $operation
     $result.Remove('groups')
     $result.source=$Snapshot.Identity
@@ -47,6 +110,15 @@ function Get-FocusedAssetInspection($Context, $Snapshot, $Query, [int]$MaxGroups
     $malformedPrefabSource=$false
     $malformedCallback=$false
     foreach ($record in $document.Objects) {
+        if ($operation -ceq 'objectNames') {
+            if ($record.ClassID -cne '1' -or $record.Stripped -or
+                -not $names.Contains((Get-FocusedText $record.Fields['m_Name']))) { continue }
+            $result.totalMatches++
+            if ($result.matches.Count -lt $MaxGroups) {
+                $result.matches.Add((Get-AuthoredObject $record $document))
+            }
+            continue
+        }
         if ($operation -ceq 'prefabSources') {
             $selector=$Query.prefabSources
             if ($record.ClassID -cne '1001' -or $record.Stripped -or ($selector.instanceFileID -and $record.FileID -cne $selector.instanceFileID)) { continue }
@@ -76,6 +148,8 @@ function Get-FocusedAssetInspection($Context, $Snapshot, $Query, [int]$MaxGroups
             $target=Get-FocusedReference $listener['m_Target'] $document
             $match=[ordered]@{sourceOwner=$owner;sourceComponentFileID=$record.FileID;eventField=$eventField;listenerIndex=$listenerIndex
                 method=$method;mode=$listener['m_Mode'].Spelling;callState=$listener['m_CallState'].Spelling;target=$target}
+            $argument=Get-FocusedCallbackArgument $listener $document
+            if ($argument) { $match.argument=$argument }
             if ($target.resolution -ceq 'local') {
                 $targetRecord=$document.ByID[$target.fileID]
                 $match.targetOwner=Get-FocusedOwner $targetRecord $document

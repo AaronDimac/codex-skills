@@ -1,6 +1,10 @@
 # Benchmark evidence
 
-The CSV files are curated extracts of the original local workflow reports. They contain 24 counted pairs across five completed batches. Each pair contains a dry and a Scene Context conversation for the same questions. Both passed every required check and the benchmark validated the pair. The files publish project and workflow names, Git commit hashes, artifact hashes, and measured counts. Raw prompts, answers, Unity files, private scenario packs, and transcript contents stay in the original local artifacts.
+The original Unity study's `runs.csv` and `pairs.csv` are curated extracts of local workflow reports. They contain 24 counted pairs across five completed batches. Each pair contains a dry and a Scene Context conversation for the same questions. Both passed every required check and the benchmark validated the pair. These files publish project and workflow names, Git commit hashes, artifact hashes, and measured counts. Raw answers, Unity files, private scenario packs, and transcript contents stay in the original local artifacts.
+
+The later [Documentation comparison](../documentation-real-repository-comparison.md) and [saved callback comparison](../unity-saved-callback-comparison.md) have separate per-run CSVs. They use different tasks and quality checks and include runs that missed checks; their totals are not part of the 24 pairs described below. Candidate prompts and synthetic fixture generators support the linked pilot reports.
+
+Run each fixture generator from its own empty scratch directory. It creates a `runs` directory and refuses to run if that directory already exists.
 
 - [runs.csv](runs.csv) identifies each batch and its configuration. `repeats_per_workflow` is the configured repetition count. Use `pairs.csv` for the actual published sample size.
 - [pairs.csv](pairs.csv) contains one row per counted pair, identified by `run`, `workflow`, and `repeat`. Join `run` to `runs.csv`.

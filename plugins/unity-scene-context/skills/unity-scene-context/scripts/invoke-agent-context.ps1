@@ -338,17 +338,10 @@ function Assert-StatusTokenFresh {
     return [pscustomobject]@{ kind = 'token'; runtimeFresh = $true; capturedAtUtc = $payload.capturedAtUtc; ageSeconds = [Math]::Max(0, [int]$age); editorSessionId = $payload.sessionId }
 }
 
-$resolver = Join-Path $PSScriptRoot 'resolve-unity-project-root.ps1'
-if (-not (Test-Path -LiteralPath $resolver -PathType Leaf)) { throw "Unity root resolver is missing: $resolver" }
-$resolverArguments = @('-StartPath', $StartPath)
-if (-not [string]::IsNullOrWhiteSpace($UnityProjectRoot)) { $resolverArguments = @('-UnityProjectRoot', $UnityProjectRoot) + $resolverArguments }
-if ($AllowLegacyProjectRoot) { $resolverArguments += '-AllowLegacyProjectRoot' }
-$rootOutput = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $resolver @resolverArguments
-if ($LASTEXITCODE -ne 0) { throw "Unity project root resolution failed." }
-$root = [string]($rootOutput | Select-Object -Last 1)
-if ([string]::IsNullOrWhiteSpace($root)) { throw 'Unity project root resolution returned no path.' }
+$root = Resolve-AgentContextProjectRoot -UnityProjectRoot $UnityProjectRoot -StartPath $StartPath -AllowLegacyProjectRoot:$AllowLegacyProjectRoot
 $queryInput = if ($QueryJsonPath) { if (-not (Test-Path -LiteralPath $QueryJsonPath -PathType Leaf)) { throw "QueryJsonPath does not exist: $QueryJsonPath" }; Get-Content -Raw -LiteralPath $QueryJsonPath } else { $QueryJson }
 $query = Read-JsonObject -Json $queryInput -Name 'QueryJson'
+Assert-AgentContextFieldSelection $query
 if ($TargetJsonPath) {
     if (-not (Test-Path -LiteralPath $TargetJsonPath -PathType Leaf)) { throw "TargetJsonPath does not exist: $TargetJsonPath" }
     $target = Read-JsonObject -Json (Get-Content -Raw -LiteralPath $TargetJsonPath) -Name 'TargetJson'

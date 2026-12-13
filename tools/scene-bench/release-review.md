@@ -1,0 +1,17 @@
+# Unity dependency review, 12 December 2026
+
+The [dependency contract](../../plugins/unity-scene-context/skills/unity-scene-context/references/unity-cli-dependency.json) moves the stable installer targets from CLI 1.2.0 and Pipeline 1.0.1 to CLI 1.3.0 and Pipeline 1.1.0. The operation probe floor and older tested releases remain supported. CLI and package installation are opt-in. No global CLI update was performed.
+
+## Evidence
+
+- Unity's update check selected [CLI 1.3.0](https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.3.0/latest.json). The downloaded win32-x64 binary matched SHA-256 `30842a29752a182fc618106bf376385659cb1b64b1fc295da4a2ca047df0d107`. The [bootstrap](https://public-cdn.cloud.unity3d.com/hub/prod/cli/install.ps1) still matched the pinned SHA-256. Release information came from `unity changelog --target 1.3.0` and the [release index](https://docs.unity.com/en-us/unity-cli/release-notes). No independently dated 1.3.0 forum announcement was located. The [Unity skill source](https://github.com/Unity-Technologies/skills/tree/47a7723ca7f8d4e8fccd26eeb9bb98ab29716ae3/skills/unity-cli) was identified by its main branch revision on the review date.
+- The [official registry](https://packages.unity.com/com.unity.pipeline) selected Pipeline 1.1.0, published according to the package changelog on 9 December. The registry SHA-1 is `5d81101b72287fa047ebad31da47575e02b92568`. Minimum Editor is 6000.0. The package declares Test Framework 1.1.33, Mono.Cecil 1.11.6, Newtonsoft.Json 3.0.2 and the UIElements, JSON serialization and screen capture built-in modules. These are Unity Package Manager dependencies. The plugin does not pin or replace the user's project-wide resolutions. The dedicated lab retained the Editor version required for the comparison.
+- The synthetic campaign held Codex CLI at 0.177.1 for all arms. The subsequent project campaign held it at 0.177.3 across arms. The pinned repository PowerShell 7.6.6 ran regressions. Neither is a plugin-managed dependency. No new runtime library was introduced.
+
+## Compatibility decisions
+
+**Breaking changes outside the adapters.** The new CLI retired or renamed bundled skill names, changed validation failures for cloud-build target bodies and returns direct JSON for some Unity 7 dialog and lifecycle commands. The installer suppresses vendor skill setup. The read-only adapter permits console status and console get, so no new mutating commands or dialog response parsers were added.
+
+**Relevant changes.** Pipeline adds root, depth and component filtering for scene hierarchy queries and improves modal timeout messages. Its transitional handling of ArgumentException will change in a later major release. Keep errors and incomplete coverage explicit. The standalone exporter still serves the schema-3 bridge. Build reports, editor saves, play-mode roles, terrain operations and build automation remain outside this integration.
+
+**Observed behavior.** The pinned CLI accepted exact package installation with `--version` and `--no-skill`. A generated project resolved the registry package, compiled the exporter and returned a clean grouped console status. The saved workflow suite passed 164 real-CLI assertions and the review suite passed 38. The installer, wizard and workflow fixtures cover pinned targets, preservation of customizations, approval of newer prerelease replacements and isolation of dependency metadata. This does not establish support for other operating systems, Unity 7, an actual blocking dialog or replacing an existing global installation.

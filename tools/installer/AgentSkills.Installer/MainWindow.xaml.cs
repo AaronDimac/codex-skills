@@ -34,6 +34,9 @@ public sealed record ProjectCandidate(string Path, string Label, string EditorVe
 public sealed record ReviewComponent
 {
     public required string Name { get; init; }
+    public string? Destination { get; init; }
+    // A planned destination can be a label when CLI discovery has no path yet.
+    public bool HasDestinationPath => Destination is not null && Path.IsPathFullyQualified(Destination);
     public required string Action { get; init; }
     public required string Details { get; init; }
 }
@@ -75,6 +78,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         if (DesignerProperties.GetIsInDesignMode(this)) return;
+
+        var area = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, area.Width);
+        MinHeight = Math.Min(MinHeight, area.Height);
+        Width = Math.Min(Width, area.Width);
+        Height = Math.Min(Height, area.Height);
 
         Skills.ItemsSource = choices;
         var skillView = CollectionViewSource.GetDefaultView(choices);
@@ -343,8 +352,7 @@ public partial class MainWindow : Window
         foreach (var op in operations)
         {
             var details = new List<string>();
-            if (op!["destination"] is JsonNode destination) details.Add(destination.ToString());
-            if (op["installedVersion"] is not null || op["version"] is not null) details.Add($"{op["installedVersion"]?.ToString() ?? "Missing"} → {op["version"]}");
+            if (op!["installedVersion"] is not null || op["version"] is not null) details.Add($"{op["installedVersion"]?.ToString() ?? "Missing"} → {op["version"]}");
             if (op["message"] is JsonNode message) details.Add(message.ToString());
             if (op["blocker"] is JsonNode blocker) details.Add(blocker.ToString());
             var kind = op["kind"]?.ToString();
@@ -358,6 +366,7 @@ public partial class MainWindow : Window
             summary.Add(new ReviewComponent
             {
                 Name = componentName,
+                Destination = op["destination"]?.ToString(),
                 Action = DisplayAction(op["action"]),
                 Details = string.Join("\n", details)
             });
@@ -460,6 +469,7 @@ public partial class MainWindow : Window
         resultsAction = ResultsAction.Close;
         logPath = null;
         OutcomeProblem.Text = "";
+        ResultComponents.ItemsSource = null;
         OutcomeSummary.Text = verificationOnly ? "Verifying setup…" : "Installing…";
         ResultLogButton.Visibility = Visibility.Collapsed;
         ResultText.Clear();
@@ -478,7 +488,6 @@ public partial class MainWindow : Window
                     Announce($"{ComponentName(data["kind"]?.ToString())}: {data["verification"]?["message"]?.ToString() ?? data["status"]?.ToString()}");
                 }
                 ResultText.AppendText(record["type"]?.GetValue<string>() == "log" ? data["message"]?.ToString() + Environment.NewLine : $"{data["name"]} · {data["kind"]}: {data["verification"]?["message"]?.ToString() ?? data["status"]?.ToString()}\n");
-                ResultText.ScrollToEnd();
             }));
             RenderOutcome(result, verificationOnly);
         }
@@ -520,40 +529,57 @@ public partial class MainWindow : Window
             : "";
         SetLiveText(OutcomeProblem, failure is null ? failureMessage : $"Failed operation: {DescribeOperation(failure)}\n{failureMessage}");
         if (operations.Count > 0)
-            OutcomeSummary.Text = string.Join("\n\n", operations.OfType<JsonObject>().Select(op =>
-                $"{DescribeOperation(op)}\n{DescribeVerification(op["verification"])}"));
-        else if (keepPreviousSummary && OutcomeSummary.Text.Length > 0)
-            OutcomeSummary.Text = "Previously reported\n" + OutcomeSummary.Text;
+        {
+            OutcomeSummary.Text = "";
+            ResultComponents.ItemsSource = operations.OfType<JsonObject>().Select(op => new ReviewComponent
+            {
+                Name = OperationTitle(op),
+                Destination = op["destination"]?.ToString(),
+                Action = VerificationState(op["verification"]),
+                Details = op["verification"]?["message"]?.ToString() ?? ""
+            }).ToArray();
+        }
+        else if (keepPreviousSummary && ResultComponents.HasItems)
+        {
+            OutcomeSummary.Text = "Previously reported";
+        }
         else
+        {
+            ResultComponents.ItemsSource = null;
             OutcomeSummary.Text = "No completed operations were reported.";
+        }
         logPath = result["logPath"]?.GetValue<string>() ?? logPath;
         ResultLogButton.Visibility = logPath is not null && File.Exists(logPath) ? Visibility.Visible : Visibility.Collapsed;
         ResultText.AppendText($"\nResult: {result["status"]}\n{result["message"]}\n");
         if (result["backupRoot"] is JsonNode backup) ResultText.AppendText($"Backups and recovery plan: {backup}\n");
         if (logPath is not null) ResultText.AppendText($"Diagnostic log: {logPath}\n");
         GoTo(2);
+        ResultsScroll.ScrollToTop();
         UpdateButtons();
     }
 
     private static string DescribeOperation(JsonNode operation)
     {
-        var name = (operation["name"] ?? operation["operation"])?.ToString();
-        var kind = operation["kind"]?.ToString();
-        var title = kind is null ? name ?? "Setup" : name is null ? ComponentName(kind) : $"{ComponentName(kind)} · {name}";
+        var title = OperationTitle(operation);
         return operation["destination"] is JsonNode destination ? $"{title} — {destination}" : title;
     }
 
-    private static string DescribeVerification(JsonNode? verification)
+    private static string OperationTitle(JsonNode operation)
     {
-        var state = verification?["status"]?.ToString() switch
+        var name = (operation["name"] ?? operation["operation"])?.ToString();
+        var kind = operation["kind"]?.ToString();
+        return kind is null ? name ?? "Setup" : name is null ? ComponentName(kind) : $"{ComponentName(kind)} · {name}";
+    }
+
+    private static string VerificationState(JsonNode? verification)
+    {
+        return verification?["status"]?.ToString() switch
         {
             "ready" => "Ready",
             "activationPending" => "Activation pending",
             "warning" => "Needs attention",
             _ => "Unverified"
         };
-        var message = verification?["message"]?.ToString();
-        return string.IsNullOrWhiteSpace(message) ? state : $"{state}. {message}";
     }
 
     private static void CheckResult(JsonObject result)
@@ -561,10 +587,20 @@ public partial class MainWindow : Window
         if (result["status"]?.GetValue<string>() == "failed") throw new IOException(result["message"]?.GetValue<string>() ?? "Installer failed.");
     }
 
+    private void RememberWorkspace(string path)
+    {
+        // Settings store oldest first. Keep the latest spelling when loading older duplicates.
+        var workspace = Path.TrimEndingDirectorySeparator(path.Trim().Replace('/', '\\'));
+        if (workspace.Length == 0) return;
+        knownWorkspaces.RemoveAll(existing => existing.Equals(workspace, StringComparison.OrdinalIgnoreCase));
+        knownWorkspaces.Add(workspace);
+    }
+
     private void TrackLocations()
     {
-        if (Directory.Exists(WorkspacePath.Text) && !knownWorkspaces.Contains(WorkspacePath.Text)) knownWorkspaces.Add(WorkspacePath.Text);
+        if (NeedsRepository && Directory.Exists(WorkspacePath.Text.Trim())) RememberWorkspace(WorkspacePath.Text);
         if (Directory.Exists(ProjectPath.Text) && !knownProjects.Contains(ProjectPath.Text)) knownProjects.Add(ProjectPath.Text);
+        RefreshHistory();
     }
 
     private void LoadSettings()
@@ -577,9 +613,9 @@ public partial class MainWindow : Window
             sourceMode = settings["sourceMode"]?.GetValue<string>() ?? "local";
             WorkspacePath.Text = settings["workspace"]?.GetValue<string>() ?? "";
             ProjectPath.Text = settings["project"]?.GetValue<string>() ?? "";
-            foreach (var item in settings["workspaces"]?.AsArray() ?? []) knownWorkspaces.Add(item!.GetValue<string>());
+            foreach (var item in settings["workspaces"]?.AsArray() ?? []) RememberWorkspace(item!.GetValue<string>());
             foreach (var item in settings["projects"]?.AsArray() ?? []) knownProjects.Add(item!.GetValue<string>());
-            HistoryStatus.Text = $"Remembered locations: {knownWorkspaces.Count} workspaces, {knownProjects.Count} Unity projects.";
+            RefreshHistory();
         }
         catch (JsonException) { Status.Text = "Saved settings could not be read. Select your source again."; }
     }
@@ -620,6 +656,7 @@ public partial class MainWindow : Window
         var path = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar);
         if (!path.Equals(root, StringComparison.OrdinalIgnoreCase) && !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) { DiscoveryStatus.Text = "Choose a project inside the selected repository."; return; }
         discoveryTimer.Stop(); lastDiscovery = WorkspacePath.Text.Trim();
+        ProjectCandidates.SelectedIndex = -1;
         ProjectPath.Text = path; plan = null;
         DiscoveryStatus.Text = "Explicit project selected. Unity markers and package manifest will be checked before review.";
     }
@@ -636,7 +673,14 @@ public partial class MainWindow : Window
         }
         await Work(async () => { if (Steps.SelectedIndex == 0) await CreatePlan(); else await Apply(); });
     }
-    private void Back(object sender, RoutedEventArgs e) { if (!busy && Steps.SelectedIndex > 0) { plan = null; GoTo(0); } }
+    private void Back(object sender, RoutedEventArgs e)
+    {
+        if (busy || Steps.SelectedIndex == 0) return;
+        plan = null;
+        GoTo(0);
+        Announce("Choose which skills to install or update.");
+        SetupScroll.ScrollToTop();
+    }
     private void CloseResults(object sender, RoutedEventArgs e) { if (!busy) Close(); }
     private void Cancel(object sender, RoutedEventArgs e) { if (cancelPath is not null) { File.WriteAllText(cancelPath, "cancel"); CancelButton.IsEnabled = false; Status.Text = "Stop requested. Waiting for the current operation to settle."; } }
     private async Task VerifySetup()
@@ -795,6 +839,8 @@ public partial class MainWindow : Window
     private void UseCoreSetup(object sender, RoutedEventArgs e) { SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = true; InstallPipeline.IsChecked = false; UpdateSetupControls(); }
     private void CliRepairTargetChanged(object sender, TextChangedEventArgs e)
     {
+        if (ReferenceEquals(sender, ProjectPath))
+            ProjectTitle.Text = "Unity project · " + Path.GetFileName(Path.TrimEndingDirectorySeparator(ProjectPath.Text));
         ClearSetupError(ReferenceEquals(sender, CliPath) ? CliError : ProjectError);
         if (RepairCli is null) return;
         RepairCli.IsChecked = false;
@@ -814,13 +860,12 @@ public partial class MainWindow : Window
     }
     private void UpdateProjectLocation()
     {
-        if (CliRecovery is null) return;
+        if (!IsInitialized) return;
         bool needsUnity = NeedsUnityProject;
         if (!NeedsRepository) ClearSetupError(RepositoryError);
         if (!needsUnity) ClearSetupError(ProjectError);
         ProjectLocation.Visibility = NeedsRepository ? Visibility.Visible : Visibility.Collapsed;
         UnityProjectFields.Visibility = needsUnity ? Visibility.Visible : Visibility.Collapsed;
-        ProjectRecovery.Header = needsUnity ? "Scan and location history" : "Location history";
         discoveryTimer.Stop();
         if (!IsLoaded || loadingSettings || !needsUnity) return;
         var repository = WorkspacePath.Text.Trim();
@@ -866,10 +911,10 @@ public partial class MainWindow : Window
                 : "The scan could not finish. Choose a project folder inside the repository.";
             DiscoveryIssues.Text = string.Join("\n", result["issues"]!.AsArray().Take(5).Select(i => i!.ToString()));
             DiscoveryDetails.Visibility = DiscoveryIssues.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ProjectRecovery.IsExpanded = DiscoveryDetails.Visibility == Visibility.Visible;
+            DiscoveryDetails.IsExpanded = DiscoveryDetails.Visibility == Visibility.Visible;
             Announce(DiscoveryStatus.Text);
         }
-        catch { ProjectRecovery.IsExpanded = true; DiscoveryStatus.Text = "Discovery failed. Check the repository path and access permissions, then scan again."; throw; }
+        catch { DiscoveryStatus.Text = "Discovery failed. Check the repository path and access permissions, then scan again."; throw; }
         finally { if (File.Exists(cancelPath)) File.Delete(cancelPath); cancelPath = null; CancelButton.Visibility = Visibility.Collapsed; }
     }
     private void ProjectSelected(object sender, SelectionChangedEventArgs e)
@@ -884,21 +929,68 @@ public partial class MainWindow : Window
     private void ShowCoreSetup(string version) => CoreSetupButton.Visibility = int.TryParse(version.Split('.')[0], out int major) && major < 6000 ? Visibility.Visible : Visibility.Collapsed;
     private void WindowKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape) return;
+        // Let the native selector dismiss its popup before Escape can close the wizard.
+        if (e.Key != Key.Escape || DropDownOpen) return;
         e.Handled = true;
         if (busy) Cancel(sender, new RoutedEventArgs()); else Close();
     }
+    private void RefreshHistory()
+    {
+        HistoryItems.ItemsSource = knownWorkspaces.AsEnumerable().Reverse().ToArray();
+        RepositoryHistory.Visibility = knownWorkspaces.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void SelectHistory(object sender, RoutedEventArgs e)
     {
-        if (busy) return;
-        var dialog = new Window { Title = "Remembered locations", Width = 660, Height = 400, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var panel = new DockPanel { Margin = new Thickness(16) }; var list = new ListBox();
-        foreach (var path in knownWorkspaces) list.Items.Add("Workspace: " + path);
-
-        var use = new Button { Content = "Use selected location" }; DockPanel.SetDock(use, Dock.Bottom); panel.Children.Add(use); panel.Children.Add(list); dialog.Content = panel;
-        use.Click += (_, _) => { if (list.SelectedItem is not string selected) return; WorkspacePath.Text = selected[11..]; dialog.Close(); };
-        dialog.ShowDialog();
+        if (busy || sender is not Button { DataContext: string path }) return;
+        WorkspacePath.Text = path;
+        RepositoryHistory.IsExpanded = false;
+        WorkspacePath.Focus();
     }
+
+    private async void CopyPath(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string { Length: > 0 } path } button) return;
+        try
+        {
+            Clipboard.SetText(path);
+            button.Content = "Copied";
+            await Task.Delay(1500);
+            button.Content = "Copy path";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            Announce("Clipboard unavailable. Select the path and press Ctrl+C to try again.");
+        }
+    }
+
+    private void SetupScrollChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Use the outer viewport so showing the scrollbar cannot flip the breakpoint.
+        if (!e.WidthChanged) return;
+        bool wide = e.NewSize.Width >= 824;
+        ColumnGap.Width = new GridLength(wide ? 16 : 0);
+        OptionsColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumn(ProjectOptions, wide ? 2 : 0);
+        Grid.SetRow(ProjectOptions, wide ? 0 : 1);
+        ProjectOptions.Margin = wide ? default : (Thickness)FindResource("SectionGap");
+    }
+
+    private bool DropDownOpen => Scope.IsDropDownOpen || CodexRoute.IsDropDownOpen ||
+        ProjectCandidates.IsDropDownOpen || SetupMode.IsDropDownOpen;
+
+    private void ScrollPage(object sender, MouseWheelEventArgs e)
+    {
+        // A closed, focused ComboBox can change selection on wheel input. Let only an
+        // open dropdown own the wheel. Text editors also contain a ScrollViewer.
+        if (DropDownOpen) return;
+        e.Handled = true;
+        ((ScrollViewer)sender).RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent
+        });
+    }
+
     private void WindowClosing(object? sender, CancelEventArgs e) { if (DesignerProperties.GetIsInDesignMode(this)) return; if (busy) { e.Cancel = true; Cancel(this, new RoutedEventArgs()); Status.Text = "Waiting for the current operation to settle. Completed steps remain installed; close again when it finishes."; } else { discoveryTimer.Stop(); SaveSettings(); releases.Dispose(); } }
 
     public async Task RenderSmokeTestAsync(string output)
@@ -923,11 +1015,38 @@ public partial class MainWindow : Window
         WorkspacePath.Text = workspace; Scope.SelectedIndex = 1;
         SetupMode.SelectedIndex = 1; LiveInspection.IsChecked = false;
         ClientChoices.Children.OfType<CheckBox>().Single(c => (string)c.Tag == "Agents").IsChecked = true;
-        async Task Capture(string name)
+        async Task SettleLayout()
         {
-            InvalidateVisual(); UpdateLayout();
+            UpdateLayout();
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             UpdateLayout();
+        }
+        async Task CheckPageWheel(ScrollViewer page, FrameworkElement target)
+        {
+            page.ScrollToTop();
+            await SettleLayout();
+            var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+            {
+                RoutedEvent = Mouse.PreviewMouseWheelEvent
+            };
+            target.RaiseEvent(wheel);
+            await SettleLayout();
+            if (!wheel.Handled || page.VerticalOffset <= 0 || page.ScrollableWidth > 0)
+                throw new InvalidOperationException($"Wheel input over {target.Name} did not scroll {page.Name}.");
+        }
+        void CheckDestination(ItemsControl components, int index, string expected, bool canCopy)
+        {
+            if (components.ItemContainerGenerator.ContainerFromIndex(index) is not ContentPresenter row ||
+                row.ContentTemplate.FindName("CopyDestination", row) is not Button copy ||
+                row.ContentTemplate.FindName("DestinationRow", row) is not DockPanel destination ||
+                !destination.IsVisible || !Equals(copy.Tag, expected) || copy.IsVisible != canCopy)
+                throw new InvalidOperationException($"Incorrect path or copy action in {components.Name} row {index}.");
+        }
+
+        async Task Capture(string name)
+        {
+            InvalidateVisual();
+            await SettleLayout();
             var bitmap = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(this);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -1050,7 +1169,43 @@ public partial class MainWindow : Window
             SelectedOnly.IsChecked = false;
             if (Skills.Items.Count != choices.Count) throw new InvalidOperationException("Clearing search did not restore the catalog.");
             SetupMode.SelectedIndex = 0;
+            SetupScroll.ScrollToTop();
             await Capture("setup-recommended");
+            if (!Equals(CopyProject.Tag, project) || !ProjectTitle.Text.EndsWith("game", StringComparison.Ordinal))
+                throw new InvalidOperationException("The project label or copy action lost the selected path.");
+            Width = MinWidth; Height = MinHeight;
+            await SettleLayout();
+            if (Grid.GetRow(ProjectOptions) != 1 || WorkspacePath.TextWrapping != TextWrapping.Wrap)
+                throw new InvalidOperationException("The compact layout did not stack columns and wrap the repository.");
+            Scope.Focus();
+            await CheckPageWheel(SetupScroll, Scope);
+            if (Scope.SelectedIndex != 1) throw new InvalidOperationException("Wheel input changed the installation scope.");
+            Scope.IsDropDownOpen = true;
+            await SettleLayout();
+            if (!DropDownOpen) throw new InvalidOperationException("The scope dropdown did not open.");
+            var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), Environment.TickCount, Key.Escape)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent
+            };
+            Scope.RaiseEvent(escape);
+            if (!escape.Handled)
+            {
+                escape.RoutedEvent = Keyboard.KeyDownEvent;
+                Scope.RaiseEvent(escape);
+            }
+            await SettleLayout();
+            if (DropDownOpen || !IsVisible) throw new InvalidOperationException("Escape did not dismiss just the dropdown.");
+            ProjectLocation.BringIntoView();
+            await Capture("project-small");
+            Width = 920; Height = 650;
+            await SettleLayout();
+            if (Grid.GetColumn(ProjectOptions) != 2 || SetupScroll.ScrollableWidth > 0)
+                throw new InvalidOperationException("The medium layout did not restore the second column.");
+            Width = Math.Max(1340, defaultWidth); Height = defaultHeight;
+            SetupScroll.ScrollToTop();
+            await Capture("setup-wide");
+            Width = defaultWidth;
+            SetupScroll.ScrollToTop();
 #pragma warning disable WPF0001 // Preview both WPF themes without changing Windows settings.
             var originalTheme = ThemeMode;
             try
@@ -1118,22 +1273,28 @@ public partial class MainWindow : Window
             if (Steps.SelectedIndex != 1 || plan is null || !ReviewSkills.Text.Contains(selectedSkill.Name, StringComparison.Ordinal))
                 throw new InvalidOperationException("Review did not include the hidden selection: " + Status.Text);
             if (ReviewSummary.Items.Cast<ReviewComponent>().SingleOrDefault() is not { Action: "Install" } component ||
-                !component.Details.Contains(workspace, StringComparison.Ordinal))
+                component.Destination?.Contains(workspace, StringComparison.Ordinal) != true)
                 throw new InvalidOperationException("Review did not show the planned action and destination.");
             await Capture("step-2");
             Width = MinWidth; Height = MinHeight;
             await Capture("review-small");
+            FileDetails.IsExpanded = true;
+            await CheckPageWheel(ReviewScroll, ReviewText);
+            FileDetails.IsExpanded = false;
+            ReviewScroll.ScrollToTop();
             var realPlan = plan!;
             var reviewFixture = JsonNode.Parse("""
                 {"operations":[
                   {"kind":"portable","action":"install","files":[{"state":"conflict","path":"C:\\Example\\SKILL.md"}]},
                   {"kind":"marketplace","action":"install","collision":true,"marketplace":"example","previousRoot":"C:\\Old","destination":"C:\\New","files":[]},
-                  {"kind":"unityCli","action":"replace","requiresApproval":true,"installedVersion":"2.0","version":"1.2","files":[]},
+                  {"kind":"unityCli","action":"replace","destination":"User-global Unity CLI","requiresApproval":true,"installedVersion":"2.0","version":"1.2","files":[]},
                   {"kind":"project","action":"install","requiresApproval":true,"pipeline":{"action":"replace","version":"2.0","target":"1.0"},"files":[]}
                 ],"warnings":[]}
                 """)!.AsObject();
             RenderReview(reviewFixture, Request());
             await Capture("review-approvals-small");
+            CheckDestination(ReviewSummary, 1, @"C:\New", true);
+            CheckDestination(ReviewSummary, 2, "User-global Unity CLI", false);
             if (NextButton.IsEnabled || ConflictNotice.Visibility != Visibility.Visible ||
                 MarketplaceNotice.Visibility != Visibility.Visible || dependencyApprovals.Length != 2 ||
                 !MarketplaceLocations.Text.Contains("C:\\Old", StringComparison.Ordinal))
@@ -1158,10 +1319,21 @@ public partial class MainWindow : Window
             if (!File.Exists(Path.Combine(workspace, ".agents", "skills", selectedSkill.Name, "SKILL.md"))) throw new InvalidOperationException("Desktop installation did not create the selected portable skill.");
             if (!Equals(NextButton.Content, "Close") || CloseResultsButton.Visibility != Visibility.Collapsed ||
                 !Status.Text.StartsWith("Setup complete.", StringComparison.Ordinal) ||
-                !OutcomeSummary.Text.Contains(selectedSkill.Name, StringComparison.Ordinal))
+                !ResultComponents.Items.Cast<ReviewComponent>().Any(row =>
+                    row.Name.Contains(selectedSkill.Name, StringComparison.Ordinal) && row.Destination == component.Destination))
                 throw new InvalidOperationException("Successful installation did not identify completed work and offer Close.");
             Width = defaultWidth; Height = defaultHeight;
+            if (!ResultText.Text.Contains(workspace, StringComparison.Ordinal))
+                throw new InvalidOperationException("Operation details lost the Unicode workspace path.");
             await Capture("step-3");
+            CheckDestination(ResultComponents, 0, component.Destination!, true);
+            Width = MinWidth; Height = MinHeight;
+            OperationDetails.IsExpanded = true;
+            await CheckPageWheel(ResultsScroll, ResultText);
+            OperationDetails.IsExpanded = false;
+            await SettleLayout();
+            ResultsScroll.ScrollToTop();
+            Width = defaultWidth; Height = defaultHeight;
             var resultFixture = JsonNode.Parse("""
                 {"completed":[{"kind":"portable","name":"documentation","verification":{"status":"ready","message":"Installation verified."}},
                               {"kind":"project","name":"unity-scene-context","verification":{"status":"activationPending","message":"Open Unity."}}],
@@ -1178,11 +1350,19 @@ public partial class MainWindow : Window
                     resultFixture["failedOperation"] = new JsonObject { ["kind"] = "unityCli", ["name"] = "unity-scene-context" };
                 RenderOutcome(resultFixture, verificationOnly: false);
                 if (!Equals(NextButton.Content, action) || CloseResultsButton.Visibility != Visibility.Visible ||
-                    !OutcomeSummary.Text.Contains("documentation", StringComparison.Ordinal) ||
+                    !ResultComponents.Items.Cast<ReviewComponent>().Any(row => row.Name.Contains("documentation", StringComparison.Ordinal)) ||
                     (status == "failed" && !OutcomeProblem.Text.Contains("Unity CLI", StringComparison.Ordinal)))
                     throw new InvalidOperationException($"Results did not offer {action} and show completed work for {status}.");
                 if (status == "activationPending") await Capture("results-activation-pending");
             }
+            RenderOutcome(new JsonObject { ["status"] = "failed" }, verificationOnly: true, keepPreviousSummary: true);
+            if (ResultComponents.Items.Count != 2 || OutcomeSummary.Text != "Previously reported")
+                throw new InvalidOperationException("A failed verification lost or mislabelled earlier results.");
+            RenderOutcome(JsonNode.Parse("""
+                {"status":"completed","completed":[{"kind":"unityCli","destination":"User-global Unity CLI"}]}
+                """)!.AsObject(), verificationOnly: false);
+            await SettleLayout();
+            CheckDestination(ResultComponents, 0, "User-global Unity CLI", false);
             var verificationFixture = new JsonObject { ["status"] = "verified", ["operations"] = resultFixture["completed"]!.DeepClone() };
             RenderOutcome(verificationFixture, verificationOnly: true);
             if (!Equals(NextButton.Content, "Verify setup"))
@@ -1201,8 +1381,30 @@ public partial class MainWindow : Window
             await Work(VerifySetup);
             if (Status.Text != "Setup verified." || !Equals(NextButton.Content, "Close"))
                 throw new InvalidOperationException("The verification command did not report the existing setup as ready: " + Status.Text);
-            GoTo(0); Width = MinWidth; Height = MinHeight;
+            Back(this, new RoutedEventArgs()); Width = MinWidth; Height = MinHeight;
             SkillSearch.Clear();
+            if (!HistoryItems.Items.Contains(workspace))
+                throw new InvalidOperationException("The installed workspace was not added to repository history.");
+            RememberWorkspace(fixture);
+            RememberWorkspace(workspace.ToUpperInvariant() + "/");
+            TrackLocations();
+            if (HistoryItems.Items.Count != 2 || !Equals(HistoryItems.Items[0], workspace) ||
+                !Equals(HistoryItems.Items[1], fixture))
+                throw new InvalidOperationException("Repeated workspace use did not update or deduplicate history.");
+            WorkspacePath.Text = Path.Combine(fixture, new string('w', 130), "Deep folder");
+            RepositoryHistory.IsExpanded = true;
+            await SettleLayout();
+            if (WorkspacePath.LineCount < 2 || SetupScroll.ScrollableWidth > 0)
+                throw new InvalidOperationException("The long repository path did not wrap.");
+            HistoryItems.BringIntoView();
+            await Capture("history-small");
+            var historyItem = HistoryItems.ItemContainerGenerator.ContainerFromItem(workspace);
+            var historyButton = (Button)VisualTreeHelper.GetChild(historyItem, 0);
+            historyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (WorkspacePath.Text != workspace || RepositoryHistory.IsExpanded)
+                throw new InvalidOperationException("Choosing a repository did not restore its exact path.");
+            SkillSearch.Focus();
+            SetupScroll.ScrollToTop();
             await Capture("setup-small");
             SkillSearch.Text = instructionSkill.Name;
             await Capture("setup-filtered-small");

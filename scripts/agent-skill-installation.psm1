@@ -61,22 +61,6 @@ function Get-AgentSkillDestination {
     Assert-AgentPathWithinRoot -Root $installRoot -Path (Join-Path $skillsRoot $Name)
 }
 
-function Assert-AgentPlainPath {
-    param([string]$Path)
-    $cursor = [IO.Path]::GetFullPath($Path)
-    $initial=$cursor
-    while ($cursor) {
-        if (Test-Path -LiteralPath $cursor) {
-            $item = Get-Item -LiteralPath $cursor -Force
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not ($IsMacOS -and $cursor -cin @('/var','/tmp','/etc'))) { throw "Linked paths are not supported by the installer: $cursor" }
-            if($cursor -ne $initial -and -not $item.PSIsContainer){throw "An installation parent is a file: $cursor"}
-        }
-        $parent = Split-Path -Parent $cursor
-        if ($parent -eq $cursor) { break }
-        $cursor = $parent
-    }
-}
-
 function Get-AgentContainedPath {
     param([string]$Root, [string]$Relative)
     if ([IO.Path]::IsPathRooted($Relative) -or [string]::IsNullOrWhiteSpace($Relative) -or $Relative.Contains(':')) { throw "Invalid relative installation path: $Relative" }
@@ -97,6 +81,7 @@ function Get-AgentHash {
 function Get-AgentGitExclude {
     param([string]$Workspace)
     if(-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)){return $null}
+    $Workspace=ConvertTo-AgentFullPath $Workspace
     $oldPreference=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try{
         $top=& git -C $Workspace rev-parse --show-toplevel 2>$null
@@ -153,4 +138,4 @@ function Get-AgentFilePlan {
     }
 }
 
-Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Get-AgentSkillSource, Get-AgentInstallableSkill, Get-AgentSkillDestination, Assert-AgentPlainPath, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude
+Export-ModuleMember -Function Get-AgentPowerShellPath, Get-AgentPathComparison, Get-AgentPathComparer, ConvertTo-AgentFullPath, Test-AgentPathEqual, Assert-AgentPathWithinRoot, Get-AgentSkillsRoot, Get-AgentSkillSource, Get-AgentInstallableSkill, Get-AgentSkillDestination, Assert-AgentPlainPath, Add-AgentGitExclusion, Get-AgentContainedPath, Get-AgentHash, Get-AgentFilePlan, Get-AgentGitExclude

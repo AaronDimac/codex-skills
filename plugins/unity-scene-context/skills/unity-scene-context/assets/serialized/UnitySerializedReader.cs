@@ -34,18 +34,20 @@ namespace UnitySerialized {
    var b=new StringBuilder();for(int i=1;i<s.Length-1;i++){char c=s[i];if(c!='\\'){b.Append(c);continue;}if(++i>=s.Length-1)throw Bad("Malformed escape");c=s[i]; string codes="0abtnvfre_ \"/\\"; string values="\0\a\b\t\n\v\f\r\u001b\u00a0 \"/\\";int k=codes.IndexOf(c);if(k>=0)b.Append(values[k]);else if(c=='u'||c=='U'||c=='x'){int len=c=='U'?8:c=='u'?4:2;if(i+len>=s.Length)throw Bad("Malformed Unicode escape");int code=Int32.Parse(s.Substring(i+1,len),NumberStyles.HexNumber);b.Append(Char.ConvertFromUtf32(code));i+=len;}else throw Bad("Unsupported escape");}return b.ToString();
   }
   static string StripComment(string s) {char q='\0';for(int i=0;i<s.Length;i++){char c=s[i];if(q!='\0'){if(c=='\\'&&q=='"'){i++;continue;}if(c==q){if(q=='\''&&i+1<s.Length&&s[i+1]=='\''){i++;continue;}q='\0';}continue;}if(c=='\''||c=='"')q=c;else if(c=='#'&&(i==0||Char.IsWhiteSpace(s[i-1])))return s.Substring(0,i).TrimEnd();}return s;}
-  Node Inline(string text,int depth) {
+  Node Inline(string text,int depth,string field=null) {
    text=StripComment(text.Trim());Node n;
-   if(text.StartsWith("{")||text.StartsWith("[")){bool map=text[0]=='{'; if(text.Length<2||text[text.Length-1]!=(map?'}':']'))throw Bad("Malformed inline collection");n=New(map?"mapping":"sequence",depth);if(map)n.Map=new Dictionary<string,Node>(StringComparer.Ordinal);else n.Items=new List<Node>(); foreach(string p in Split(text.Substring(1,text.Length-2))){if(map){int c=Colon(p);if(c<0)throw Bad("Malformed inline mapping");string key=Key(p.Substring(0,c));if(n.Map.ContainsKey(key))throw Bad("Duplicate key");n.Map.Add(key,Inline(p.Substring(c+1),depth+1));}else n.Items.Add(Inline(p,depth+1));}return n;}
+   if(text.StartsWith("{")||text.StartsWith("[")){bool map=text[0]=='{'; if(text.Length<2||text[text.Length-1]!=(map?'}':']'))throw Bad("Malformed inline collection");n=New(map?"mapping":"sequence",depth);if(map)n.Map=new Dictionary<string,Node>(StringComparer.Ordinal);else n.Items=new List<Node>(); foreach(string p in Split(text.Substring(1,text.Length-2))){if(map){int c=Colon(p);if(c<0)throw Bad("Malformed inline mapping");string key=Key(p.Substring(0,c));if(n.Map.ContainsKey(key))throw Bad("Duplicate key");n.Map.Add(key,Inline(p.Substring(c+1),depth+1,key));}else n.Items.Add(Inline(p,depth+1));}return n;}
    n=New("scalar",depth);n.Spelling=text;
    if(text.StartsWith("'")||text.StartsWith("\"")){n.Value=Unquote(text);return n;}
    if(text.StartsWith("!")||text.StartsWith("&")||text.StartsWith("*"))throw Bad("Tags, anchors and aliases unsupported");
    if(text.StartsWith("}")||text.StartsWith("]")||text.Contains(": "))throw Bad("Malformed plain scalar");
+   // A Unity GUID can look like an integer or an exponent with leading zeroes.
+   if(field=="guid" && Regex.IsMatch(text,@"^[0-9a-fA-F]{32}$")){n.Value=text;return n;}
    if(text==""||text=="null"||text=="Null"||text=="NULL"||text=="~"){n.Kind="null";n.Value=null;}else if(text=="true"||text=="false")n.Value=text=="true";else {decimal number;if(Regex.IsMatch(text,@"^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$")&&Decimal.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out number))n.Value=number;else n.Value=text;}return n;
   }
   string Key(string s) { s=s.Trim();if(s.Length==0||s=="<<"||s.StartsWith("!")||s.StartsWith("&")||s.StartsWith("*"))throw Bad("Unsupported key");return s.StartsWith("'")||s.StartsWith("\"")?Unquote(s):s; }
   static bool Closed(string s) {char q='\0';int nest=0;for(int i=0;i<s.Length;i++){char c=s[i];if(q!='\0'){if(c=='\\'&&q=='"'){i++;continue;}if(c==q){if(q=='\''&&i+1<s.Length&&s[i+1]=='\''){i++;continue;}q='\0';}continue;}if(c=='\''||c=='"')q=c;else if(c=='{'||c=='[')nest++;else if(c=='}'||c==']')nest--;}return q=='\0'&&nest==0;}
-  Node Value(string text,int indent,int depth) {
+  Node Value(string text,int indent,int depth,string field=null) {
    text=StripComment(text.Trim());if((text.StartsWith("\"")||text.StartsWith("'")||text.StartsWith("{")||text.StartsWith("["))&&!Closed(text)){
     var continuation=new StringBuilder(text);while(!Closed(continuation.ToString())){
      if(pos>=lines.Length||lines[pos].StartsWith("---"))throw Bad("Unclosed multiline value");
@@ -60,11 +62,11 @@ namespace UnitySerialized {
     bool fold=text[0]=='>';var parts=new List<string>();int contentIndent=-1;while(pos<lines.Length){string line=lines[pos];if(line.Trim().Length!=0&&Indent(line)<=indent)break;if(line.Trim().Length!=0&&contentIndent<0)contentIndent=Indent(line);if(line.Trim().Length!=0&&Indent(line)<contentIndent)throw Bad("Malformed multiline indentation");parts.Add(line.Trim().Length==0?"":line.Substring(contentIndent));pos++;}
     var b=new StringBuilder();for(int i=0;i<parts.Count;i++){b.Append(parts[i]);if(i<parts.Count-1)b.Append(fold&&parts[i].Length>0&&parts[i+1].Length>0?" ":"\n");}string v=b.ToString();if(parts.Count==0)v="";else if(text.Contains("-"))v=v.TrimEnd('\n');else if(!text.Contains("+"))v=v.TrimEnd('\n')+"\n";else v+="\n";Node n=New("scalar",depth);n.Value=v;n.Spelling=text;return n;
    }
-   if(text.Length>0){Node n=Inline(text,depth);if(n.Kind=="scalar"&&!(text.StartsWith("'")||text.StartsWith("\""))){while(pos<lines.Length&&lines[pos].Trim().Length>0&&Indent(lines[pos])>indent){string continuation=lines[pos].Trim();if(Colon(continuation)>=0||continuation.StartsWith("- "))throw Bad("Unexpected scalar child");n.Value=Convert.ToString(n.Value,CultureInfo.InvariantCulture)+" "+continuation;n.Spelling+=" "+continuation;pos++;}}return n;}
+   if(text.Length>0){Node n=Inline(text,depth,field);if(n.Kind=="scalar"&&!(text.StartsWith("'")||text.StartsWith("\""))){while(pos<lines.Length&&lines[pos].Trim().Length>0&&Indent(lines[pos])>indent){string continuation=lines[pos].Trim();if(Colon(continuation)>=0||continuation.StartsWith("- "))throw Bad("Unexpected scalar child");n.Value=Convert.ToString(n.Value,CultureInfo.InvariantCulture)+" "+continuation;n.Spelling+=" "+continuation;pos++;}}return n;}
    Skip();if(pos<lines.Length&&!lines[pos].StartsWith("---")&&(Indent(lines[pos])>indent||(Indent(lines[pos])==indent&&(lines[pos].TrimStart().StartsWith("- ")||lines[pos].Trim()=="-"))))return Block(Indent(lines[pos]),depth);
    return Inline("",depth);
   }
-  void Pair(Node map,string text,int indent,int depth) {int c=Colon(text);if(c<0)throw Bad("Expected mapping key");string k=Key(text.Substring(0,c));if(map.Map.ContainsKey(k))throw Bad("Duplicate key");map.Map.Add(k,Value(text.Substring(c+1),indent,depth+1));}
+  void Pair(Node map,string text,int indent,int depth) {int c=Colon(text);if(c<0)throw Bad("Expected mapping key");string k=Key(text.Substring(0,c));if(map.Map.ContainsKey(k))throw Bad("Duplicate key");map.Map.Add(k,Value(text.Substring(c+1),indent,depth+1,k));}
   Node Block(int indent,int depth) {
    Skip();bool seq=lines[pos].TrimStart().StartsWith("- ")||lines[pos].Trim()=="-";Node n=New(seq?"sequence":"mapping",depth);if(seq)n.Items=new List<Node>();else n.Map=new Dictionary<string,Node>(StringComparer.Ordinal);
    while(pos<lines.Length){Skip();if(pos>=lines.Length||lines[pos].StartsWith("---")||Indent(lines[pos])<indent)break;if(Indent(lines[pos])!=indent)throw Bad("Unexpected indentation");string text=lines[pos].Substring(indent);bool dash=text.StartsWith("- ")||text=="-";if(seq!=dash)break;pos++;
