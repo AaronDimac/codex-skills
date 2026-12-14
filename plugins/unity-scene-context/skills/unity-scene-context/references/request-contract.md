@@ -49,7 +49,9 @@ Limits use positive values or defaults. `maxResults` bounds returned collections
 
 ## Artifacts, fingerprints, and provenance
 
-`Library/AgentContext/artifact-manifest.json` atomically catalogs request/operation/fingerprint, normalized project and content identities, Editor session, timestamps, response/result paths, sizes, status, provenance, supersession/shared-result data, and reference counts. Exporter writes and pruning share an exclusive lock.
+Exporter 3.5.1 keeps up to 32 reusable results in memory per Editor session. A hit requires the same fingerprint and existing outputs within five minutes of the original computation. Reuse updates eviction priority without extending that deadline. Inspector batches preserve target order. Project, hierarchy, play mode, undo and redo events clear the index. A domain reload starts a new session. Status, refresh and maintenance operations always run live in the Editor.
+
+The exporter writes individual responses and results under `Library/AgentContext`. Live requests and offline lookup ignore legacy manifests. The 30-second status token checks Editor readiness independently of result age. During setup, `editorStatus -VerifyBundledExporter` requires both the live response and its status output to report the version in the bundled exporter source. Ordinary schema-compatible inspections do not require a version match.
 
 Fingerprints use `SHA256`, algorithm version `2`, over a property-order-independent canonical request (excluding `requestId`, applying defaults, sorting set-like projections/types/filters/roots, and including limits), normalized project identity, Unity/exporter/schema versions, Editor session, and operation content identities. Saved assets/scenes use Unity dependency hashes; dirty loaded scenes use a canonical live-object hash. Inputs are echoed for diagnosis.
 
@@ -65,7 +67,11 @@ Responses include `requestedProjections`, `completedProjections`, `partialProjec
 
 ## Explicit maintenance
 
-Nothing is pruned automatically. Submit `maintainArtifacts` with `maintenance.prune: true`; defaults are 30 retention days and 200 request groups. `dryRun` reports candidates without deleting them. Retained references protect shared result files; readiness data and active requests are never removed.
+By default, responses have `transient: true`. Idle polls examine up to eight envelopes per pass with a five-millisecond soft budget. Status artifacts become eligible after one minute and other transient groups after five minutes. A cache hit renews the original files' reader grace period. Read results promptly. Closed or busy Editors can delay cleanup.
+
+For later inspection, set top-level `keepArtifacts: true` or pass `-KeepArtifacts` to the single-query or session client. This computes independent output and excludes it from automatic cleanup. Status stays transient. Older responses without the transient flag also survive automatic cleanup. Use `-AllowCached` to opt into offline fallback.
+
+To prune retained history explicitly, submit `maintainArtifacts` with `maintenance.prune: true`. The defaults keep up to 200 request groups from the last 30 days, plus groups within the five-minute reader grace period. Preview with `dryRun`. Maintenance reconstructs ownership from local responses and protects retained outputs. It leaves queued requests, readiness files, unclaimed results and legacy manifests alone.
 
 ```json
 {"schemaVersion":"3.0","requestId":"prune-preview-01","operation":"maintainArtifacts","query":{},"limits":{},"maintenance":{"prune":true,"dryRun":true,"retentionDays":30,"maxRequestGroups":200}}

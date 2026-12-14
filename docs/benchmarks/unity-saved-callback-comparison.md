@@ -52,7 +52,7 @@ The CLI reported the fixture's Editor ready. Its console status showed no errors
 
 The hierarchy result in this fixture did not include callback listener identities or the receiver script, so it did not replace Scene Context's focused callback projection. The new `sceneDirty` signal describes open scenes or an open prefab; it is not interchangeable with the exporter's active-scene freshness contract. These observations support further experimentation, but do not establish that new Pipeline commands reduce agent work.
 
-The recommended Pipeline target remains 1.0.1. This single happy-path check did not validate blocked-dialog timeouts, dirty scenes, deeper or ambiguous hierarchies, other Editor versions, macOS/Linux, or a full installer upgrade and recovery cycle. Do not interpret it as qualification of 1.1.0 for automatic installation.
+At the time of this pilot the recommended Pipeline target was 1.0.1. The [subsequent dependency review](../../tools/scene-bench/release-review.md) documents the upgrade to 1.1.0. This single happy-path check did not validate blocked-dialog timeouts, dirty scenes, deeper or ambiguous hierarchies, other Editor versions, macOS/Linux, or a full installer upgrade and recovery cycle. Do not interpret it as qualification of 1.1.0 for automatic installation.
 
 ## Unity evidence-routing prompt pilot
 

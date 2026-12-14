@@ -61,7 +61,11 @@ The session sequence should normally be:
 editorStatus → findObjects → batchObjectDetails or sceneWiringSummary → optional final editorStatus
 ```
 
-The wrapper accepts a bounded JSON array of entries with `operation`, `query` or `queryFile`, `target` or `targetFile`, `limits` or `limitsFile`, and optional `timeoutSeconds`. It performs at most one bounded status refresh/retry when a token expires. Do not retry malformed queries, unsupported operations, or missing exporter installations.
+The wrapper accepts a bounded JSON array of entries with `operation`, `query` or `queryFile`, `target` or `targetFile`, `limits` or `limitsFile`, and optional `timeoutSeconds`. The wrapper renews an expired status token before dispatch, including with CLI recovery disabled. Do not retry malformed queries, unsupported operations, or missing exporter installations.
+
+Pass `-BatchInspectorQueries` to combine adjacent scene `objectDetails` entries with matching projections, filters, limits and timeouts. The session returns one `batchObjectDetails` summary per combined group. Read `objects` in input order and check each record's `errorCode` before using `details`. Omit the switch when you need one summary per input.
+
+Live results are temporary. Pass `-KeepArtifacts` for an inspection you need later. See [retention and cleanup](request-contract.md#explicit-maintenance).
 
 Submit the smallest focused operation. Read the response and only the exact absolute `outputPaths` it names. Search large JSONL results with a bounded filter. If the Editor is unavailable, use the [saved helpers](serialized-analysis-contract.md) and label the source in your answer.
 

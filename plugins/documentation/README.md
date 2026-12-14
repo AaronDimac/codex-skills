@@ -29,6 +29,9 @@ For a review or audit request, expect findings with source locations and suggest
 
 The portable workflow lives in [SKILL.md](skills/documentation/SKILL.md). Follow the shared [update and customization guidance](../../docs/installation.md#update-and-preserve-customizations) and [removal instructions](../../docs/installation.md#remove-portable-skills).
 
-## Limitations
+## Evidence and limitations
+
+The [20-run comparison](../../docs/benchmarks/documentation-real-repository-comparison.md) tested the full skill against a shorter prompt on five repository tasks. Both missed details, including installation scope. Check scope and defaults against the current installer before publishing.
+
 
 The skill guides an agent; it does not install documentation generators or guarantee correctness. Verification depends on available repository evidence and tools. It reports unverified commands, assumptions, and inaccessible references. It is intended for documentation-focused requests rather than routine coding with incidental documentation edits.

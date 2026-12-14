@@ -44,7 +44,7 @@ Following this comparison, the full skill gained a focused check of related unch
 This earlier pilot used synthetic fixtures on Windows on December 10, 2026. No Git commits were created.
 
 
-The baseline was the repository Documentation skill (SHA-256 `E7E2F77CF38C3539C3B2984F537F452F2B62953D224FA8E28BEB63A169E91D7A`). The [short candidate](evidence/documentation-prompt-candidate.md) was an experimental rewrite (SHA-256 `BE8C450033D79FC487322E889810A08A42699C503E5D358EFAD00DF2BA4637C1`). The [fixture generator](evidence/documentation-prompt-fixtures.py) records the synthetic repositories and task prompts.
+The baseline was the repository Documentation skill (SHA-256 `E7E2F77CF38C3539C3B2984F537F452F2B62953D224FA8E28BEB63A169E91D7A`). The [short candidate](evidence/documentation-prompt-candidate.md) was an experimental rewrite (SHA-256 `BE8C450033D79FC487322E889810A08A42699C503E5D358EFAD00DF2BA4637C1`). The [fixture generator](https://github.com/AaronDimac/codex-skills/blob/main/docs/benchmarks/evidence/documentation-prompt-fixtures.py) records the synthetic repositories and task prompts.
 
 Three tasks asked for an API migration guide, an onboarding README, and a documentation review. Each prompt received all source files inline and instructed the worker not to call tools. Two fresh Codex CLI 0.172.0 sessions per task and condition ran sequentially, reversing condition order in the second repetition. The CLI used its default model; the model identifier was not captured. Sessions received the same task and evidence within each pair. Total input includes cached input. The task fixtures and outputs were reviewed manually for the requested API defaults and migration, the first-check instructions, and the three documentation inaccuracies.
 
@@ -60,7 +60,7 @@ Candidate total input was 10.6% lower, but uncached input was 40,856 versus 37,4
 
 ### Follow-up with fixture access
 
-To test actual source discovery, eight fresh workers then operated on separate copies of the fixtures using the same inherited model settings: one per condition for the API, onboarding, review, and a [multi-file audit](evidence/documentation-audit-fixtures.py). They were instructed to use only the assigned prompt and fixture; paired workers ran concurrently, so elapsed time is not comparable. Worker token usage was not captured.
+To test actual source discovery, eight fresh workers then operated on separate copies of the fixtures using the same inherited model settings: one per condition for the API, onboarding, review, and a [multi-file audit](https://github.com/AaronDimac/codex-skills/blob/main/docs/benchmarks/evidence/documentation-audit-fixtures.py). They were instructed to use only the assigned prompt and fixture; paired workers ran concurrently, so elapsed time is not comparable. Worker token usage was not captured.
 
 Both API edits covered the signature, defaults, keyword-only options, retry scope, and migration. Both onboarding edits gave a working PowerShell first check, which their workers ran successfully; neither worker could run `make`. Both reviews found the three seeded inaccuracies. In the multi-file audit, both identified the broken link, incorrect overwrite and timestamp defaults, unsupported safe-retry claim, and missing first-use context. Both recognized that the abbreviated `--out` option is accepted rather than incorrectly reporting it as broken.
 

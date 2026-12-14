@@ -1,14 +1,14 @@
 # Contributing
 
-This is the maintainer entry point for development setup, repository architecture, and verification. For a worked packaging example, follow [Add a plugin or skill](docs/adding-plugins.md). User setup belongs in the [shared installation guide](docs/installation.md) and each plugin's README.
+Use this guide to build and test a change from a public checkout. To propose a change, clone your fork and open a pull request against the upstream repository. For a worked packaging example, follow [Add a plugin or skill](docs/adding-plugins.md). User setup belongs in the [shared installation guide](docs/installation.md) and each plugin's README.
 
 ## Set up a development checkout
 
-Use Windows x64, Linux x64, or macOS ARM64 with Git, Python 3, the .NET 10 SDK, and the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json). Regression fixtures compile temporary native apphosts using [tests/fixture-compiler.psm1](tests/fixture-compiler.psm1); runtime helpers need no additional SDK. Desktop installer and Unity Editor prerequisites belong to their [component-specific checks](#verification).
+Use Windows x64, Linux x64, or macOS ARM64 with Git, Python 3, the .NET 10 SDK, and the exact PowerShell version in [tests/toolchain.json](tests/toolchain.json). Regression fixtures compile temporary native apphosts using [tests/fixture-compiler.psm1](https://github.com/AaronDimac/codex-skills/blob/main/tests/fixture-compiler.psm1); runtime helpers need no additional SDK. Desktop installer and Unity Editor prerequisites belong to their [component-specific checks](#verification).
 
 ```powershell
 git clone https://github.com/AaronDimac/codex-skills.git
-cd codex-skills
+Set-Location codex-skills
 git switch -c my-first-change
 ```
 
@@ -27,13 +27,13 @@ Run the [shared regression runner](#verification) from this checkout's root. Suc
 | Plugin-root `scripts/`, `assets/` | Packaging or thin compatibility adapters |
 | [`scripts/`](scripts/) | Portable install/uninstall, shared file planning, and structured wizard adapter |
 | [`tools/installer/`](tools/installer/) | WPF desktop UI, release/download services, and bundle build |
-| [`tests/`](tests/) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
-| [`.github/workflows/checks.yml`](.github/workflows/checks.yml) | Plugin packaging and Windows security regressions on pull requests and pushes to `main` and `development` |
-| [`.github/workflows/portability.yml`](.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
+| [`tests/`](https://github.com/AaronDimac/codex-skills/tree/main/tests) | Packaging validation, isolated installer/client/parser tests, and manual integration checks |
+| [`.github/workflows/checks.yml`](https://github.com/AaronDimac/codex-skills/blob/main/.github/workflows/checks.yml) | Lightweight plugin packaging validation on pull requests and pushes to `main` and `development` |
+| [`.github/workflows/portability.yml`](https://github.com/AaronDimac/codex-skills/blob/main/.github/workflows/portability.yml) | On-demand Linux x64 and macOS ARM64 regressions, including macOS case-sensitive volume checks |
 
 Prefer one plugin per independently installable capability. A plugin is the versioned packaging unit and can contain several portable skills. Marketplace installation selects a plugin; portable installation selects a skill. See the [authoring guide](docs/adding-plugins.md) for naming, manifests, and catalog registration.
 
-The wizard discovers catalog entries, reads manifests and optional descriptors, then calls the [structured installer interface](tools/installer/README.md#structured-installer-interface). Keep provider-neutral runtime dependencies inside the skill directory: portable installation does not copy neighboring plugins or repository-root files. Release bundles contain published plugins, installer scripts, and selected root files; maintainer-only skills and test suites other than the toolchain pin are excluded.
+The wizard discovers catalog entries, reads manifests and optional descriptors, then calls the [structured installer interface](tools/installer/README.md#structured-installer-interface). Keep provider-neutral runtime dependencies inside the skill directory: portable installation does not copy neighboring plugins or repository-root files. Release bundles include published plugins, installer scripts, the toolchain pin and offline documentation. Keep the [bundle file list](https://github.com/AaronDimac/codex-skills/blob/main/tools/installer/build-release.ps1) in sync with local links. Link to the public repository for development files that stay outside the ZIP. Exclude private guides, maintainer skills and tests.
 
 ## Local customization
 
@@ -61,9 +61,9 @@ pwsh -NoProfile -File ./tests/run-regression.ps1
 
 The runner also checks whitespace and plugin packaging. Real Unity Editor checks and the CLI transport benchmark have separate commands below. The GitHub portability workflow downloads the pinned PowerShell archive and verifies its published SHA-256 checksum. For toolchain updates, change the pin, run the regression suite locally on Windows, and dispatch the portability workflow.
 
-The `packaging` and Windows `security-regression` checks run for pull requests and pushes to `main` and `development`. The latter runs the shared regression suite and desktop installer core tests. Confirm both checks passed for the exact commit before releasing it. The public draft release workflow also refuses to build without a successful `security-regression` check for the public commit.
+The `packaging` and Windows `security-regression` checks run for pull requests and pushes to `main` and `development`. The latter runs the shared regression suite and desktop installer core tests. Check both results on the commit you submit.
 
-Run Windows regressions locally on Windows x64 with the command above. For desktop installer changes, also run the [Release build and installer tests](tools/installer/README.md#build-and-run-from-source). For Linux or macOS coverage, maintainers can dispatch [macOS and Linux regression](.github/workflows/portability.yml) from the Actions tab and select the branch to check.
+Run Windows regressions locally on Windows x64 with the command above. For desktop installer changes, also run the [Release build and installer tests](tools/installer/README.md#build-and-run-from-source). For Linux or macOS coverage, maintainers can dispatch [macOS and Linux regression](https://github.com/AaronDimac/codex-skills/blob/main/.github/workflows/portability.yml) from the Actions tab and select the branch to check.
 
 ### Skill validation
 
@@ -89,7 +89,9 @@ pwsh -NoProfile -File ./tests/unity-scene-context.editor.ps1 `
   -EditorPath '<absolute-path-to-Editor-executable>' -EditorVersion '<installed-editor-version>'
 ```
 
-This launches the Editor against its own temporary project. Windows Editor verification is required for exporter changes. Native macOS/Linux verification remains a follow-up gate for promoting live workflows from experimental: check project installation, domain reload/readiness recovery, discovery/details, related sessions, and artifact cleanup.
+This launches the Editor against its own temporary project. It exercises cache invalidation and cleanup, then measures status, cached and fresh requests with zero and 10,000 historical entries. Add `-PipelineCliPath '<absolute-path-to-CLI-executable>'` to install Pipeline 1.1.0 in the fixture and repeat the installer's same-process readiness check three times per history size. This option requires package access or a populated Unity package cache.
+
+Windows Editor verification is required for exporter changes. Native macOS/Linux verification remains a follow-up gate for promoting live workflows from experimental. Check project installation, domain reload/readiness recovery, discovery/details, related sessions, and artifact cleanup.
 
 CI sets `USC_CASE_SENSITIVE_ROOT` to a temporary Linux directory or a mounted case-sensitive macOS volume. Set it locally to exercise case-distinct project discovery; otherwise that volume-specific check is reported as skipped.
 
@@ -115,7 +117,7 @@ Add `--project <absolute-project> --editor` only for an existing connected Edito
 pwsh -NoProfile -File tests/unity-cli-benchmark.tests.ps1
 ```
 
-The benchmark is excluded from installation and ordinary regression execution.
+The release-review skill and benchmark are excluded from installation; the benchmark is also excluded from ordinary regression execution.
 
 The separate [agent benchmark launcher](plugins/unity-scene-context/skills/unity-scene-context/references/benchmark.md) is bundled with the skill. The shared runner includes `tests/unity-context-benchmark.ps1` and `tests/unity-workflow-benchmark.ps1` for offline fixture coverage. Run `pwsh -NoProfile -File ./tests/unity-live-evidence.ps1` separately to check compact live callback fileIDs and status-token reuse against a fake bridge. Real model sessions consume Codex usage and are run manually. The agent benchmark does not replace the CLI transport benchmark or Editor integration tests.
 
@@ -125,4 +127,4 @@ For one billable task pair with a disposable Windows Editor project, run `pwsh -
 
 Review `git diff` and `git status` for unintended files. Keep generated project context, credentials, caches, build outputs, and machine-specific paths out of commits. Update the documentation nearest the changed contract and link to it instead of duplicating it. Report checks actually run, their results, and unavailable Editor/client verification.
 
-Plugins are versioned independently in their manifests. The desktop installer has its own version. See [Draft a release](tools/installer/README.md#draft-a-release) for the attested release workflow.
+Plugins are versioned independently in their manifests. The desktop installer has its own version.

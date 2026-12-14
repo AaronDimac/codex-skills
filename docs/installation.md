@@ -30,8 +30,10 @@ For either terminal route, open PowerShell 7 (`pwsh`), clone once, and run subse
 
 ```powershell
 git clone https://github.com/AaronDimac/codex-skills.git
-cd codex-skills
+Set-Location codex-skills
 ```
+
+For a workspace install, use the absolute path of the project where you want the skill. In a PowerShell window open at that project root, run `(Get-Location).Path` to get the path. Run the installer from the skills checkout. Passing `-RepoRoot .` there would install into the checkout itself.
 
 ## Install a portable skill
 

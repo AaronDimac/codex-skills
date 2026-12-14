@@ -19,6 +19,8 @@ For current local coordinates use **`-View Transform`** with the scene path. Com
 
 For live values, run `scripts/invoke-agent-context.ps1 -UnityProjectRoot "<root>" -Operation objectDetails -QueryJson '{"scenePath":"Assets/Main.unity","objectName":"Player","componentTypes":["Health"],"include":["serializedFields"],"fieldPaths":["speed"]}'`. Use the serialized path without a component prefix. Select `references` for object links. For prefabs use `prefabDetails` and `assetPath`. Read only returned `outputPaths`. Use `editorStatus` for loaded scenes and dirty flags. See the [Editor workflow](references/live-editor-workflow.md) for discovery and recovery.
 
+For related live reads, use `scripts/invoke-agent-context-session.ps1` to reuse the readiness token. Add `-BatchInspectorQueries` to group compatible adjacent scene object queries and check each returned object's error. Read temporary outputs promptly. Use `-KeepArtifacts` only when you need [retained history](references/request-contract.md#explicit-maintenance).
+
 ## Saved workflows
 
 For simple authored names or counts, search anchored fields in the requested file. For two closely related files, try a bounded `git diff --no-index` first (exit 1 means differences). Check object IDs, parents and references before inferring a match. Avoid broad searches for common fields. Saved files cannot establish unsaved state.

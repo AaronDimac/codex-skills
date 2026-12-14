@@ -21,6 +21,7 @@ param(
 Import-Module (Join-Path $PSScriptRoot 'agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSScriptRoot 'unity-pipeline-install.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $PSScriptRoot 'agent-context-client.psm1') -DisableNameChecking
 Assert-ScenePipelineArguments $InstallUnityPipeline $ReplaceUnityPipeline $UnityPipelineVersion ($PSBoundParameters.ContainsKey('UnityPipelineVersion'))
 function FullPath([string]$p){(ConvertTo-AgentFullPath $p)}
 function Relative([string]$base,[string]$target){$target.Substring($base.Length).TrimStart('\','/').Replace('\','/')}
@@ -58,7 +59,7 @@ if ($PSCmdlet.ShouldProcess($destination,'Install Unity Scene Context exporter')
     }
     New-Item -ItemType Directory -Path $context -Force | Out-Null
     $managed = @($files | ForEach-Object { [ordered]@{path=(Relative $source $_.FullName);sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash} })
-    $metadata = [ordered]@{schemaVersion='3.0';installerVersion='4.4.1';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$ownedEntries;legacyRuntimePath=(Join-Path $project 'AgentContext')}
+    $metadata = [ordered]@{schemaVersion='3.0';installerVersion='4.6.0';projectRoot=$project;managedFiles=$managed;excludePath=$excludePath;excludeEntries=$entries;addedExcludeEntries=$ownedEntries;legacyRuntimePath=(Join-Path $project 'AgentContext')}
     if ($previous.pipeline) { $metadata.pipeline = $previous.pipeline }
     Write-ProjectMetadata $metadata
     if ($excludePath) {
@@ -75,13 +76,13 @@ $pipelineArguments = @{ Project=$project; InstallUnityPipeline=$InstallUnityPipe
 $pipeline = Invoke-ScenePipelineInstall @pipelineArguments
 if (-not $WhatIfPreference -and (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
     $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json -AsHashtable
-    $metadata.installerVersion = '4.4.1'
     if ($InstallUnityPipeline -or -not $metadata.pipeline) { $metadata.pipeline = $pipeline }
     Write-ProjectMetadata $metadata
 }
 
 if (-not $WhatIfPreference) {
     $readyPath = Join-Path $context 'exporter-ready.json'
+    $expectedExporter = Get-AgentContextBundledExporterVersion
     $deadline = (Get-Date).ToUniversalTime().AddSeconds($WaitForReadySeconds)
     $ready = $null
     while ((Get-Date).ToUniversalTime() -lt $deadline) {
@@ -90,17 +91,17 @@ if (-not $WhatIfPreference) {
                 $candidate = Get-Content -Raw -LiteralPath $readyPath | ConvertFrom-Json
                 $running = $true
                 try { Get-Process -Id ([int]$candidate.editorProcessId) -ErrorAction Stop | Out-Null } catch { $running = $false }
-                if ([string]$candidate.schemaVersion -eq '3.0' -and (Test-AgentPathEqual ([string]$candidate.projectPath) $project) -and $running) { $ready = $candidate; break }
+                if ($candidate.exporterVersion -ceq $expectedExporter -and [string]$candidate.schemaVersion -eq '3.0' -and (Test-AgentPathEqual ([string]$candidate.projectPath) $project) -and $running) { $ready = $candidate; break }
             } catch { }
         }
         Start-Sleep -Milliseconds 250
     }
     if ($null -eq $ready) {
-        Write-Warning "Unity exporter installed, activation pending: no fresh schema-3 readiness record and running Unity process appeared within $WaitForReadySeconds seconds. Keep Unity open, focus it, and retry the status preflight."
+        Write-Warning "Unity exporter installed, activation pending: no matching exporter $expectedExporter schema-3 readiness record and running Unity process appeared within $WaitForReadySeconds seconds. Keep Unity open, focus it, and retry the status preflight."
     } else {
         $client = Join-Path $PSScriptRoot 'invoke-agent-context.ps1'
         try {
-            $status = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $client -Operation editorStatus -UnityProjectRoot $project -TimeoutSeconds ([Math]::Max(1, [Math]::Min(30, $WaitForReadySeconds))) 2>&1
+            $status = & (Get-AgentPowerShellPath) -NoProfile -ExecutionPolicy Bypass -File $client -Operation editorStatus -VerifyBundledExporter -UnityProjectRoot $project -TimeoutSeconds ([Math]::Max(1, [Math]::Min(30, $WaitForReadySeconds))) 2>&1
             if ($LASTEXITCODE -ne 0) { throw ($status -join [Environment]::NewLine) }
             Write-Host "Unity exporter is ready and editorStatus succeeded for project $project (schema $($ready.schemaVersion))."
         } catch {

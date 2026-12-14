@@ -272,9 +272,12 @@ function Get-Verification($Operation) {
             if($file.source -and (Get-AgentHash $file.path) -ne $file.sourceHash){return @{status='warning';message='Exporter files are missing or modified. Review setup to repair them.'}}
         }
         $client=Join-Path (Split-Path $Operation.script) 'invoke-agent-context.ps1'
-        $parameters=@{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=15;DisableCliRecovery=$true}
+        $parameters=@{Operation='editorStatus';UnityProjectRoot=$Operation.project;TimeoutSeconds=15;DisableCliRecovery=$true;VerifyBundledExporter=$true}
         $run=Invoke-Child $client $parameters @() 30
         $core=if($run.exitCode -eq 0){@{status='ready';message='Unity exporter status verified.'}}else{@{status='activationPending';message='Exporter installed; activation pending. Open and focus Unity, resolve dialogs, then verify.';details=$run.output+$run.error}}
+        if ($run.exitCode -ne 0 -and ($run.output + $run.error) -match 'exporter_version_pending') {
+            $core.message = 'Unity is still running a different exporter version. Refresh the project in Unity, wait for compilation, then verify again.'
+        }
         if($Operation.pipeline) {
             Import-Module (Join-Path (Split-Path $Operation.script) 'unity-cli-support.psm1') -DisableNameChecking
             Import-Module (Join-Path (Split-Path $Operation.script) 'unity-setup.psm1') -Force -DisableNameChecking

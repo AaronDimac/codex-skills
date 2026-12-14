@@ -107,6 +107,13 @@ try {
     Assert-True ($liveResult.freshness.kind -eq 'live') 'A newly exported response must be live'
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
 
+    $oldExporterJob = Start-FakeExporter -Root $projectRoot -RequestCount 1
+    $rejected = $false
+    try { & $client -Operation editorStatus -UnityProjectRoot $projectRoot -VerifyBundledExporter -DisableCliRecovery | Out-Null }
+    catch { if ($_.Exception.Message -notmatch 'exporter_version_pending') { throw }; $rejected = $true }
+    Wait-Job $oldExporterJob | Out-Null; Remove-Job $oldExporterJob
+    Assert-True $rejected 'Installation verification must reject an earlier exporter still loaded after a file update'
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'Library/AgentContext/Requests') -Filter '*.request.json' -File | Remove-Item -Force
     $queryPath = Join-Path $testRoot 'query-with-spaces.json'
     Set-Content -LiteralPath $queryPath -Value '{"scenePath":"Assets/Fixture.unity","objectName":"XR - ALUMAPRO","componentTypes":["UnityEngine.Collider"]}' -Encoding UTF8
     $cachedJob = Start-FakeExporter -Root $projectRoot -RequestCount 2 -TargetProvenance cached

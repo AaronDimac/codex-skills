@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$EditorPath,
-    [Parameter(Mandatory = $true)][string]$EditorVersion
+    [Parameter(Mandatory = $true)][string]$EditorVersion,
+    [string]$PipelineCliPath
 )
 Import-Module (Join-Path $PSScriptRoot '../plugins/unity-scene-context/skills/unity-scene-context/scripts/agent-platform.psm1') -DisableNameChecking
 $ErrorActionPreference = 'Stop'
@@ -18,7 +19,12 @@ try {
     $destination = Join-Path $fixture 'Assets/Editor/AgentContext'
     New-Item -ItemType Directory -Force -Path $destination, (Join-Path $fixture 'Packages'), (Join-Path $fixture 'ProjectSettings') | Out-Null
     $utf8 = New-Object Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText((Join-Path $fixture 'Packages/manifest.json'), '{"dependencies":{}}', $utf8)
+    $packages = '{"dependencies":{}}'
+    if ($PipelineCliPath) {
+        $PipelineCliPath = (Resolve-Path -LiteralPath $PipelineCliPath).Path
+        $packages = '{"dependencies":{"com.unity.pipeline":"1.1.0"}}'
+    }
+    [IO.File]::WriteAllText((Join-Path $fixture 'Packages/manifest.json'), $packages, $utf8)
     [IO.File]::WriteAllText((Join-Path $fixture 'ProjectSettings/ProjectVersion.txt'), ("m_EditorVersion: {0}" -f $EditorVersion), $utf8)
     $source = Join-Path $repositoryRoot 'plugins/unity-scene-context/skills/unity-scene-context/assets/unity/Editor/AgentContext'
     foreach ($file in Get-ChildItem -LiteralPath $source -Filter '*.cs' -File) {
@@ -77,9 +83,79 @@ try {
             throw "fieldPaths must return $fieldPath and all of its descendants, without unrelated fields"
         }
     }
+    $batchQueries = @(
+        @{operation='objectDetails';query=@{objectName='DependencyFreeFixture';include=@('transform')}},
+        @{operation='objectDetails';query=@{objectName='Absent';include=@('transform')}},
+        @{operation='objectDetails';query=@{objectName='DependencyFreeFixture';include=@('components')}}
+    )
+    $sessionArgs = @{UnityProjectRoot=$fixture; BatchInspectorQueries=$true; DisableCliRecovery=$true}
+    $batch = & (Join-Path $helpers 'invoke-agent-context-session.ps1') @sessionArgs -QueriesJson ($batchQueries | ConvertTo-Json -Depth 10)
+    if (!$batch.success -or $batch.queries.Count -ne 2 -or $batch.queries[0].operation -ne 'batchObjectDetails') {
+        throw "Expected one grouped Inspector batch and one independent projection. $($batch.errors | ConvertTo-Json -Compress)"
+    }
+    $records = (Get-Content -Raw -LiteralPath $batch.queries[0].outputPaths[0] | ConvertFrom-Json).objects
+    if ($records.Count -ne 2 -or $records[0].details.name -ne 'DependencyFreeFixture' -or !$records[1].errorCode) { throw 'Batch lost order or per-target errors' }
+    $reversed = & (Join-Path $helpers 'invoke-agent-context-session.ps1') @sessionArgs -QueriesJson ($batchQueries[1,0] | ConvertTo-Json -Depth 10) -KeepArtifacts
+    $reverseRecords = (Get-Content -Raw -LiteralPath $reversed.queries[0].outputPaths[0] | ConvertFrom-Json).objects
+    if (!$reverseRecords[0].errorCode -or $reverseRecords[1].details.name -ne 'DependencyFreeFixture') { throw 'Reordered batch reused the wrong records' }
+
+    # At the half-second polling interval, this crosses a one-second token lifetime.
+    $burst = @(@{operation='findObjects';query=@{objectName='DependencyFreeFixture'}}) * 7
+    $before = @(Get-ChildItem "$context/Results/*.editor-status.json").Count
+    $burstResult = & (Join-Path $helpers 'invoke-agent-context-session.ps1') @sessionArgs -QueriesJson ($burst | ConvertTo-Json -Depth 10) -StatusFreshnessSeconds 1
+    $negotiations = @(Get-ChildItem "$context/Results/*.editor-status.json").Count - $before
+    if (!$burstResult.success -or $burstResult.queries.Count -ne 7 -or $negotiations -lt 2 -or $negotiations -ge 7) {
+        throw "Expected token reuse and renewal across seven inspections. Negotiations $negotiations. $($burstResult.errors | ConvertTo-Json -Compress)"
+    }
+
+    $client = Join-Path $helpers 'invoke-agent-context.ps1'
+    $probe = @{UnityProjectRoot=$fixture; Operation='findObjects'; QueryJson='{"objectName":"DependencyFreeFixture"}'; DisableCliRecovery=$true}
+    $original = & $client @probe -KeepArtifacts
+    $hit = & $client @probe -StatusToken $original.statusToken
+    if ($original.provenance -ne 'live' -or $hit.provenance -ne 'cached' -or $original.outputPaths[0] -ne $hit.outputPaths[0]) { throw 'Expected same-session reuse' }
+    if ((Get-Content -LiteralPath $original.responsePath -Raw | ConvertFrom-Json).transient) { throw 'Retained history must survive idle cleanup' }
+    $history = Join-Path $context 'artifact-manifest.json'
+    if (Test-Path -LiteralPath $history) { throw 'Live requests unexpectedly created a manifest' }
+    foreach ($size in 0,10000) {
+        $entries = for ($i = 0; $i -lt $size; $i++) {
+            $id = "prior-$i"
+            $path = Join-Path $context "Responses/$id.response.json"
+            $record = '{"schemaVersion":"3.0","request":{"requestId":"' + $id + '","operation":"editorStatus"},"success":true,"outputPaths":[]}'
+            [IO.File]::WriteAllText($path, $record)
+            [IO.File]::SetLastWriteTimeUtc($path, [datetime]::UtcNow.AddDays(-1))
+            '{"requestId":"' + $id + '","status":"completed"}'
+        }
+        [IO.File]::WriteAllText($history, '{"entries":[' + ($entries -join ',') + ']}')
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $guard = [IO.File]::Open($history,'Open','ReadWrite','None')
+        try {
+            $artifactLock = [IO.File]::Open((Join-Path $context '.artifact.lock'),'OpenOrCreate','ReadWrite','None')
+            try { $status = & $client -UnityProjectRoot $fixture -Operation editorStatus -VerifyBundledExporter -DisableCliRecovery -TimeoutSeconds 15 }
+            finally { $artifactLock.Dispose() }
+            $elapsed = $timer.ElapsedMilliseconds
+            $live = & $client @probe -StatusToken $status.statusToken
+            if (!$status.runtimeFresh -or !$live.success -or $live.provenance -ne 'cached' -or $elapsed -ge 15000) { throw "History blocked live queries at $size entries" }
+            Write-Output "History $size entries, status ${elapsed}ms, inspection $($timer.ElapsedMilliseconds - $elapsed)ms"
+            $timer.Restart()
+            $cold = & $client @probe -KeepArtifacts -StatusToken $status.statusToken
+            if (!$cold.success -or $cold.provenance -ne 'live' -or $timer.ElapsedMilliseconds -ge 15000) { throw 'Fresh inspection blocked by history' }
+            Write-Output "Fresh inspection $($timer.ElapsedMilliseconds)ms"
+            if ($PipelineCliPath) {
+                Import-Module (Join-Path $helpers 'unity-cli-support.psm1') -DisableNameChecking
+                foreach ($attempt in 1..3) {
+                    $status = & $client -UnityProjectRoot $fixture -Operation editorStatus -VerifyBundledExporter -DisableCliRecovery -TimeoutSeconds 15
+                    $check = Invoke-SceneCliDiagnostics -Root $fixture -UnityCliPath $PipelineCliPath -TimeoutSeconds 15 -ExpectedEditorProcessId $process.Id -ReadinessOnly -WaitUntilReady
+                    if (!$status.runtimeFresh -or !$check.pipelineVisible -or !$check.ready -or $check.editor.pid -ne $process.Id -or $check.durationMs -ge 15000) {
+                        throw "Pipeline verification failed for fixture $fixture. $($check | ConvertTo-Json -Depth 5)"
+                    }
+                    Write-Output "Pipeline PID $($process.Id), attempt $attempt, $($check.durationMs)ms"
+                }
+            }
+        } finally { $guard.Dispose() }
+    }
     $diagnostics = & (Join-Path $helpers 'get-agent-context-diagnostics.ps1') -UnityProjectRoot $fixture -Probe -TimeoutSeconds 10 | ConvertFrom-Json
     if (-not $diagnostics.statusProbe.responded -or $null -ne $diagnostics.cli) { throw 'Healthy local diagnostics unexpectedly require CLI' }
-    if ([IO.File]::ReadAllText($manifest) -cne $manifestBefore -or [IO.File]::ReadAllText($manifest) -match 'com.unity.pipeline') { throw 'Package manifest changed during client queries' }
+    if ([IO.File]::ReadAllText($manifest) -cne $manifestBefore) { throw 'Package manifest changed during client queries' }
     if (Get-ChildItem -LiteralPath (Join-Path $fixture 'Assets') -Filter '*.unity' -Recurse) { throw 'Client queries saved an authored scene' }
     $workerChecks = Join-Path $fixture 'Library/WorkerBridgeChecks'
     $workerDeadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -96,6 +172,14 @@ try {
     $result = Join-Path $fixture 'Library/AgentContext/bridge-check-result.txt'
     if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $result)) {
         throw "Unity fixture check failed (exit $($process.ExitCode)). Log: $log"
+    }
+    $offlineBatch = & (Join-Path $helpers 'invoke-agent-context-session.ps1') @sessionArgs -QueriesJson ($batchQueries[1,0] | ConvertTo-Json -Depth 10) -AllowCached
+    if (!$offlineBatch.success -or $offlineBatch.runtimeFresh -or $offlineBatch.queries[0].outputPaths[0] -ne $reversed.queries[0].outputPaths[0]) {
+        throw 'Offline batch lookup must match target order despite additional Unity serialization fields'
+    }
+    $offline = & $client @probe -AllowCached -TimeoutSeconds 3
+    if ($offline.provenance -ne 'staleCached' -or $offline.runtimeFresh -or $offline.outputPaths[0] -ne $cold.outputPaths[0]) {
+        throw 'Offline inspection must label the latest preserved result as stale'
     }
     $verified = $true
     Get-Content -LiteralPath $result

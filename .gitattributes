@@ -1,0 +1,4 @@
+# Private development material. Export the release tree with git archive.
+/AGENTS.md export-ignore
+/.agents/skills export-ignore
+/docs/maintainers export-ignore

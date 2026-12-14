@@ -10,7 +10,14 @@ New-Item -ItemType Directory -Path $output -Force|Out-Null
 if($LASTEXITCODE){throw 'Plugin validation failed.'}
 $bundle=Join-Path $output 'skill-bundle.zip'
 $marketplace=Get-Content -Raw -LiteralPath (Join-Path $root '.agents/plugins/marketplace.json')|ConvertFrom-Json
-$bundlePaths=@('.agents/plugins/marketplace.json','tests/toolchain.json','LICENSE','README.md',':(glob)scripts/*')
+# Ship offline guides and evidence without pulling in private docs or benchmark executables.
+$bundlePaths = @(
+    '.agents/plugins/marketplace.json', 'tests/toolchain.json', 'LICENSE', ':(glob)scripts/*'
+    'README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'docs/installation.md', 'docs/adding-plugins.md'
+    ':(glob)docs/benchmarks/**/*.md', ':(glob)docs/benchmarks/evidence/*.csv', 'docs/benchmarks/live-input.svg'
+    'tools/installer/README.md', 'tools/scene-bench/project-results.md', 'tools/scene-bench/results.md'
+    'tools/scene-bench/release-review.md'
+)
 foreach($plugin in $marketplace.plugins){
     if($plugin.name -notmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$'){throw 'Invalid plugin name.'}
     $bundlePaths+="plugins/$($plugin.name)"

@@ -41,6 +41,7 @@ param(
 
     [string]$UnityCliPath,
     [switch]$DisableCliRecovery,
+    [switch]$VerifyBundledExporter,
     [ValidateRange(1,60)][int]$CliRecoveryTimeoutSeconds = 30,
 
     [string]$StatusToken,
@@ -73,6 +74,7 @@ param(
     [int]$MaxHierarchyDepth,
 
     [switch]$AllowCached,
+    [switch]$KeepArtifacts,
 
     [switch]$PruneArtifacts,
 
@@ -88,6 +90,7 @@ $ErrorActionPreference = 'Stop'
 $requiredSchemaVersion = '3.0'
 Import-Module (Join-Path $PSScriptRoot 'unity-cli-support.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'agent-context-client.psm1') -Force -DisableNameChecking
+if ($VerifyBundledExporter -and ($Operation -ne 'editorStatus' -or $AllowCached)) { throw 'Version verification requires live editorStatus.' }
 if ($QueryJsonPath -and $PSBoundParameters.ContainsKey('QueryJson')) { throw 'QueryJson and QueryJsonPath are mutually exclusive.' }
 if ($LimitsJsonPath -and $PSBoundParameters.ContainsKey('LimitsJson')) { throw 'LimitsJson and LimitsJsonPath are mutually exclusive.' }
 if ($TargetJsonPath -and $PSBoundParameters.ContainsKey('TargetJson')) { throw 'TargetJson and TargetJsonPath are mutually exclusive.' }
@@ -206,50 +209,6 @@ function Assert-CapabilityRecord {
     if ($RequestedOperation -notin @($StatusDetails.capabilities.operations)) {
         throw "The live exporter does not advertise operation '$RequestedOperation'. Reinstall/update the project exporter."
     }
-}
-
-function Test-JsonSubset {
-    param($Wanted, $Actual)
-    if ($null -eq $Wanted) { return $true }
-    if ($Wanted -is [System.Array]) {
-        return (($Wanted | ConvertTo-Json -Depth 20 -Compress) -eq ($Actual | ConvertTo-Json -Depth 20 -Compress))
-    }
-    if ($Wanted -is [pscustomobject]) {
-        foreach ($property in $Wanted.PSObject.Properties) {
-            if ($null -eq $Actual -or $null -eq $Actual.PSObject.Properties[$property.Name]) { return $false }
-            if (-not (Test-JsonSubset $property.Value $Actual.PSObject.Properties[$property.Name].Value)) { return $false }
-        }
-        return $true
-    }
-    return [string]$Wanted -eq [string]$Actual
-}
-
-function Find-CachedResponse {
-    param([Parameter(Mandatory = $true)][string]$ResponsesDirectory, [Parameter(Mandatory = $true)][string]$Project, [Parameter(Mandatory = $true)]$Envelope)
-    $manifestPath = Join-Path (Split-Path -Parent $ResponsesDirectory) 'artifact-manifest.json'
-    $candidatePaths = New-Object System.Collections.Generic.List[string]
-    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
-        try {
-            $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-            foreach ($entry in @($manifest.entries | Sort-Object completedAtUtc -Descending)) {
-                if ($entry.status -ne 'completed' -or -not $entry.success -or [string]::IsNullOrWhiteSpace([string]$entry.responsePath)) { continue }
-                if (Test-Path -LiteralPath $entry.responsePath -PathType Leaf) { [void]$candidatePaths.Add([string]$entry.responsePath) }
-            }
-        }
-        catch { }
-    }
-    foreach ($path in @(Get-ChildItem -LiteralPath $ResponsesDirectory -Filter '*.response.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)) {
-        if ($candidatePaths -notcontains $path.FullName) { [void]$candidatePaths.Add($path.FullName) }
-    }
-    $matches = foreach ($path in $candidatePaths) {
-        try { $response = Get-Content -Raw -LiteralPath ([string]$path) | ConvertFrom-Json } catch { continue }
-        if (-not $response.success -or -not (Test-AgentPathEqual $response.projectPath $Project)) { continue }
-        if ($null -eq $response.request -or $response.request.operation -ne $Envelope.operation) { continue }
-        if (-not (Test-JsonSubset $Envelope.query $response.request.query)) { continue }
-        if (-not (Test-JsonSubset $Envelope.limits $response.request.limits)) { continue }
-        [pscustomobject]@{ Response = $response; Path = [string]$path }
-    }
-    return @($matches | Sort-Object { $_.Response.completedAtUtc } -Descending | Select-Object -First 1)
 }
 
 function New-Summary {
@@ -375,6 +334,7 @@ $envelope = [ordered]@{
     schemaVersion = $requiredSchemaVersion
     requestId = New-RequestId
     operation = $Operation
+    keepArtifacts = [bool]$KeepArtifacts
     query = $query
     limits = $limits
     maintenance = [ordered]@{
@@ -393,7 +353,7 @@ try {
 }
 catch {
     if (-not $AllowCached) { throw }
-    $cached = Find-CachedResponse -ResponsesDirectory $directories.Responses -Project $root -Envelope $envelope
+    $cached = (Find-AgentContextCachedResponse -Directories $directories -Project $root -Envelope $envelope).Match
     if ($cached.Count -eq 0) { throw "Unity is unavailable and no matching cached response exists for operation '$Operation'." }
     $cachedResponse = $cached[0].Response
     $exported = ([DateTime]$cachedResponse.completedAtUtc).ToUniversalTime()
@@ -469,6 +429,12 @@ if ($Operation -eq 'editorStatus') {
     $statusDetails = Get-Content -Raw -LiteralPath $statusOutput | ConvertFrom-Json
     Assert-AgentContextStatusIdentity -Details $statusDetails -Ready $ready -Root $root -FreshnessSeconds $StatusFreshnessSeconds
     Assert-CapabilityRecord -StatusDetails $statusDetails -RequestedOperation $Operation
+    if ($VerifyBundledExporter) {
+        $expected = Get-AgentContextBundledExporterVersion
+        if ($response.exporterVersion -cne $expected -or $statusDetails.exporterVersion -cne $expected) {
+            throw "exporter_version_pending: Unity is running exporter $($response.exporterVersion). Refresh Unity and wait for exporter $expected to compile."
+        }
+    }
     if ($statusDetails.isCompiling -or $statusDetails.isUpdating -or $statusDetails.isPlaying) {
         if($statusDetails.isPlaying){throw 'editor_playing: Live context requires an idle Editor.'}
             throw 'editor_not_idle: Unity Editor is compiling or updating.'

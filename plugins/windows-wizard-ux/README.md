@@ -22,6 +22,8 @@ Expect a focused review grounded in the actual XAML, code, and available tests. 
 
 ## Updates and limitations
 
+In a [two-task pilot](../../docs/benchmarks/windows-wizard-prompt-pilot.md), both prompt variants caught the seeded recovery and approval problems. The reviewers saw fixture text only. Test the actual wizard with a failed install and a retry before relying on recovery behavior.
+
 The portable workflow lives in [SKILL.md](skills/windows-wizard-ux/SKILL.md), with focused guidance in its `references/` directory. Follow the shared [update and customization guidance](../../docs/installation.md#update-and-preserve-customizations) and [removal instructions](../../docs/installation.md#remove-portable-skills).
 
 This is agent guidance, not a WPF library or installer. Recommendations depend on the project's source and available runtime checks; source inspection alone cannot verify screen-reader behavior, DPI scaling, cancellation, rollback, or actual installation behavior.

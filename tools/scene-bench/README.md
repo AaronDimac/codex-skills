@@ -6,10 +6,10 @@ Use this Windows development harness to measure independent Codex CLI runs. The 
 
 ## Verify saved files locally
 
-For private Unity projects, use the separate offline check. It runs Git and the PowerShell saved-asset helper locally and never invokes Codex, Unity CLI, an Editor or an MCP server. Run from this checkout. Use a new private output path outside the tested Git repository.
+For private Unity projects, use the separate offline check. It runs Git and the PowerShell saved-asset helper locally and never invokes Codex, Unity CLI, an Editor or an MCP server. Run from this checkout. Replace the project root and scene names with your own. Use a new private output path outside the tested Git repository.
 
 ```powershell
-python -B tools/scene-bench/check_saved.py 'C:/Work/Game' 'AgentContext/saved-check.json' 'Assets/Main.unity' 'Assets/Development.unity' --sample
+python -B tools/scene-bench/check_saved.py '<unity-project-root>' 'AgentContext/saved-check.json' 'Assets/Main.unity' 'Assets/Development.unity' --sample
 ```
 
 The independent reader counts Unity document classes and checks a bounded sample of IDs, flags and inline references against the helper. It also verifies SHA-256 hashes and compares HEAD, status and both Git diffs before and after the run. With `--sample`, it adds the two most recent revisions touching each named file and the smallest, middle and largest text prefabs and assets up to 4 MiB. The private JSON includes project paths, revisions and individual checks. Keep that file local. Passing these checks does not measure model accuracy or token consumption.
@@ -18,11 +18,11 @@ The independent reader counts Unity document classes and checks a bounded sample
 
 Use Python 3.11+, Git, PowerShell Core 7.6+, Unity 6000.0.67f1, the official Windows CLI 1.3.0, and the same standalone Codex CLI (tested with 0.177.1) throughout. The runner requires local file-backed ChatGPT authentication on the same volume as the home directory. It links the login file temporarily in a private Codex home, without including it in results. Check `codex login status` and verify `gpt-6-luna` and medium in `codex debug models`. Do not use an API key.
 
-Run in PowerShell from the repository root. Supply the path to a verified standalone Unity CLI executable. Its directory should contain no other executables. Use a new directory for each lab.
+Run in PowerShell from the repository root. Set `$editor` to your installed Editor executable and `$unity` to a verified standalone Unity CLI executable. Its directory should contain no other executables. Use a new directory for each lab.
 
 ```powershell
 $lab = (New-Item -ItemType Directory -Path "$env:TEMP/scene-lab-$([guid]::NewGuid())").FullName
-$editor = 'C:/Program Files/Unity/Hub/Editor/6000.0.67f1/Editor/Unity.exe'
+$editor = '<absolute-path-to-Unity.exe>'
 $unity = (Get-Command unity.exe).Source
 python -B tools/scene-bench/test_bench.py
 ./tools/scene-bench/start.ps1 -Lab $lab -Editor $editor

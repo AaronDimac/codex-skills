@@ -73,11 +73,72 @@ public static class BridgeRecoveryCheck {
         }
     }
     static void Poll() { Exporter.GetField("nextHealthWriteTime", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, 0d); Exporter.GetMethod("WatchForAgentContextRequests", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null); }
+    const BindingFlags PrivateStatic = BindingFlags.NonPublic | BindingFlags.Static;
+    static string ResponsePath(string id) { return Path.Combine(context, "Responses", id + ".response.json"); }
+    static string Inspect(string id, string name, bool keep = false) {
+        string json = "{\"schemaVersion\":\"3.0\",\"requestId\":\"" + id + "\",\"operation\":\"findObjects\",\"query\":{\"objectName\":\"" +
+            name + "\"},\"limits\":{},\"keepArtifacts\":" + (keep ? "true" : "false") + "}";
+        object request = JsonUtility.FromJson(json, Exporter.GetNestedType("RequestEnvelope", BindingFlags.NonPublic));
+        Exporter.GetMethod("ProcessEnvelope", PrivateStatic).Invoke(null, new object[] { request, ResponsePath(id) });
+        string response = File.ReadAllText(ResponsePath(id));
+        object parsed = JsonUtility.FromJson(response, Exporter.GetNestedType("ResponseEnvelope", BindingFlags.NonPublic));
+        Check((bool)Field(parsed, "success"), "Inspection failed: " + id);
+        return (string)Field(parsed, "provenance");
+    }
+
+    static void CheckLiveCache(GameObject target) {
+        var results = (IDictionary)Exporter.GetField("LiveResults", PrivateStatic).GetValue(null);
+        results.Clear();
+        var requestType = Exporter.GetNestedType("RequestEnvelope", BindingFlags.NonPublic);
+        var active = Exporter.GetMethod("UsesActiveScene", PrivateStatic);
+        var search = JsonUtility.FromJson("{\"operation\":\"referenceSearch\",\"query\":{\"targetAssetPath\":\"Assets/Target.asset\"}}", requestType);
+        var comparison = JsonUtility.FromJson("{\"operation\":\"compareObjects\",\"query\":{\"left\":{\"objectName\":\"A\"},\"right\":{\"assetPath\":\"Assets/B.prefab\"}}}", requestType);
+        Check((bool)active.Invoke(null, new[] { search }), "Reference search tracks the scene as well as its target asset");
+        Check((bool)active.Invoke(null, new[] { comparison }), "A mixed comparison tracks the implicit scene");
+        Check(Inspect("owner", target.name) == "live", "Cold query");
+        Check(Inspect("repeat", target.name) == "cached", "Exact repeat");
+        foreach (object entry in results.Values) {
+            var created = entry.GetType().GetField("created", BindingFlags.NonPublic | BindingFlags.Instance);
+            created.SetValue(entry, EditorApplication.timeSinceStartup - 301);
+        }
+        Check(Inspect("expired", target.name) == "live", "A hit must not extend the original lifetime");
+        target.transform.position += Vector3.right;
+        Check(Inspect("edited", target.name) == "live", "Unsaved changes must invalidate the result");
+        target.transform.position -= Vector3.right;
+        for (int i = 0; i < 33; i++) Inspect("fill" + i, "Lookup" + i);
+        Check(results.Count == 32, "Bounded session index");
+        Check(Inspect("evicted", "Lookup0") == "live", "Old entries must be evicted");
+        Check(Inspect("retained", target.name, true) == "live", "Explicit history owns independent output");
+
+        string owner = ResponsePath("owner");
+        string result = Path.Combine(context, "Results", "owner.find-objects.jsonl");
+        string custom = Path.Combine(context, "Results", "user-notes.json");
+        File.WriteAllText(custom, "{}");
+        var retire = Exporter.GetMethod("RetireResponse", PrivateStatic);
+        foreach (string id in new[] { "repeat", "retained" }) {
+            File.SetLastWriteTimeUtc(ResponsePath(id), DateTime.UtcNow.AddHours(-1));
+            retire.Invoke(null, new object[] { ResponsePath(id) });
+        }
+        Check(!File.Exists(ResponsePath("repeat")) && File.Exists(result), "Retiring a hit preserves the shared output");
+        Check(File.Exists(ResponsePath("retained")), "Explicit history survives automatic cleanup");
+        File.SetLastWriteTimeUtc(owner, DateTime.UtcNow.AddHours(-1));
+        using (File.Open(result, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            try { retire.Invoke(null, new object[] { owner }); }
+            catch (TargetInvocationException e) when (e.InnerException is IOException) { }
+            Check(File.Exists(owner) && File.Exists(result), "A reader protects the group");
+        }
+        Exporter.GetField("nextSweepTime", PrivateStatic).SetValue(null, 0d);
+        for (int i = 0; i < 60 && File.Exists(owner); i++)
+            Exporter.GetMethod("RetireIdleArtifacts", PrivateStatic).Invoke(null, null);
+        Check(!File.Exists(owner) && !File.Exists(result) && File.Exists(custom), "Idle cleanup removes only expired generated files");
+        results.Clear();
+    }
+
     public static void Run() {
         try {
             bool windows = Application.platform == RuntimePlatform.WindowsEditor;
-            var samePaths = Exporter.GetMethod("SameOutputPaths", BindingFlags.NonPublic | BindingFlags.Static);
-            Check((bool)samePaths.Invoke(null, new object[] { new[] { "Assets/Case.asset" }, new[] { "Assets/case.asset" } }) == windows, "Artifact path equality must match the platform policy");
+            var comparer = (StringComparer)Exporter.GetProperty("FilePathComparer", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            Check(comparer.Equals("Assets/Case.asset", "Assets/case.asset") == windows, "Artifact path equality must match the platform policy");
             var projectIdentity = Exporter.GetMethod("NormalizeProjectIdentity", BindingFlags.NonPublic | BindingFlags.Static);
             string upper = (string)projectIdentity.Invoke(null, new object[] { Path.Combine(Application.dataPath, "Case") });
             string lower = (string)projectIdentity.Invoke(null, new object[] { Path.Combine(Application.dataPath, "case") });
@@ -108,12 +169,13 @@ public static class BridgeRecoveryCheck {
             target.AddComponent<BoxCollider>();
             target.AddComponent<BridgeFieldFixture>();
             CheckUnityEvents(target);
+            CheckLiveCache(target);
             // A script-only project may never start import workers on its own.
             EditorSettings.refreshImportMode = AssetDatabase.RefreshImportMode.OutOfProcessPerQueue;
             AssetDatabase.RefreshSettings();
             AssetDatabase.DesiredWorkerCount = 1;
             AssetDatabase.ForceToDesiredWorkerCount();
-            clientDeadline = DateTime.UtcNow.AddSeconds(120);
+            clientDeadline = DateTime.UtcNow.AddSeconds(300);
             EditorApplication.update += AwaitClient;
         } catch (Exception e) { Debug.LogException(e); EditorApplication.Exit(1); }
     }

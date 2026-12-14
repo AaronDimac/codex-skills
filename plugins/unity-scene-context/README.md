@@ -81,7 +81,7 @@ Two paths have different purposes:
 - **`RepoRoot`**: the target repository in which a workspace skill is installed. In GitHub Desktop, right-click its repository name and choose **Copy repo path**.
 - **`UnityProjectRoot`**: the project folder directly containing `Assets`, `Packages`, and `ProjectSettings`. It may be nested inside `RepoRoot`. In Unity Hub, choose **Show in Explorer** and copy the highlighted project's path; the Explorer breadcrumb may identify only its parent folder.
 
-Replace the absolute-path placeholders with your own paths, for example `/home/me/my-game` on Linux or `/Users/me/my-game` on macOS. Run multiline examples in PowerShell on every platform. A legacy project without `Packages` requires the explicit `-AllowLegacyProjectRoot` override.
+Replace the path placeholders with absolute paths. In PowerShell, run `(Get-Location).Path` in the folder containing `Assets` and `ProjectSettings` to find the Unity project root. Run multiline examples in PowerShell on every platform. A legacy project without `Packages` requires the explicit `-AllowLegacyProjectRoot` override.
 
 ### Terminal menu
 
@@ -170,9 +170,9 @@ Pipeline installation changes `Packages/manifest.json` and may trigger lockfile 
 
 ## Verify and use
 
-Project setup places exporter code under `Assets/Editor/AgentContext/`. Requests, responses, readiness, locks, results, and the artifact manifest live under `Library/AgentContext/`. The old project-root `AgentContext/` directory is left untouched and is no longer read.
+Project setup places exporter code under `Assets/Editor/AgentContext/`. Requests, responses, readiness, locks and results live under `Library/AgentContext/`. Update the project exporter along with the skill to use the bounded live cache. Exporter 3.5.1 ignores old manifests and automatically retires temporary outputs during idle time. Use `-KeepArtifacts` for [inspections you need later](skills/unity-scene-context/references/request-contract.md#explicit-maintenance). The old project-root `AgentContext/` directory remains untouched.
 
-Keep Unity open and focus its window after setup. The exporter writes schema-3 `Library/AgentContext/exporter-ready.json`; the installer waits up to 90 seconds by default and attempts `editorStatus` when readiness is detected. A closed Editor or readiness timeout produces an **installed, activation pending** warning. Focus Unity and retry the status preflight; reinstalling is not normally necessary.
+Keep Unity open and focus its window after setup. The exporter writes schema-3 `Library/AgentContext/exporter-ready.json`; the installer waits up to 90 seconds by default and attempts `editorStatus` when readiness is detected. Setup checks that the running exporter matches the bundled version. If the Editor still has the old assembly loaded, use **Assets → Refresh** and wait for compilation before verifying again. A closed Editor or readiness timeout produces an **installed, activation pending** warning. Focus Unity and retry the status preflight; reinstalling is not normally necessary.
 
 Pipeline provides readiness and bounded console diagnostics. The exporter remains the authority for live freshness. Identified blocking dialogs stop readiness waits and bridge retries; resolve the dialog, then make a fresh request through the exporter status barrier. See [troubleshooting](skills/unity-scene-context/references/troubleshooting.md).
 
@@ -187,9 +187,9 @@ For current Editor state, ask your agent to inspect a named object's callbacks o
 
 Runtime parameters and examples live in the [skill instructions](skills/unity-scene-context/SKILL.md), [request contract](skills/unity-scene-context/references/request-contract.md), [examples](skills/unity-scene-context/references/examples.md), and [serialized analysis contract](skills/unity-scene-context/references/serialized-analysis-contract.md).
 
-The Windows [benchmark guide](skills/unity-scene-context/references/benchmark.md) covers a three-turn comparison using reviewed saved or live Editor scenarios and a single-question benchmark using automatically selected saved facts. Measured runs consume normal Codex usage. The [published results](../../docs/benchmarks/README.md) cover live Editor comparisons on XR-Apiary and Bruce Power.
+The Windows [benchmark guide](skills/unity-scene-context/references/benchmark.md) covers a three-turn comparison using reviewed saved or live Editor scenarios and a single-question benchmark using automatically selected saved facts. Measured runs consume normal Codex usage. The [published results](../../docs/benchmarks/README.md) cover live Editor comparisons on two Unity XR projects. For saved lookups, see the [comparison with raw search and Unity MCP](../../tools/scene-bench/project-results.md).
 
-The separate [three-arm development lab](../../tools/scene-bench/README.md) compares raw shell access, official Unity MCP and the full skill. See the [project results](../../tools/scene-bench/project-results.md) and [synthetic results](../../tools/scene-bench/results.md). For duplicate names, parents and saved positions, use the [objectNames selector](skills/unity-scene-context/references/serialized-analysis-contract.md). For live local coordinates use `invoke-unity-live-evidence.ps1 -View Transform`. Its rounded values are suitable for inspection. Verify exact serialized values separately.
+The separate [three-arm development lab](https://github.com/AaronDimac/codex-skills/blob/main/tools/scene-bench/README.md) compares raw shell access, official Unity MCP and the full skill. See the [project results](../../tools/scene-bench/project-results.md) and [synthetic results](../../tools/scene-bench/results.md). For duplicate names, parents and saved positions, use the [objectNames selector](skills/unity-scene-context/references/serialized-analysis-contract.md). For live local coordinates use `invoke-unity-live-evidence.ps1 -View Transform`. Its rounded values are suitable for inspection. Verify exact serialized values separately.
 
 ## Update, customization, and removal
 

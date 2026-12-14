@@ -7,7 +7,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -24,14 +23,12 @@ namespace AgentContext.Editor
         {
             Directory.CreateDirectory(GetContextDirectory());
             string path = Path.Combine(GetContextDirectory(), ".artifact.lock");
-            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
-            Exception last = null;
-            while (DateTime.UtcNow < deadline)
+            // Polling runs on Unity's main thread. Sleeping here stalls Pipeline too.
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException exception)
             {
-                try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-                catch (IOException exception) { last = exception; Thread.Sleep(50); }
+                throw new AgentRequestException("artifact_lock_timeout", "Artifact lock unavailable. Retry when maintenance has finished. " + exception.Message);
             }
-            throw new AgentRequestException("artifact_lock_timeout", "Timed out waiting for the exclusive AgentContext artifact lock: " + (last == null ? path : last.Message));
         }
 
         private static void PrepareArtifactIdentity(OperationContext context)
@@ -52,11 +49,34 @@ namespace AgentContext.Editor
             return Application.platform == RuntimePlatform.WindowsEditor ? full.ToLowerInvariant() : full;
         }
 
+        private static bool UsesActiveScene(RequestEnvelope request)
+        {
+            RequestQuery query = request.query;
+            switch (request.operation)
+            {
+                case "compareObjects":
+                    return new[] { query?.left, query?.right }.Any(target => target != null
+                        && string.IsNullOrWhiteSpace(target.assetPath) && string.IsNullOrWhiteSpace(target.scenePath));
+                case "descendantComponents":
+                    return string.IsNullOrWhiteSpace(query?.assetPath) && string.IsNullOrWhiteSpace(query?.scenePath);
+                case "sceneIndex":
+                case "findObjects":
+                case "objectDetails":
+                case "batchObjectDetails":
+                case "sceneWiringSummary":
+                case "referenceSearch":
+                    return string.IsNullOrWhiteSpace(query?.scenePath);
+                default:
+                    return false;
+            }
+        }
+
         private static IEnumerable<ContentIdentity> CollectContentIdentities(RequestEnvelope request)
         {
+            if (request.operation == "editorStatus" || request.operation == "refreshAssets" || request.operation == "maintainArtifacts") yield break;
             var paths = new HashSet<string>(FilePathComparer);
-            RequestQuery query = request == null ? null : request.query;
-            bool usesActiveScene = request != null && (request.operation == "sceneIndex" || request.operation == "findObjects" || request.operation == "objectDetails" || request.operation == "referenceSearch" || request.operation == "compareObjects" || (request.operation == "descendantComponents" && (request.query == null || string.IsNullOrEmpty(request.query.assetPath))));
+            RequestQuery query = request.query;
+            bool usesActiveScene = UsesActiveScene(request);
             if (query != null)
             {
                 AddIdentityPath(paths, query.scenePath); AddIdentityPath(paths, query.assetPath); AddIdentityPath(paths, query.targetAssetPath);
@@ -65,8 +85,10 @@ namespace AgentContext.Editor
                 if (query.left != null) { AddIdentityPath(paths, query.left.scenePath); AddIdentityPath(paths, query.left.assetPath); }
                 if (query.right != null) { AddIdentityPath(paths, query.right.scenePath); AddIdentityPath(paths, query.right.assetPath); }
             }
-            if (request != null && request.operation == "assetIndex" && paths.Count == 0) AddIdentityPath(paths, "Assets");
-            if (paths.Count == 0 && usesActiveScene)
+            if (request.operation == "assetIndex" && paths.Count == 0) AddIdentityPath(paths, "Assets");
+            // A reference target or the other side of a comparison can already
+            // contribute a path without identifying the scene being inspected.
+            if (usesActiveScene)
             {
                 Scene active = SceneManager.GetActiveScene();
                 if (active.IsValid()) AddIdentityPath(paths, active.path);
@@ -150,7 +172,8 @@ namespace AgentContext.Editor
             string[] types = (q.componentTypes ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
             string[] roots = (q.assetRoots ?? new string[0]).Select(NormalizeAssetPath).Distinct(FilePathComparer).OrderBy(item => item, FilePathComparer).ToArray();
             string[] filters = (q.assetFilters ?? new string[0]).Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
-            string[] targetSpecs = (q.targets ?? new ObjectTarget[0]).Select(CanonicalObjectTarget).OrderBy(item => item, StringComparer.Ordinal).ToArray();
+            // Each result corresponds to its input position, including failed targets.
+            string[] targetSpecs = (q.targets ?? new ObjectTarget[0]).Select(CanonicalObjectTarget).ToArray();
             return "schema=" + SchemaVersion + "\noperation=" + (request.operation ?? string.Empty).Trim() + "\n"
                 + "scene=" + NormalizeAssetPath(q.scenePath) + "\nasset=" + NormalizeAssetPath(q.assetPath) + "\nroots=" + string.Join("|", roots) + "\nfilters=" + string.Join("|", filters)
                 + "\npathContains=" + (q.pathContains ?? string.Empty) + "\ntypeContains=" + (q.typeContains ?? string.Empty) + "\ncomponentTypeContains=" + (q.componentTypeContains ?? string.Empty)
@@ -191,104 +214,183 @@ namespace AgentContext.Editor
             return values.Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => NormalizeProjectionCategory(item.Trim())).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
+        // The response files are the historical record. Only this Editor domain's
+        // bounded working set participates in live lookups, even after a project move.
+        private const int MaxLiveResults = 32;
+        private const double LiveResultLifetimeSeconds = 300;
+        private sealed class LiveResult
+        {
+            internal ResponseEnvelope response;
+            internal double created;
+            internal double lastUsed;
+        }
+
+        private static readonly Dictionary<string, LiveResult> LiveResults = new Dictionary<string, LiveResult>();
+
+        private static bool CanReuse(ResponseEnvelope response)
+        {
+            return response.request.operation != "editorStatus" && response.request.operation != "refreshAssets"
+                && response.request.operation != "maintainArtifacts" && response.contentIdentities.Length != 0;
+        }
+
         private static bool TryReuseArtifact(OperationContext context)
         {
-            if (context.request.operation == "editorStatus" || context.request.operation == "refreshAssets" || context.request.operation == "maintainArtifacts") return false;
-            ArtifactManifest manifest = ReadManifest();
-            ArtifactEntry match = (manifest.entries ?? new ArtifactEntry[0]).Where(item => item.status == "completed" && item.success && item.editorSessionId == EditorSessionId && item.fingerprint == context.response.requestFingerprint && (item.outputPaths ?? new string[0]).All(File.Exists)).OrderByDescending(item => item.completedAtUtc, StringComparer.Ordinal).FirstOrDefault();
-            if (match == null) return false;
-            context.response.success = true;
-            context.response.provenance = "cached";
-            context.response.sharedFromRequestId = match.requestId;
-            context.completedProjections.AddRange(match.completedProjections ?? context.response.requestedProjections);
-            context.partialProjections.AddRange(match.partialProjections ?? new string[0]);
-            context.outputPaths.AddRange(match.outputPaths ?? new string[0]);
-            context.response.counts = match.counts ?? new CountInfo();
-            foreach (string warning in match.warnings ?? new string[0]) context.Warn(warning);
+            ResponseEnvelope response = context.response;
+            // An explicitly retained request must own independent files.
+            if (response.request.keepArtifacts || !CanReuse(response) || !LiveResults.TryGetValue(response.requestFingerprint, out LiveResult entry)) return false;
+
+            double now = EditorApplication.timeSinceStartup;
+            ResponseEnvelope match = entry.response;
+            if (now - entry.created >= LiveResultLifetimeSeconds || !match.outputPaths.All(File.Exists))
+            {
+                LiveResults.Remove(response.requestFingerprint);
+                return false;
+            }
+
+            // Extend the reader grace period on disk, never the in-memory expiry.
+            string owner = Path.Combine(GetResponsesDirectory(), match.request.requestId + ".response.json");
+            if (!File.Exists(owner) || !IsSafeArtifactPath(owner)) return false;
+            if (match.transient)
+            {
+                try { File.SetLastWriteTimeUtc(owner, DateTime.UtcNow); }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+            entry.lastUsed = now;
+            response.success = true;
+            response.provenance = "cached";
+            response.sharedFromRequestId = match.request.requestId;
+            context.completedProjections.AddRange(match.completedProjections);
+            context.partialProjections.AddRange(match.partialProjections);
+            context.projectionWarnings.AddRange(match.projectionWarnings);
+            context.outputPaths.AddRange(match.outputPaths);
+            response.counts = match.counts;
+            foreach (string warning in match.warnings) context.Warn(warning);
             return true;
         }
 
-        private static void RecordActiveArtifact(OperationContext context, string responsePath)
+        private static void RememberLiveResult(ResponseEnvelope response)
         {
-            ArtifactManifest manifest = ReadManifest();
-            var entries = (manifest.entries ?? new ArtifactEntry[0]).Where(item => item.requestId != context.request.requestId).ToList();
-            ArtifactEntry previous = entries.Where(item => item.fingerprint == context.response.requestFingerprint && item.status == "completed").OrderByDescending(item => item.completedAtUtc, StringComparer.Ordinal).FirstOrDefault();
-            entries.Add(new ArtifactEntry { requestId = context.request.requestId, operation = context.request.operation, fingerprint = context.response.requestFingerprint, projectIdentity = context.response.projectIdentity, contentIdentities = context.response.contentIdentities, editorSessionId = EditorSessionId, requestedAtUtc = context.response.requestedAtUtc, startedAtUtc = context.response.startedAtUtc, responsePath = responsePath, status = "active", supersedesRequestId = previous == null ? string.Empty : previous.requestId, outputPaths = new string[0], outputs = new OutputInfo[0], warnings = new string[0] });
-            manifest.schemaVersion = SchemaVersion; manifest.exporterVersion = ExporterVersion; manifest.updatedAtUtc = DateTime.UtcNow.ToString("o"); manifest.entries = entries.ToArray();
-            AtomicWriteJson(GetManifestPath(), manifest, true);
-        }
-
-        private static void UpdateArtifactManifest(OperationContext context, string responsePath)
-        {
-            ArtifactManifest manifest = ReadManifest();
-            var entries = (manifest.entries ?? new ArtifactEntry[0]).Where(item => item.requestId != context.request.requestId).ToList();
-            ArtifactEntry prior = entries.Where(item => item.fingerprint == context.response.requestFingerprint && item.status == "completed").OrderByDescending(item => item.completedAtUtc, StringComparer.Ordinal).FirstOrDefault();
-            entries.Add(new ArtifactEntry
+            if (!response.success || response.provenance != "live" || !CanReuse(response)) return;
+            if (LiveResults.Count >= MaxLiveResults && !LiveResults.ContainsKey(response.requestFingerprint))
             {
-                requestId = context.request.requestId, operation = context.request.operation, fingerprint = context.response.requestFingerprint, projectIdentity = context.response.projectIdentity,
-                contentIdentities = context.response.contentIdentities, editorSessionId = EditorSessionId, requestedAtUtc = context.response.requestedAtUtc, startedAtUtc = context.response.startedAtUtc,
-                completedAtUtc = context.response.completedAtUtc, responsePath = responsePath, outputPaths = context.response.outputPaths, outputs = context.response.outputs, success = context.response.success,
-                status = context.response.success ? "completed" : "failed", provenance = context.response.provenance, sharedFromRequestId = context.response.sharedFromRequestId,
-                supersedesRequestId = prior == null ? string.Empty : prior.requestId, responseByteSize = File.Exists(responsePath) ? new FileInfo(responsePath).Length : 0L, counts = context.response.counts, warnings = context.response.warnings,
-                completedProjections = context.response.completedProjections, partialProjections = context.response.partialProjections
-            });
-            foreach (ArtifactEntry entry in entries)
-            {
-                entry.sharedResultFingerprint = entry.fingerprint;
-                entry.sharedResultRefCount = entries.Count(item => item.success && SameOutputPaths(item.outputPaths, entry.outputPaths));
+                string oldest = LiveResults.OrderBy(pair => pair.Value.lastUsed).First().Key;
+                LiveResults.Remove(oldest);
             }
-            manifest.schemaVersion = SchemaVersion; manifest.exporterVersion = ExporterVersion; manifest.updatedAtUtc = DateTime.UtcNow.ToString("o"); manifest.entries = entries.OrderBy(item => item.requestedAtUtc, StringComparer.Ordinal).ToArray();
-            AtomicWriteJson(GetManifestPath(), manifest, true);
+            double now = EditorApplication.timeSinceStartup;
+            LiveResults[response.requestFingerprint] = new LiveResult { response = response, created = now, lastUsed = now };
         }
 
-        private static bool SameOutputPaths(string[] left, string[] right)
-        {
-            left = left ?? new string[0]; right = right ?? new string[0];
-            return left.Length > 0 && left.Length == right.Length && left.OrderBy(item => item, FilePathComparer).SequenceEqual(right.OrderBy(item => item, FilePathComparer), FilePathComparer);
-        }
+        private static IEnumerator<string> idleResponses;
+        private static double nextSweepTime;
 
-        private static ArtifactManifest ReadManifest()
+        // Walk a few response envelopes per idle poll. Never scan Results to infer
+        // ownership: it can contain user files and outputs shared by other readers.
+        private static void RetireIdleArtifacts()
         {
-            string path = GetManifestPath();
-            if (!File.Exists(path)) return ReconcileArtifactManifest(new ArtifactManifest { entries = new ArtifactEntry[0] });
-            ArtifactManifest manifest;
-            try { manifest = JsonUtility.FromJson<ArtifactManifest>(File.ReadAllText(path)) ?? new ArtifactManifest { entries = new ArtifactEntry[0] }; }
-            catch { manifest = new ArtifactManifest { entries = new ArtifactEntry[0] }; }
-            return ReconcileArtifactManifest(manifest);
-        }
-
-        private static ArtifactManifest ReconcileArtifactManifest(ArtifactManifest manifest)
-        {
-            var entries = (manifest.entries ?? new ArtifactEntry[0]).ToList();
-            var knownResponses = new HashSet<string>(entries.Select(item => item.responsePath ?? string.Empty), FilePathComparer);
-            if (Directory.Exists(GetResponsesDirectory()))
+            double now = EditorApplication.timeSinceStartup;
+            if (now < nextSweepTime) return;
+            string directory = GetResponsesDirectory();
+            if (!Directory.Exists(directory) || !IsSafeArtifactPath(Path.Combine(directory, "probe.response.json"))) return;
+            try
             {
-                foreach (string responsePath in Directory.GetFiles(GetResponsesDirectory(), "*.response.json"))
+                using (FileStream guard = new FileStream(Path.Combine(GetContextDirectory(), ".artifact.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 {
-                    if (knownResponses.Contains(responsePath)) continue;
-                    try
+                    if (idleResponses == null)
+                        idleResponses = Directory.EnumerateFiles(directory, "*.response.json").GetEnumerator();
+                    var budget = System.Diagnostics.Stopwatch.StartNew();
+                    for (int i = 0; i < 8 && budget.ElapsedMilliseconds < 5; i++)
                     {
-                        ResponseEnvelope response = JsonUtility.FromJson<ResponseEnvelope>(File.ReadAllText(responsePath));
-                        if (response == null) continue;
-                        entries.Add(new ArtifactEntry { requestId = response.request == null ? Path.GetFileNameWithoutExtension(responsePath) : response.request.requestId, operation = response.request == null ? "unknown" : response.request.operation, fingerprint = response.requestFingerprint, projectIdentity = response.projectIdentity, contentIdentities = response.contentIdentities, editorSessionId = response.editorSessionId, requestedAtUtc = response.requestedAtUtc, startedAtUtc = response.startedAtUtc, completedAtUtc = response.completedAtUtc, responsePath = responsePath, outputPaths = response.outputPaths, outputs = response.outputs, success = response.success, status = response.success ? "completed" : "failed", provenance = response.provenance, sharedFromRequestId = response.sharedFromRequestId, completedProjections = response.completedProjections, partialProjections = response.partialProjections });
+                        if (!idleResponses.MoveNext())
+                        {
+                            idleResponses.Dispose();
+                            idleResponses = null;
+                            nextSweepTime = now + 15;
+                            break;
+                        }
+                        RetireResponse(idleResponses.Current);
                     }
-                    catch { }
                 }
             }
-            var knownOutputs = new HashSet<string>(entries.SelectMany(item => item.outputPaths ?? new string[0]), FilePathComparer);
-            if (Directory.Exists(GetResultsDirectory()))
-            {
-                foreach (string outputPath in Directory.GetFiles(GetResultsDirectory()))
-                {
-                    if (knownOutputs.Contains(outputPath) || outputPath.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
-                    entries.Add(new ArtifactEntry { requestId = "orphan-" + Sha256(outputPath).Substring(0, 16), operation = "unknown", requestedAtUtc = File.GetCreationTimeUtc(outputPath).ToString("o"), completedAtUtc = File.GetLastWriteTimeUtc(outputPath).ToString("o"), outputPaths = new[] { outputPath }, outputs = CreateOutputMetadata(new[] { outputPath }), status = "orphan", success = false });
-                }
-            }
-            manifest.entries = entries.ToArray();
-            return manifest;
+            catch (IOException) { /* A reader or another maintenance pass holds the files. */ }
+            catch (UnauthorizedAccessException) { nextSweepTime = now + 15; }
         }
 
-        private static string GetManifestPath() { return Path.Combine(GetContextDirectory(), "artifact-manifest.json"); }
+        private static void RetireResponse(string path)
+        {
+            if (!IsSafeArtifactPath(path)) return;
+            var file = new FileInfo(path);
+            if (!file.Exists || file.LastWriteTimeUtc > DateTime.UtcNow.AddMinutes(-1)) return;
+            ResponseEnvelope response;
+            try { response = JsonUtility.FromJson<ResponseEnvelope>(File.ReadAllText(path)); }
+            catch (ArgumentException) { return; }
+            if (response == null || !response.transient || response.request == null || response.schemaVersion != SchemaVersion) return;
+            string id = response.request.requestId;
+            if (string.IsNullOrEmpty(id) || file.Name != id + ".response.json") return;
+            if (response.request.operation != "editorStatus" && file.LastWriteTimeUtc > DateTime.UtcNow.AddSeconds(-LiveResultLifetimeSeconds)) return;
+
+            // Hits never own their outputs. Only an original response may retire
+            // its own generated siblings, even if the project directory moved.
+            var ownedPaths = new List<string> { path };
+            if (string.IsNullOrEmpty(response.sharedFromRequestId))
+            {
+                foreach (string output in response.outputPaths ?? new string[0])
+                {
+                    string name = Path.GetFileName(output);
+                    if (string.IsNullOrEmpty(name) || !name.StartsWith(id + ".", StringComparison.Ordinal)
+                        || !IsGeneratedResult(name)) return;
+                    string owned = Path.Combine(GetResultsDirectory(), name);
+                    if (!IsSafeArtifactPath(owned)) return;
+                    if (File.Exists(owned)) ownedPaths.Add(owned);
+                }
+            }
+            // Claim all siblings before deleting any. An open reader defers the
+            // entire group to a later sweep, including multi-file scene indexes.
+            var handles = new List<FileStream>();
+            try
+            {
+                foreach (string owned in ownedPaths)
+                    handles.Add(new FileStream(owned, FileMode.Open, FileAccess.Read, FileShare.Delete));
+                for (int i = ownedPaths.Count - 1; i >= 0; i--) File.Delete(ownedPaths[i]);
+            }
+            finally { foreach (FileStream handle in handles) handle.Dispose(); }
+        }
+
+        // Only explicit history maintenance pays for reconciliation. Rebuild from
+        // local responses, never from stale absolute paths or unowned result files.
+        private static List<ArtifactEntry> ReadHistory()
+        {
+            var entries = new List<ArtifactEntry>();
+            foreach (string path in Directory.EnumerateFiles(GetResponsesDirectory(), "*.response.json"))
+            {
+                if (!IsSafeArtifactPath(path)) continue;
+                ResponseEnvelope response;
+                try { response = JsonUtility.FromJson<ResponseEnvelope>(File.ReadAllText(path)); }
+                catch (ArgumentException) { continue; }
+                if (response == null || response.schemaVersion != SchemaVersion || response.request == null
+                    || Path.GetFileName(path) != response.request.requestId + ".response.json") continue;
+
+                var outputs = new List<string>();
+                foreach (string output in response.outputPaths ?? new string[0])
+                {
+                    string name = Path.GetFileName(output);
+                    if (string.IsNullOrEmpty(name) || !IsGeneratedResult(name)) continue;
+                    outputs.Add(Path.Combine(GetResultsDirectory(), name));
+                }
+                entries.Add(new ArtifactEntry {
+                    responsePath = path, outputPaths = outputs.ToArray(),
+                    completedAtUtc = response.completedAtUtc,
+                    readerGrace = File.GetLastWriteTimeUtc(path) >= DateTime.UtcNow.AddSeconds(-LiveResultLifetimeSeconds)
+                });
+            }
+            return entries;
+        }
+
+        private static bool IsGeneratedResult(string name)
+        {
+            return Regex.IsMatch(name, @"^[\p{L}\p{Nd}_-]+\.(editor-status|refresh-assets|scene-objects|scene-components|assets|object-details|batch-object-details|scene-wiring-summary|find-objects|asset-details|prefab-objects|prefab-details|descendant-components|scene-comparison|object-comparison|references|artifact-maintenance)\.jsonl?$");
+        }
 
         private static void MaintainArtifacts(OperationContext context)
         {
@@ -296,25 +398,16 @@ namespace AgentContext.Editor
             if (!options.prune) throw new AgentRequestException("prune_not_requested", "maintainArtifacts deletes nothing unless maintenance.prune is true.");
             int days = options.retentionDays > 0 ? options.retentionDays : DefaultRetentionDays;
             int maxGroups = options.maxRequestGroups > 0 ? options.maxRequestGroups : DefaultRetainedRequestGroups;
-            ArtifactManifest manifest = ReadManifest();
             DateTime cutoff = DateTime.UtcNow.AddDays(-days);
-            var ordered = (manifest.entries ?? new ArtifactEntry[0]).OrderByDescending(item => item.completedAtUtc, StringComparer.Ordinal).ToList();
-            foreach (ArtifactEntry entry in ordered.Where(item => item.status == "active" && ParseUtc(item.startedAtUtc) < cutoff)) entry.status = "abandoned";
-            var active = ordered.Where(item => item.status == "active").ToList();
-            var retain = active.Concat(ordered.Where(item => item.status != "active" && ParseUtc(item.completedAtUtc) >= cutoff).Take(maxGroups)).Distinct().ToList();
-            var remove = ordered.Except(retain).Where(item => item.status != "active").ToList();
+            var ordered = ReadHistory().OrderByDescending(item => item.completedAtUtc, StringComparer.Ordinal).ToList();
+            var retain = ordered.Where(item => ParseUtc(item.completedAtUtc) >= cutoff).Take(maxGroups)
+                .Union(ordered.Where(item => item.readerGrace)).ToList();
+            var remove = ordered.Except(retain).ToList();
             var retainedPaths = new HashSet<string>(retain.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })), FilePathComparer);
             var candidates = remove.SelectMany(item => (item.outputPaths ?? new string[0]).Concat(new[] { item.responsePath ?? string.Empty })).Where(item => !string.IsNullOrEmpty(item) && !retainedPaths.Contains(item) && IsSafeArtifactPath(item)).Distinct(FilePathComparer).ToList();
-            foreach (string directory in new[] { GetRequestsDirectory(), GetResponsesDirectory(), GetResultsDirectory() })
-            {
-                if (!Directory.Exists(directory)) continue;
-                candidates.AddRange(Directory.GetFiles(directory, "*.tmp").Where(path => File.GetLastWriteTimeUtc(path) < cutoff && IsSafeArtifactPath(path)));
-            }
-            if (Directory.Exists(GetRequestsDirectory())) candidates.AddRange(Directory.GetFiles(GetRequestsDirectory(), "*.request.json").Where(path => File.GetCreationTimeUtc(path) < cutoff && IsSafeArtifactPath(path)));
             if (!options.dryRun)
             {
                 foreach (string path in candidates.Distinct(FilePathComparer)) if (IsSafeArtifactPath(path) && File.Exists(path)) File.Delete(path);
-                manifest.entries = retain.ToArray(); manifest.updatedAtUtc = DateTime.UtcNow.ToString("o"); AtomicWriteJson(GetManifestPath(), manifest, true);
             }
             var result = new ArtifactMaintenanceResult { schemaVersion = SchemaVersion, dryRun = options.dryRun, retentionDays = days, maxRequestGroups = maxGroups, retainedGroups = retain.Count, removedGroups = remove.Count, candidatePaths = candidates.Distinct(FilePathComparer).OrderBy(item => item, FilePathComparer).ToArray() };
             string resultPath = RegisterResult(context, "artifact-maintenance.json"); AtomicWriteJson(resultPath, result, true);
@@ -336,6 +429,7 @@ namespace AgentContext.Editor
                 string[] allowed = { Path.GetFullPath(GetRequestsDirectory()), Path.GetFullPath(GetResponsesDirectory()), Path.GetFullPath(GetResultsDirectory()) };
                 if (!allowed.Any(root => full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, FilePathComparison))) return false;
                 string current = context.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
                 foreach (string part in full.Substring(current.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
                 {
                     current = Path.Combine(current, part);
@@ -346,8 +440,13 @@ namespace AgentContext.Editor
             catch { return false; }
         }
 
-        [Serializable] private sealed class ArtifactManifest { public string schemaVersion; public string exporterVersion; public string updatedAtUtc; public ArtifactEntry[] entries; }
-        [Serializable] private sealed class ArtifactEntry { public string requestId; public string operation; public string fingerprint; public string projectIdentity; public ContentIdentity[] contentIdentities; public string editorSessionId; public string requestedAtUtc; public string startedAtUtc; public string completedAtUtc; public string responsePath; public long responseByteSize; public string[] outputPaths; public OutputInfo[] outputs; public CountInfo counts; public string[] warnings; public bool success; public string status; public string provenance; public string sharedFromRequestId; public string supersedesRequestId; public string sharedResultFingerprint; public int sharedResultRefCount; public string[] completedProjections; public string[] partialProjections; }
+        private sealed class ArtifactEntry
+        {
+            public string responsePath;
+            public string[] outputPaths;
+            public string completedAtUtc;
+            public bool readerGrace;
+        }
         [Serializable] private sealed class ArtifactMaintenanceResult { public string schemaVersion; public bool dryRun; public int retentionDays; public int maxRequestGroups; public int retainedGroups; public int removedGroups; public string[] candidatePaths; }
     }
 }

@@ -26,6 +26,8 @@ param(
     [ValidateRange(1,60)][int]$CliRecoveryTimeoutSeconds = 30,
     [switch]$FinalStatusCheck,
     [switch]$AllowCached,
+    [switch]$KeepArtifacts,
+    [switch]$BatchInspectorQueries,
     [switch]$SkipStatusBarrier,
     [switch]$AllowLegacyProjectRoot
 )
@@ -111,12 +113,49 @@ function ConvertTo-SessionEnvelope {
     }
 }
 
+function Join-InspectorQueries {
+    param([object[]]$Queries)
+    # Only adjacent queries can be combined without changing execution order.
+    $previous = $null
+    $previousKey = $null
+    $identityFields = 'globalObjectId','indexedPath','objectPath','objectName'
+    foreach ($item in $Queries) {
+        $key = $null
+        if ($item.operation -ceq 'objectDetails' -and !$item.query.assetPath -and !$item.query.targets) {
+            $identity = [ordered]@{}
+            $common = [ordered]@{}
+            foreach ($property in $item.query.PSObject.Properties) {
+                if ($property.Name -in $identityFields) { $identity[$property.Name] = $property.Value }
+                else { $common[$property.Name] = $property.Value }
+            }
+            if ($identity.Count) {
+                $key = ConvertTo-Json -InputObject @($common,$item.limits,$item.timeoutSeconds) -Depth 32 -Compress
+            }
+        }
+        if ($key -and $key -ceq $previousKey) {
+            if ($previous.operation -eq 'objectDetails') {
+                $previous.operation = 'batchObjectDetails'
+                $common.targets = @($firstIdentity)
+                $previous.query = [pscustomobject]$common
+            }
+            $previous.query.targets += [pscustomobject]$identity
+            continue
+        }
+        if ($previous) { $previous }
+        $previous = $item
+        $previousKey = $key
+        $firstIdentity = [pscustomobject]$identity
+    }
+    if ($previous) { $previous }
+}
+
 function New-SessionEnvelope {
     param([Parameter(Mandatory = $true)]$Query)
     [ordered]@{
         schemaVersion = '3.0'
         requestId = New-AgentContextRequestId
         operation = $Query.operation
+        keepArtifacts = [bool]$KeepArtifacts
         query = $Query.query
         limits = $Query.limits
     }
@@ -229,6 +268,7 @@ $entries = @($parsedQueries)
 if ($entries.Count -eq 0) { throw (New-AgentContextClientException -Category 'missing_queries' -Message 'The session must contain at least one query entry.') }
 if ($entries.Count -gt $MaxOperations) { throw (New-AgentContextClientException -Category 'too_many_operations' -Message ("The session contains {0} operations; the maximum is {1}." -f $entries.Count, $MaxOperations)) }
 $queries = @($entries | ForEach-Object { ConvertTo-SessionEnvelope -Entry $_ })
+if ($BatchInspectorQueries) { $queries = @(Join-InspectorQueries $queries) }
 
 $ready = $null
 $readinessWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -299,7 +339,18 @@ foreach ($query in $queries) {
     while ($true) {
         try {
             if (-not $SkipStatusBarrier -and $query.operation -ne 'editorStatus') {
-                $tokenInfo = Assert-AgentContextStatusTokenFresh -Token $statusToken -Ready $ready -RequestedOperation $query.operation -FreshnessSeconds $StatusFreshnessSeconds
+                try {
+                    $tokenInfo = Assert-AgentContextStatusTokenFresh -Token $statusToken -Ready $ready -RequestedOperation $query.operation -FreshnessSeconds $StatusFreshnessSeconds
+                }
+                catch {
+                    if ((Get-SessionExceptionCategory $_) -ne 'status_token_expired') { throw }
+                    # Renew before dispatch. Never replay an already submitted inspection.
+                    $status = Invoke-SessionStatusBarrier -Directories $directories -Root $root -Timeout $TimeoutSeconds
+                    $statusDetails = $status.Details
+                    $statusToken = $status.Token
+                    $statusTiming.statusBarrierMs += $status.Timings.statusBarrierMs
+                    $tokenInfo = Assert-AgentContextStatusTokenFresh -Token $statusToken -Ready $ready -RequestedOperation $query.operation -FreshnessSeconds $StatusFreshnessSeconds
+                }
             }
             elseif ($SkipStatusBarrier) {
                 $tokenInfo = [pscustomobject]@{ ageSeconds = -1 }

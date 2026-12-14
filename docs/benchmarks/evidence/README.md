@@ -1,13 +1,15 @@
 # Benchmark evidence
 
-The original Unity study's `runs.csv` and `pairs.csv` are curated extracts of local workflow reports. They contain 24 counted pairs across five completed batches. Each pair contains a dry and a Scene Context conversation for the same questions. Both passed every required check and the benchmark validated the pair. These files publish project and workflow names, Git commit hashes, artifact hashes, and measured counts. Raw answers, Unity files, private scenario packs, and transcript contents stay in the original local artifacts.
+The original Unity study's `runs.csv` and `pairs.csv` are curated extracts of local workflow reports. They contain 24 counted pairs across five completed batches. Each pair contains a dry and a Scene Context conversation for the same questions. Both passed every required check and the benchmark validated the pair. These files publish project aliases, snapshot labels, descriptive workflow labels, artifact hashes, and measured counts. Raw answers, Unity files, private scenario packs, and transcript contents stay in the original local artifacts.
 
 The later [Documentation comparison](../documentation-real-repository-comparison.md) and [saved callback comparison](../unity-saved-callback-comparison.md) have separate per-run CSVs. They use different tasks and quality checks and include runs that missed checks; their totals are not part of the 24 pairs described below. Candidate prompts and synthetic fixture generators support the linked pilot reports.
 
 Run each fixture generator from its own empty scratch directory. It creates a `runs` directory and refuses to run if that directory already exists.
 
-- [runs.csv](runs.csv) identifies each batch and its configuration. `repeats_per_workflow` is the configured repetition count. Use `pairs.csv` for the actual published sample size.
+- [runs.csv](runs.csv) identifies each batch and its configuration. The `project_snapshot` column replaces `project_revision` with a stable label for each tested checkout. See the [study environment](../methodology.md#environment) for the mapping between batches and snapshots. `repeats_per_workflow` is the configured repetition count. Use `pairs.csv` for the actual published sample size.
 - [pairs.csv](pairs.csv) contains one row per counted pair, identified by `run`, `workflow`, and `repeat`. Join `run` to `runs.csv`.
+
+The [README chart](../live-input.svg) uses `project-a-holdout`, `project-b-cross` and `project-b-fresh` from `pairs.csv`. Sum `dry_input` and `skill_input` separately by run. Each bar spans one SVG unit per 4,000 tokens, rounded to the nearest unit. Calculate percentages from the unrounded totals.
 
 ## Column definitions
 
@@ -28,7 +30,7 @@ Run each fixture generator from its own empty scratch directory. It creates a `r
 3. Calculate that same percentage for each pair and take the median of the row percentages for median savings.
 4. Sum the passed checks in each arm and divide by the sum of `checks_per_arm` for that arm's published accuracy.
 
-For example, the six `bruce-power` rows sum to 1,553,378 dry input tokens and 674,018 treatment input tokens. The difference is 879,360 inputs, or 56.6095% of the dry total. Both arms passed 51 of 51 required checks in those rows.
+For example, the six `project-b-cross` rows sum to 1,553,378 dry input tokens and 674,018 treatment input tokens. The difference is 879,360 inputs, or 56.6095% of the dry total. Both arms passed 51 of 51 required checks in those rows.
 
 ## Secondary measurements
 
@@ -36,13 +38,13 @@ Each cell shows dry control / Scene Context for the same counted pairs used in t
 
 | Batch | Uncached input tokens | Shell commands | Tool-output bytes |
 | --- | ---: | ---: | ---: |
-| XR-Apiary, initial live implementation | 334,325 / 390,778 | 30 / 62 | 1,462,582 / 246,356 |
-| XR-Apiary, compact queries on frozen questions | 472,329 / 347,588 | 50 / 48 | 1,994,895 / 153,177 |
-| XR-Apiary, held-out questions | 572,237 / 331,090 | 45 / 32 | 1,933,070 / 69,887 |
-| Bruce Power, cross-project validation | 418,786 / 325,090 | 62 / 28 | 510,367 / 52,033 |
-| Bruce Power, fresh Editor session | 142,364 / 100,654 | 14 / 13 | 136,175 / 36,166 |
+| Project A, initial live implementation | 334,325 / 390,778 | 30 / 62 | 1,462,582 / 246,356 |
+| Project A, compact queries on frozen questions | 472,329 / 347,588 | 50 / 48 | 1,994,895 / 153,177 |
+| Project A, held-out questions | 572,237 / 331,090 | 45 / 32 | 1,933,070 / 69,887 |
+| Project B, cross-project validation | 418,786 / 325,090 | 62 / 28 | 510,367 / 52,033 |
+| Project B, fresh Editor session | 142,364 / 100,654 | 14 / 13 | 136,175 / 36,166 |
 
-The initial Apiary batch had fewer tool-output bytes and higher model input in treatment. A short tool result can accumulate with earlier context over multiple requests. This is why the headline comparison uses reported model input.
+The initial Project A batch had fewer tool-output bytes and higher model input in treatment. A short tool result can accumulate with earlier context over multiple requests. This is why the headline comparison uses reported model input.
 
 ## Audit boundary
 

@@ -162,30 +162,29 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-un
 
 Index mode reads exact staged blobs. CLI comparisons use temporary snapshot commits in a standalone disposable Git repository. The serialized reader supplies truncated CLI values and returns exact authored prefab overrides.
 
-Related query session (one status barrier, no manual token copying):
+For related queries, prepare the three JSON files below in one directory. Run this example from that directory to share one status check across the queries. PowerShell handles path escaping when it writes the session file.
 
 ```powershell
-$sessionQueries = Join-Path $env:TEMP 'scene-context-session.json'
-@'
-[
-  {
-    "operation": "findObjects",
-    "queryFile": "C:\\work\\find-gameplay.json",
-    "limits": { "maxResults": 100 }
-  },
-  {
-    "operation": "batchObjectDetails",
-    "queryFile": "C:\\work\\known-targets.json",
-    "limits": { "maxSerializedNodes": 1200, "maxArrayElements": 12 },
-    "timeoutSeconds": 45
-  },
-  {
-    "operation": "sceneWiringSummary",
-    "queryFile": "C:\\work\\wiring.json",
-    "limits": { "maxResults": 200 }
-  }
-]
-'@ | Set-Content -LiteralPath $sessionQueries -Encoding UTF8
+$sessionQueries = [IO.Path]::GetTempFileName()
+$queries = @(
+    @{
+        operation = 'findObjects'
+        queryFile = (Resolve-Path -LiteralPath './find-gameplay.json').Path
+        limits = @{ maxResults = 100 }
+    }
+    @{
+        operation = 'batchObjectDetails'
+        queryFile = (Resolve-Path -LiteralPath './known-targets.json').Path
+        limits = @{ maxSerializedNodes = 1200; maxArrayElements = 12 }
+        timeoutSeconds = 45
+    }
+    @{
+        operation = 'sceneWiringSummary'
+        queryFile = (Resolve-Path -LiteralPath './wiring.json').Path
+        limits = @{ maxResults = 200 }
+    }
+)
+ConvertTo-Json -InputObject $queries -Depth 5 | Set-Content -LiteralPath $sessionQueries -Encoding UTF8
 
 pwsh -NoProfile -ExecutionPolicy Bypass -File "$skillDirectory/scripts/invoke-agent-context-session.ps1" `
     -UnityProjectRoot $unityProjectRoot -QueriesJsonPath $sessionQueries -FinalStatusCheck

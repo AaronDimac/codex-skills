@@ -21,7 +21,7 @@ namespace AgentContext.Editor
     public static partial class AgentSceneSnapshotExporter
     {
         private const string SchemaVersion = "3.0";
-        private const string ExporterVersion = "3.4.1";
+        private const string ExporterVersion = "3.5.1";
         private const int DefaultMaxResults = 5000;
         private const int DefaultMaxSerializedNodes = 2000;
         private const int DefaultMaxNestingDepth = 8;
@@ -50,8 +50,26 @@ namespace AgentContext.Editor
         static AgentSceneSnapshotExporter()
         {
             if (IsImportWorker) return;
+            EditorApplication.quitting += WithdrawReadiness;
+            EditorApplication.projectChanged += LiveResults.Clear;
+            EditorApplication.hierarchyChanged += LiveResults.Clear;
+            EditorApplication.playModeStateChanged += _ => LiveResults.Clear();
+            Undo.undoRedoPerformed += LiveResults.Clear;
             AttachWatcher();
             RefreshBridgeHealth();
+        }
+
+        private static void WithdrawReadiness()
+        {
+            EditorApplication.update -= WatchForAgentContextRequests;
+            string path = Path.Combine(GetContextDirectory(), "exporter-ready.json");
+            try
+            {
+                if (!File.Exists(path)) return;
+                var current = JsonUtility.FromJson<ExporterReadyInfo>(File.ReadAllText(path));
+                if (current != null && current.editorSessionId == EditorSessionId) File.Delete(path);
+            }
+            catch (Exception exception) { WarnBridgeFailure(exception); }
         }
 
         private static void AttachWatcher()
@@ -161,19 +179,21 @@ namespace AgentContext.Editor
                 .FirstOrDefault();
             if (string.IsNullOrEmpty(requestPath))
             {
+                RetireIdleArtifacts();
                 return;
             }
 
             isProcessingRequest = true;
+            RequestEnvelope request = null;
             try
             {
                 RefreshBridgeHealth(true);
-                RequestEnvelope request = ReadAndValidateRequest(requestPath);
+                request = ReadAndValidateRequest(requestPath);
                 ProcessEnvelope(request, requestPath);
             }
             catch (Exception exception)
             {
-                WriteMalformedRequestResponse(requestPath, exception);
+                WriteRequestFailure(requestPath, request, exception);
             }
             finally
             {
@@ -351,11 +371,11 @@ namespace AgentContext.Editor
             var context = new OperationContext(request, requestedAtUtc, startedAtUtc);
             string responsePath = Path.Combine(GetResponsesDirectory(), request.requestId + ".response.json");
 
-            using (FileStream artifactLock = AcquireArtifactLock())
+            using (FileStream artifactLock = request.operation == "editorStatus" ? null : AcquireArtifactLock())
             try
             {
                 PrepareArtifactIdentity(context);
-                RecordActiveArtifact(context, responsePath);
+                if (request.operation == "refreshAssets") LiveResults.Clear();
                 if (!TryReuseArtifact(context))
                 {
                     DispatchOperation(context);
@@ -397,8 +417,9 @@ namespace AgentContext.Editor
                 context.response.outputPaths = context.outputPaths.ToArray();
                 context.response.outputs = CreateOutputMetadata(context.outputPaths);
                 context.response.warnings = context.warnings.ToArray();
+                context.response.transient = request.operation == "editorStatus" || !request.keepArtifacts;
                 AtomicWriteJson(responsePath, context.response, false);
-                UpdateArtifactManifest(context, responsePath);
+                RememberLiveResult(context.response);
             }
         }
 
@@ -874,7 +895,7 @@ namespace AgentContext.Editor
             }
         }
 
-        private static void WriteMalformedRequestResponse(string requestPath, Exception exception)
+        private static void WriteRequestFailure(string requestPath, RequestEnvelope request, Exception exception)
         {
             string fileName = Path.GetFileName(requestPath);
             string requestId = fileName.EndsWith(".request.json", StringComparison.OrdinalIgnoreCase)
@@ -886,7 +907,8 @@ namespace AgentContext.Editor
             }
 
             AgentRequestException requestException = exception as AgentRequestException;
-            var response = CreateBaseResponse(null, GetFileTimestampOrNow(requestPath), DateTime.UtcNow);
+            var response = CreateBaseResponse(request ?? new RequestEnvelope { requestId = requestId }, GetFileTimestampOrNow(requestPath), DateTime.UtcNow);
+            response.transient = true;
             response.success = false;
             response.completedAtUtc = DateTime.UtcNow.ToString("o");
             response.error = new ErrorInfo
@@ -962,6 +984,7 @@ namespace AgentContext.Editor
             public RequestQuery query;
             public RequestLimits limits;
             public ArtifactMaintenance maintenance;
+            public bool keepArtifacts;
         }
 
         [Serializable] private sealed class ArtifactMaintenance { public bool prune; public bool dryRun; public int retentionDays; public int maxRequestGroups; }
@@ -1061,6 +1084,7 @@ namespace AgentContext.Editor
             public string[] partialProjections;
             public ProjectionWarning[] projectionWarnings;
             public string sharedFromRequestId;
+            public bool transient;
             public bool success;
             public ErrorInfo error;
             public string[] outputPaths;

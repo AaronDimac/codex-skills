@@ -120,6 +120,14 @@ function Get-AgentContextDirectories {
     }
 }
 
+function Get-AgentContextBundledExporterVersion {
+    $source = Join-Path $PSScriptRoot '../assets/unity/Editor/AgentContext/AgentSceneSnapshotExporter.cs'
+    if ((Get-Content -LiteralPath $source -Raw) -cmatch 'private const string ExporterVersion = "([^"]+)";') {
+        return $Matches[1]
+    }
+    throw 'Cannot identify the bundled Unity exporter version.'
+}
+
 function Assert-AgentContextExporterReady {
     param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)]$Directories)
     $sourceDirectory = Join-Path $Root 'Assets/Editor/AgentContext'
@@ -295,7 +303,13 @@ function Assert-AgentContextStatusTokenFresh {
 function Test-AgentContextJsonSubset {
     param($Wanted, $Actual)
     if ($null -eq $Wanted) { return $true }
-    if ($Wanted -is [System.Array]) { return (($Wanted | ConvertTo-Json -Depth 30 -Compress) -eq ($Actual | ConvertTo-Json -Depth 30 -Compress)) }
+    if ($Wanted -is [System.Array]) {
+        if ($Actual -isnot [System.Array] -or $Wanted.Count -ne $Actual.Count) { return $false }
+        for ($i = 0; $i -lt $Wanted.Count; $i++) {
+            if (!(Test-AgentContextJsonSubset $Wanted[$i] $Actual[$i])) { return $false }
+        }
+        return $true
+    }
     if ($Wanted -is [pscustomobject]) {
         foreach ($property in $Wanted.PSObject.Properties) {
             if ($null -eq $Actual -or $null -eq $Actual.PSObject.Properties[$property.Name]) { return $false }
@@ -309,26 +323,17 @@ function Test-AgentContextJsonSubset {
 function Find-AgentContextCachedResponse {
     param([Parameter(Mandatory = $true)]$Directories, [Parameter(Mandatory = $true)][string]$Project, [Parameter(Mandatory = $true)]$Envelope)
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    $candidatePaths = New-Object System.Collections.Generic.List[string]
-    if (Test-Path -LiteralPath $Directories.Manifest -PathType Leaf) {
-        try {
-            $manifest = Get-Content -Raw -LiteralPath $Directories.Manifest | ConvertFrom-Json
-            foreach ($entry in @($manifest.entries | Sort-Object completedAtUtc -Descending)) {
-                if ($entry.status -ne 'completed' -or -not $entry.success -or [string]::IsNullOrWhiteSpace([string]$entry.responsePath)) { continue }
-                if (Test-Path -LiteralPath $entry.responsePath -PathType Leaf) { [void]$candidatePaths.Add([string]$entry.responsePath) }
-            }
-        }
-        catch { }
-    }
-    foreach ($path in @(Get-ChildItem -LiteralPath $Directories.Responses -Filter '*.response.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)) {
-        if ($candidatePaths -notcontains $path.FullName) { [void]$candidatePaths.Add($path.FullName) }
-    }
-    $matches = foreach ($path in $candidatePaths) {
+    # Offline inspection is opt-in. Only local response envelopes are authoritative,
+    # even when a legacy manifest points at another checkout after a move.
+    $matches = foreach ($file in Get-ChildItem -LiteralPath $Directories.Responses -Filter '*.response.json' -File -ErrorAction SilentlyContinue) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $path = $file.FullName
         try { $response = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json } catch { continue }
-        if (-not $response.success -or -not (Test-AgentPathEqual ([string]$response.projectPath) $Project)) { continue }
-        if ($null -eq $response.request -or $response.request.operation -ne $Envelope.operation) { continue }
+        if (!$response.success -or !$response.projectPath -or $response.request.operation -ne $Envelope.operation) { continue }
         if (-not (Test-AgentContextJsonSubset $Envelope.query $response.request.query)) { continue }
         if (-not (Test-AgentContextJsonSubset $Envelope.limits $response.request.limits)) { continue }
+        if (-not (Test-AgentPathEqual ([string]$response.projectPath) $Project)) { continue }
+        if (@($response.outputPaths | Where-Object { $_ -and !(Test-Path -LiteralPath $_ -PathType Leaf) }).Count) { continue }
         [pscustomobject]@{ Response = $response; Path = $path }
     }
     $watch.Stop()
@@ -440,6 +445,7 @@ Export-ModuleMember -Function @(
     'Assert-AgentContextFieldSelection',
     'Get-AgentContextDirectories',
     'Assert-AgentContextExporterReady',
+    'Get-AgentContextBundledExporterVersion',
     'Assert-AgentContextResponseIdentity',
     'Assert-AgentContextStatusIdentity',
     'New-AgentContextRequestId',

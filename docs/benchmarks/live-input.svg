@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 258" role="img" aria-labelledby="title desc">
+  <title id="title">Unity input tokens per batch, including cached input</title>
+  <desc id="desc">Raw YAML and compact live queries compared on matching three-turn conversations. Every bar starts at zero.</desc>
+  <rect width="780" height="258" fill="#102337" rx="12"/>
+  <g font-family="Arial, sans-serif" font-size="15" fill="#f8fafc">
+    <text x="20" y="30" font-weight="bold">Input tokens per batch</text>
+    <rect x="250" y="17" width="14" height="14" fill="#a2b5cf"/>
+    <text x="272" y="30">Raw YAML</text>
+    <rect x="398" y="17" width="14" height="14" fill="#47dbb9"/>
+    <text x="420" y="30">Unity Scene Context</text>
+    <text x="20" y="70" font-weight="bold">Project A</text>
+    <text x="20" y="91" fill="#cbd5e1">Held-out · 6 pairs</text>
+    <rect x="200" y="54" width="352" height="17" rx="3" fill="#a2b5cf"/>
+    <text x="560" y="68">1,407,437</text>
+    <rect x="200" y="77" width="199" height="17" rx="3" fill="#47dbb9"/>
+    <text x="407" y="91">795,474</text>
+    <text x="758" y="80" text-anchor="end" fill="#47dbb9" font-weight="bold">−43.5%</text>
+    <text x="20" y="138" font-weight="bold">Project B</text>
+    <text x="20" y="159" fill="#cbd5e1">Cross-project · 6 pairs</text>
+    <rect x="200" y="122" width="388" height="17" rx="3" fill="#a2b5cf"/>
+    <text x="596" y="136">1,553,378</text>
+    <rect x="200" y="145" width="169" height="17" rx="3" fill="#47dbb9"/>
+    <text x="377" y="159">674,018</text>
+    <text x="758" y="148" text-anchor="end" fill="#47dbb9" font-weight="bold">−56.6%</text>
+    <text x="20" y="206" font-weight="bold">Project B</text>
+    <text x="20" y="227" fill="#cbd5e1">Fresh Editor · 2 pairs</text>
+    <rect x="200" y="190" width="114" height="17" rx="3" fill="#a2b5cf"/>
+    <text x="322" y="204">455,964</text>
+    <rect x="200" y="213" width="74" height="17" rx="3" fill="#47dbb9"/>
+    <text x="282" y="227">296,366</text>
+    <text x="758" y="216" text-anchor="end" fill="#47dbb9" font-weight="bold">−35.0%</text>
+  </g>
+</svg>

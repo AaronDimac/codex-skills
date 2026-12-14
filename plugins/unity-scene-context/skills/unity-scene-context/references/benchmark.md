@@ -8,11 +8,11 @@ The Windows benchmark launcher compares fresh Codex CLI sessions answering the s
 
 Requires PowerShell 7.6+, Git with an existing HEAD, and an authenticated Codex CLI supporting `exec --json`, `--output-schema`, and the local app-server configuration/skills/account/model protocols. The launcher was developed against Codex CLI 0.163.0. Unsupported isolation or protocol behavior stops preparation rather than silently changing the experiment. Integration names containing dots are currently rejected because this CLI's dotted override syntax cannot address them safely. No extra Python or .NET SDK is required.
 
-Run this explicitly from PowerShell, replacing the installed-skill and project paths:
+Run this explicitly from PowerShell, replacing each angle-bracket placeholder with an absolute path. Use a private directory outside the tested project for `<benchmark-root>`.
 
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-context-benchmark.ps1' `
-  -UnityProjectRoot 'C:/Projects/MyGame'
+  -UnityProjectRoot '<unity-project-root>'
 ```
 
 The default batch selects one eligible question in each of three categories: a scalar field on a nested object's component, a local serialized reference, and a UnityEvent listener. Selection is seeded and repeatable. Ambiguous object/component identities, stripped objects, external references, unsupported syntax, binary assets, and effective prefab inheritance are excluded. Only simple authored facts with literal source evidence qualify. Candidate storage is capped at 1,000 facts per category in sorted asset/field order; this is a convenience sample, not a uniform project sample. Missing categories and asset-level exclusions are recorded; missing categories reduce the batch size without replacement. An empty task set stops preparation.
@@ -39,9 +39,9 @@ For a quick six-session pilot, use `-Repeats 1`. To compare a new skill version 
 
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-context-benchmark.ps1' `
-  -UnityProjectRoot 'C:/Projects/MyGame' `
-  -ManifestPath 'C:/Benchmarks/previous/manifest.json' `
-  -OutputDirectory 'C:/Benchmarks/next' -Repeats 3
+  -UnityProjectRoot '<unity-project-root>' `
+  -ManifestPath '<benchmark-root>/previous/manifest.json' `
+  -OutputDirectory '<benchmark-root>/next' -Repeats 3
 ```
 
 The launcher records the current revision, dirty status, project hashes, payload hashes, instructions, model settings, and tool versions. It never changes branches, commits, installs dependencies, saves scenes, or restores user files. Git status excludes disposable `Library`, `Temp`, `Logs`, and `obj` paths. Project-content checks hash files under `Assets`, `Packages`, and `ProjectSettings`; instruction files are checked separately. An input or Editor-session change invalidates the affected pair and stops the batch. This detects persistent changes at checkpoints, not modifications that are made and reverted between them.
@@ -73,7 +73,7 @@ All tasks require the common task identity, source component ID, saved provenanc
 
 The grader collects every applicable failure: `absentField`, `mismatchedValue`, or `missingEvidenceFragment`. Missing required keys or raw evidence are incomplete; wrong identities, provenance, or applicable values are incorrect. If both occur, incorrect takes precedence. Incorrect, incomplete, timed-out, failed, and invalid runs remain visible. With no correct validated pairs, Markdown savings show `N/A — no correct validated pairs`. The oracle uses the existing serialized parser plus literal raw-record verification; it is not independent certification that every parser behavior is correct. The benchmark does not test the complete skill operation surface.
 
-Plugin 4.5.2 records report format version 2, answer contract version 2, and the instruction precedence policy. Changed prompts and precedence constitute a revised benchmark protocol: disclose that difference when comparing future batches with older reports. Historical reports are preserved and are not regraded. Task selection, lookup helpers, skill instructions, and successful-pair savings calculations are unchanged.
+Plugin 4.5.2 introduced report format version 2, answer contract version 2, and the instruction precedence policy. Changed prompts and precedence constitute a revised benchmark protocol: disclose that difference when comparing future batches with older reports. Historical reports are preserved and are not regraded. Task selection, lookup helpers, skill instructions, and successful-pair savings calculations are unchanged.
 
 Exit codes are `0` for all scheduled runs correct and valid, `1` for an unsuccessful or interrupted batch, and `2` for preparation failure. Partial results are retained. Worker workspaces are retained in the temporary directory identified by `workerRoot` in the report; they can be removed manually after the batch. Credentials are not copied into reports. Transcripts and manifests contain local paths and project facts, so review them before sharing.
 
@@ -140,9 +140,9 @@ Run preparation locally; it resolves and records the exact Git repository root (
 
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/prepare-unity-workflow-benchmark.ps1' `
-  -UnityProjectRoot 'C:/Projects/MyGame' `
-  -DefinitionPath 'C:/Benchmarks/private/definition.json' `
-  -OutputDirectory 'C:/Benchmarks/private/review-01'
+  -UnityProjectRoot '<unity-project-root>' `
+  -DefinitionPath '<benchmark-root>/private/definition.json' `
+  -OutputDirectory '<benchmark-root>/private/review-01'
 ```
 
 Review all questions, response schemas, expected collections, accepted equivalents, numeric tolerances, and quoted evidence once before running. Preparation validates that quotations exist; it does not prove that every expected interpretation is correct. The review document prints the pack SHA256. A changed pack requires another review and a new hash; changed source files require preparing a new pack. Critical unresolved facts must be resolved before approving the pilot.
@@ -157,11 +157,11 @@ Add `-PreflightOnly` to check both worker configurations and the live bridge wit
 
 ```powershell
 pwsh -NoProfile -File '<installed-skill>/scripts/invoke-unity-workflow-benchmark.ps1' `
-  -UnityProjectRoot 'C:/Projects/MyGame' `
-  -ScenarioPath 'C:/Benchmarks/private/review-01/scenarios.json' `
+  -UnityProjectRoot '<unity-project-root>' `
+  -ScenarioPath '<benchmark-root>/private/review-01/scenarios.json' `
   -ReviewedScenarioSha256 '<SHA256-from-reviewed-pack>' `
-  -BenchmarkCodexHome 'C:/Benchmarks/codex-home' `
-  -UnityCliPath 'C:/Benchmarks/tools/unity.exe' `
+  -BenchmarkCodexHome '<benchmark-root>/codex-home' `
+  -UnityCliPath '<benchmark-root>/tools/unity.exe' `
   -LiveEditor
 ```
 
@@ -187,7 +187,7 @@ From this checkout, update a workspace installation without changing Unity-proje
 
 ```powershell
 pwsh -NoProfile -File ./scripts/install-agent-skill.ps1 -Name unity-scene-context `
-  -Provider Agents -Scope Workspace -RepoRoot 'C:/Work/AgentWorkspace'
+  -Provider Agents -Scope Workspace -RepoRoot '<workspace-root>'
 ```
 
 The installer refuses differing existing files. After reviewing local customizations, add `-Force` to explicitly replace that skill installation. Use a disposable project checkout to provision the intended Unity dependencies without changing the original project. Prepare a fresh protocol-3 pack for that checkout, then review its new hash. Keep prior scenario packs and reports for their original experiments. A three-scenario pilot with `-Repeats 1` schedules six conversations and up to 18 turns across both conditions.

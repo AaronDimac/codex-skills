@@ -1,5 +1,5 @@
 # Generated or local-only data
-/AGENTS.md
+/.agents/skills/windows-wizard-ux/
 /AgentContext/
 *.tmp
 .DS_Store
@@ -33,3 +33,8 @@ __pycache__/
 /tools/installer/artifacts/
 /tools/installer/.vs/
 /tools/installer/**/*.csproj.user
+
+# Repository instructions and maintainer files
+/AGENTS.md
+/.agents/skills
+/docs/maintainers

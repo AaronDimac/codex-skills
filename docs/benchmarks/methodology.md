@@ -13,13 +13,13 @@ The study asks how much model input an agent needs to answer factual Unity scene
 | Treatment dependencies | Unity CLI `1.1.0` and registry Unity Pipeline `1.0.1` |
 | Version identifiers | Unity CLI contract 5, benchmark report format 7, workflow protocol 3, answer contract 2 |
 | Time limits | 300 seconds per turn and 600 seconds per conversation |
-| Repeats | Three per workflow, with one per workflow in the Bruce Power fresh-session check |
-| XR-Apiary project Git commit hash | `e23239a7b0908b540d5491b15cc3f0cacbfe1b07` |
-| Bruce Power Git commit hashes | Parent project `7be69c9efb7927066a8ee4424a2e9b2c7bf572a8`, shared-assets submodule `91d7f85ea0c2cd96eeb1e3b6c0126208d2597f03` |
+| Repeats | Three per workflow, with one per workflow in the Project B fresh-session check |
+| Project A snapshot | `A-01` across all three batches |
+| Project B snapshot | `B-01` across both batches, including the same shared-assets submodule revision |
 
-Both projects were disposable checkouts with provisioned dependencies. The Git commit hashes identify the exact snapshots of each project and, for Bruce Power, its separately versioned shared-assets submodule. The reviewed pack hash, Unity CLI executable hash, source report hash, and plugin manifest version recorded by the runner are in [runs.csv](evidence/runs.csv). The skills repository's Git commit hash `64dbc0128980e74c1b1efb995315ac4a3b243547` identifies the compact helper and live benchmark runner after these iterations.
+Both projects were disposable checkouts with provisioned dependencies. Snapshot labels group runs that used the same checkout without listing project or submodule commit hashes. The reviewed pack hash, Unity CLI executable hash, source report hash, and plugin manifest version recorded by the runner are in [runs.csv](evidence/runs.csv). The skills repository's Git commit hash `64dbc0128980e74c1b1efb995315ac4a3b243547` identifies the compact helper and live benchmark runner after these iterations.
 
-The earlier XR-Apiary batches used development snapshots. The **frozen-question retest** kept the original XR-Apiary prompts, expected answers, and grading rules fixed while testing the compact helper. The **held-out test** used a separate set of XR-Apiary questions to check the refined helper on tasks set aside during tuning. For **cross-project validation**, Bruce Power reused the improved skill from those XR-Apiary tests with its own project-specific questions. That checks whether the improvements depend on the project used for tuning. The skill instructions, compact helper, and exporter matched the held-out version. The benchmark documentation and project fingerprint ordering changed between the two runs.
+The earlier Project A batches used development snapshots. The **frozen-question retest** kept the original Project A prompts, expected answers, and grading rules fixed while testing the compact helper. The **held-out test** used a separate set of Project A questions to check the refined helper on tasks set aside during tuning. For **cross-project validation**, Project B reused the improved skill from those Project A tests with its own project-specific questions. That checks whether the improvements depend on the project used for tuning. The skill instructions, compact helper, and exporter matched the held-out version. The benchmark documentation and project fingerprint ordering changed between the two runs.
 
 ## Conditions and sequence
 
@@ -50,4 +50,4 @@ For a batch, compute `100 × (sum(dry input) − sum(Scene Context input)) / sum
 
 The launcher checks one responsive Editor session around live conversations and verifies query results for reviewed assets. Saved evidence from the clean checkout is the reference for both arms. In successful measured live pairs, Scene Context used the Editor bridge. An Editor result can be newly computed or reused by the same live session after the exporter matches its request and content fingerprint. The evidence records both counts.
 
-The main Bruce Power batch reused 27 eligible Editor responses in the live session. The fresh-session check began with a different Editor session and no question-specific prewarming. It computed eight eligible responses and reused two during the run. Model prompt caching is a separate mechanism with its own counters. A fresh Editor session does not reset model prompt caching.
+The main Project B batch reused 27 eligible Editor responses in the live session. The fresh-session check began with a different Editor session and no question-specific prewarming. It computed eight eligible responses and reused two during the run. Model prompt caching is a separate mechanism with its own counters. A fresh Editor session does not reset model prompt caching.

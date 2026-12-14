@@ -52,13 +52,17 @@ For removal and its known limitations, use the [shared removal guide](../../docs
 
 ## Verify release downloads
 
-For releases produced by **Draft installer release**, use the GitHub CLI to verify the download against the workflow on `main` before running the EXE. Run this from the download folder:
+**The Windows installer is unsigned.** We don’t expect to add Windows code signing in the near future.
+
+Before running the EXE, use the GitHub CLI to verify that the **Draft installer release** workflow on `main` produced your download. Run this command from the download folder.
 
 ```powershell
 gh attestation verify ./AgentSkillsInstaller-win-x64.exe --repo AaronDimac/codex-skills --signer-workflow AaronDimac/codex-skills/.github/workflows/installer-release.yml --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
-The workflow also attests `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Substitute each filename to verify it. If verification fails, stop before running or installing that download. The EXE is unsigned in Windows, and releases published before this workflow may have no attestation. For downloaded skill updates, the wizard checks the published SHA-256 digests, matches the catalog version to the release tag, and verifies the catalog and bundle attestations against the release workflow and tagged commit before loading them. This requires GitHub CLI (`gh`) in an absolute PATH directory other than the current directory, network access, and authentication when GitHub requires it. If verification cannot run or fails, the download is not loaded; the embedded bundle and trusted local checkout remain available.
+The workflow also attests `skill-bundle.zip`, `catalog.json`, and `checksums.sha256`. Substitute each filename to verify it. Older releases may lack attestations. If verification fails, stop before running or installing that download.
+
+For downloaded skill updates, the wizard checks the published SHA-256 digests, matches the catalog version to the release tag, and verifies the catalog and bundle attestations against the release workflow and tagged commit before loading them. This requires GitHub CLI (`gh`) in an absolute PATH directory other than the current directory, network access, and authentication when GitHub requires it. If verification cannot run or fails, the wizard leaves the download unloaded. The embedded bundle and trusted local checkout remain available.
 
 ## Build and run from source
 
@@ -72,7 +76,7 @@ dotnet run --project tools/installer/AgentSkills.Installer
 
 Select this checkout's root with **Select checkout…** to install its current skills. Development builds without an embedded bundle open **Skill source and prerequisites** automatically.
 
-For visual editing in Visual Studio, see the [Wizard design guide](design.md).
+For visual editing in Visual Studio, see the [Wizard design guide](https://github.com/AaronDimac/codex-skills/blob/main/tools/installer/design.md).
 
 For desktop installer changes, run these checks in addition to the [shared regressions](../../CONTRIBUTING.md#verification):
 
@@ -89,11 +93,9 @@ pwsh -NoProfile -File ./tools/installer/build-release.ps1 -Version 0.2.0
 
 The script validates plugins, packages Git-tracked release inputs, and runs `dotnet publish` locally. Use a Git checkout. The build rejects tracked release inputs that match the repository's ignore rules. Open `tools/installer/artifacts/AgentSkillsInstaller-win-x64.exe` to launch the packaged wizard. Build output goes under `tools/installer/artifacts/`.
 
-## Draft a release
-
-After the change is on `main`, run **Draft installer release** from that branch and enter a new installer version such as `0.2.1`. The workflow builds and attests the four release assets and writes the EXE SHA-256 into the draft notes. Review the draft and verify its downloads before publishing. GitHub locks the assets of new releases when they are published.
-
 ## Verify a packaged build
+
+Extract `tools/installer/artifacts/skill-bundle.zip` into a new folder outside the checkout. Open the bundled README in a Markdown viewer and verify the chart, installation instructions, and benchmark reports offline. Check that local links resolve within the extracted folder and that `AGENTS.md`, `.agents/skills/`, and `docs/maintainers/` are absent. Links to development sources on GitHub require network access.
 
 The packaged executable also accepts `--smoke-test=<output-folder>` to check catalog search and selection, review, and a portable install into a disposable workspace. Set `AGENT_SKILLS_INSTALLER_DATA_ROOT` to an isolated directory when using this mode. It checks page scrolling, dropdown dismissal and column reflow. It saves screenshots of setup, project selection, review and results at several sizes, plus `result.txt`. It removes its temporary workspace afterward.
 

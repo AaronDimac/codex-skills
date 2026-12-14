@@ -568,7 +568,7 @@ namespace AgentContext.Editor
                 coreProjections = new[] { "hierarchy", "transform", "components", "physics", "events", "references", "rendering", "serializedFields", "prefabOverrides", "all" },
                 adapterProjections = AgentContextProjectionRegistry.Registrations.Select(item => new AdapterCapability { name = item.Name, version = item.Version, category = item.Category, supportedComponentTypes = item.SupportedTypes.Select(type => type.FullName).ToArray() }).ToArray(),
                 componentMatchingModes = new[] { "assignable", "fullyQualified", "uniqueSimpleName" },
-                featureFlags = new[] { "artifactManifest", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "wholeSceneComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects", "statusTokens", "batchObjectDetails", "compactReferenceEventProjections", "sceneWiringSummary", "matchAllComponentTypes" },
+                featureFlags = new[] { "boundedLiveCache", "transientArtifacts", "explicitPruning", "liveSessionDeduplication", "staleCachedFallback", "deterministicComparison", "wholeSceneComparison", "projectionProviders", "filteredObjectDetails", "fieldPathFiltering", "boundedFindObjects", "statusTokens", "batchObjectDetails", "compactReferenceEventProjections", "sceneWiringSummary", "matchAllComponentTypes" },
                 warnings = AgentContextProjectionRegistry.Warnings
             };
         }
